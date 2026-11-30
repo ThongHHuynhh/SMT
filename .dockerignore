@@ -1,0 +1,9 @@
+.git
+.venv
+data
+evidence
+**/__pycache__
+**/*.mp4
+node_modules
+.env
+.env.*

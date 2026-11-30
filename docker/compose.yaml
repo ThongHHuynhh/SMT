@@ -1,0 +1,14 @@
+services:
+  vi:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    environment:
+      VI_ROLE: all
+    ports:
+      - "8000:8000"
+    volumes:
+      - vi-data:/data
+
+volumes:
+  vi-data:

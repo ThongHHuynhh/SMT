@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+/dist/
+/build/
+
+# Runtime data (see configs/ for tracked config)
+/data/
+/evidence/
+*.db
+
+# Videos are never committed
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# Agent handoff note (local only)
+HANDOFF.md
+
+# Frontend
+node_modules/
+
+# Secrets
+.env
+.env.*
