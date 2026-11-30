@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Protocol
 
 from app.platform.types import Clip, Event
@@ -35,6 +36,7 @@ class Services:
     deployment_revision: int | None = None
     frames: dict[str, FrameReader] = field(default_factory=dict)
     events: EventWriter | None = None
+    prototypes_dir: Path | None = None  # where taught prototype sets live
 
 
 @dataclass(slots=True)

@@ -43,6 +43,20 @@ The API serves the same data: `/v1/nodes`, `/v1/graphs/validate`,
 `/v1/deployments` (deploy, history, `/{revision}`, `/rollback`), `/v1/events`.
 Docs at `/docs`.
 
+## Teach and measure steps (F3)
+
+Needs the model extra once: `uv sync --extra ml` (PyTorch CUDA 12.8, about 3 GB).
+
+1. Upload videos and label steps (web UI Label page, or `/v1/videos` and `/v1/videos/{id}/labels`).
+   Mark 1-5 videos `demo` and the rest `test`.
+2. Teach: `uv run vi teach my-steps --graph steps-vjepa2 --procedure <procedure-id>`
+3. Set the `prototypes` param of the "Match taught steps" node to `my-steps` (editor or JSON).
+4. Score: `uv run vi benchmark --graph steps-vjepa2 --procedure <procedure-id> --out report.json`
+
+Swap the model by replacing the model node (for example `model.color_motion_baseline`),
+then teach again: prototypes only match the window, crop and model they were taught with.
+`uv run vi model-bench --video clip.mp4` measures a model's load time, latency and GPU memory.
+
 ## Settings
 
 Environment variables, or a `.env` file in the working folder.

@@ -16,6 +16,8 @@ class PortType(StrEnum):
     CLIP = "clip"
     SIGNAL = "signal"
     EVENTS = "events"
+    EMBEDDING = "embedding"
+    ACTION_SCORES = "action_scores"
     ANY = "any"
 
 
@@ -23,6 +25,8 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
     PortType.CLIP: "A time window of frames from one camera, with a timestamp per frame.",
     PortType.SIGNAL: "A true/false value with a score, e.g. 'motion present'.",
     PortType.EVENTS: "A list of structured events (possibly empty).",
+    PortType.EMBEDDING: "A unit-length feature vector for one clip, tagged with its encoder.",
+    PortType.ACTION_SCORES: "Similarity of one clip to each taught step; best label or unknown.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -79,6 +83,38 @@ class Signal:
     score: float
     ts: float
     camera_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class Embedding:
+    """Feature vector of one clip. Vectors from different encoders are not comparable."""
+
+    vector: np.ndarray  # D, float32, L2-normalised
+    encoder_id: str
+    t_start: float
+    t_end: float
+    camera_id: str
+
+
+IDLE = "idle"  # label for time between steps
+UNKNOWN = "unknown"  # label when no step is similar enough
+
+
+@dataclass(frozen=True, slots=True)
+class ActionScores:
+    """Raw recognition result for one clip, before any process constraint."""
+
+    ts: float
+    camera_id: str
+    label: str  # a step id, IDLE or UNKNOWN
+    scores: dict[str, float]  # step id (and IDLE) -> similarity in [-1, 1]
+
+    @property
+    def unknown(self) -> bool:
+        return self.label == UNKNOWN
+
+    def top(self, k: int = 3) -> list[tuple[str, float]]:
+        return sorted(self.scores.items(), key=lambda kv: kv[1], reverse=True)[:k]
 
 
 class EventCategory(StrEnum):

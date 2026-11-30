@@ -20,13 +20,15 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from app.core.files import replace_atomic
+from app.learning.prototypes import PrototypeError, check_prototypes
 from app.library.videos import VideoLibrary
 from app.platform.context import ExecutionMode, Services
 from app.platform.engine import Engine, TickResult
-from app.platform.graph import CompiledGraph, GraphSpec, compile_graph
+from app.platform.graph import GraphSpec, compile_graph
 from app.platform.registry import Registry
-from app.platform.types import Clip, Event, Signal
+from app.platform.types import ActionScores, Clip, Embedding, Event, Signal
 from app.runtime.frame_buffer import FrameBuffer
+from app.runtime.graph_inputs import GraphInputError, window_camera, window_seconds
 from app.runtime.runner import OfflineRunner
 from app.runtime.sources import VideoFileSource
 from app.storage.events import EventStore
@@ -88,6 +90,9 @@ SUMMARIZERS: dict[type, Summarizer] = {
                      "width": int(c.frames.shape[2]), "height": int(c.frames.shape[1])},
     Signal: lambda s: {"value": s.value, "score": round(s.score, 4)},
     Event: _event,
+    Embedding: lambda e: {"dim": int(e.vector.shape[0]), "encoder": e.encoder_id},
+    ActionScores: lambda a: {"label": a.label, "unknown": a.unknown,
+                             "top": [{"step_id": s, "score": round(v, 4)} for s, v in a.top(5)]},
 }
 
 
@@ -114,8 +119,9 @@ def tick_record(result: TickResult) -> dict[str, Any]:
 
 class RunManager:
     def __init__(self, root: Path, *, videos: VideoLibrary, registry: Registry,
-                 events: EventStore, station_id: str) -> None:
+                 events: EventStore, station_id: str, prototypes_dir: Path | None = None) -> None:
         self.root = root
+        self.prototypes_dir = prototypes_dir
         self.root.mkdir(parents=True, exist_ok=True)
         self.videos, self.registry, self.events = videos, registry, events
         self.station_id = station_id
@@ -146,7 +152,13 @@ class RunManager:
         if self._stopping.is_set():
             raise RunError("server is shutting down")
         video = self.videos.get(request.video_id)
-        compile_graph(request.graph, self.registry)
+        compiled = compile_graph(request.graph, self.registry)
+        try:
+            window_camera(compiled)
+            if self.prototypes_dir is not None:
+                check_prototypes(request.graph, self.registry, self.prototypes_dir)
+        except (GraphInputError, PrototypeError) as exc:
+            raise RunError(str(exc)) from exc
         if video.duration_s / request.stride_s > MAX_TICKS:
             raise RunError(f"{video.duration_s:.0f}s at stride {request.stride_s}s is more than "
                            f"{MAX_TICKS} ticks; raise stride_s")
@@ -201,13 +213,13 @@ class RunManager:
         ticks: list[dict[str, Any]] = []
         try:
             compiled = compile_graph(run.graph, self.registry)
-            camera_id = _single_camera(compiled)
+            camera_id = window_camera(compiled)
             video = self.videos.get(run.video_id)
-            buffer = FrameBuffer(camera_id, max_seconds=_buffer_seconds(compiled),
+            buffer = FrameBuffer(camera_id, max_seconds=max(4.0, window_seconds(compiled) + 1.0),
                                  max_frames=10_000)
             mode = ExecutionMode.DEPLOYED if run.store_events else ExecutionMode.PREVIEW
             services = Services(station_id=self.station_id, frames={camera_id: buffer},
-                                events=self.events)
+                                events=self.events, prototypes_dir=self.prototypes_dir)
             engine = Engine(compiled, services, mode)
 
             def on_tick(result: TickResult) -> None:
@@ -253,20 +265,6 @@ class RunManager:
             if run.status in (RunStatus.QUEUED, RunStatus.RUNNING):
                 self._save(run.model_copy(update={
                     "status": RunStatus.FAILED, "error": "interrupted by a server restart"}))
-
-
-def _single_camera(compiled: CompiledGraph) -> str:
-    cameras = {str(node.params.camera_id) for node in compiled.nodes
-               if node.spec.type == "input.window" and hasattr(node.params, "camera_id")}
-    if len(cameras) > 1:
-        raise RunError(f"a run replays one video, but the graph reads cameras {sorted(cameras)}")
-    return str(cameras.pop()) if cameras else "cam0"
-
-
-def _buffer_seconds(compiled: CompiledGraph) -> float:
-    windows = [float(getattr(node.params, "seconds", 0.0)) for node in compiled.nodes
-               if node.spec.type == "input.window"]
-    return max([4.0, *(w + 1.0 for w in windows)])
 
 
 def _read_json_list(path: Path) -> list[Any]:

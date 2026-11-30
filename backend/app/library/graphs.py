@@ -1,6 +1,6 @@
 """Saved graphs (editor drafts). A saved graph may be invalid; deploying validates it.
 
-Graphs in ``configs/graphs`` seed the library the first time it is empty.
+Example graphs in ``configs/graphs`` are copied in when missing.
 """
 
 import json
@@ -24,9 +24,10 @@ class GraphLibrary:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        if seed_dir and seed_dir.is_dir() and not any(self.root.glob("*.json")):
+        if seed_dir and seed_dir.is_dir():  # add example graphs the library does not have yet
             for path in seed_dir.glob("*.json"):
-                shutil.copyfile(path, self.root / path.name)
+                if not (self.root / path.name).exists():
+                    shutil.copyfile(path, self.root / path.name)
 
     def list(self) -> list[dict[str, Any]]:
         rows = []

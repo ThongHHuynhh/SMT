@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import app.nodes  # noqa: F401 - registers built-in nodes
+from app.cli_learning import add_learning_commands
 from app.core.settings import Settings, get_settings
+from app.learning.prototypes import PrototypeError, check_prototypes
 from app.platform.context import ExecutionMode, Services
 from app.platform.deployments import DeploymentNotFound, DeploymentStore
 from app.platform.engine import Engine, TickResult
@@ -53,15 +55,18 @@ def cmd_validate(args: argparse.Namespace, settings: Settings) -> int:
 
 def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     """Replay a video through a graph on the source clock; write events to the database."""
-    compiled = compile_graph(_load_graph(args.graph), default_registry)
+    graph = _load_graph(args.graph)
+    compiled = compile_graph(graph, default_registry)
+    check_prototypes(graph, default_registry, settings.data_dir / "prototypes")
     engine = make_engine(args.database or settings.resolved_database_url)
     upgrade_database(engine)
     store = EventStore(engine)
     buffer = FrameBuffer(args.camera, max_seconds=args.buffer_seconds,
                          max_frames=args.buffer_frames)
     mode = ExecutionMode.PREVIEW if args.preview else ExecutionMode.DEPLOYED
-    runner_engine = Engine(compiled, Services(station_id=settings.station_id,
-                                              frames={args.camera: buffer}, events=store), mode)
+    services = Services(station_id=settings.station_id, frames={args.camera: buffer},
+                        events=store, prototypes_dir=settings.data_dir / "prototypes")
+    runner_engine = Engine(compiled, services, mode)
 
     def on_tick(result: TickResult) -> None:
         for node_id, outputs in result.outputs.items():
@@ -132,6 +137,7 @@ def build_parser() -> argparse.ArgumentParser:
     rollback.set_defaults(func=cmd_rollback)
 
     sub.add_parser("history", help="list revisions").set_defaults(func=cmd_history)
+    add_learning_commands(sub)
     return parser
 
 
@@ -143,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     except GraphError as exc:
         print(json.dumps({"error": "invalid graph", "detail": str(exc),
                           "issues": [i.to_dict() for i in exc.issues]}), file=sys.stderr)
-    except (SourceError, DeploymentNotFound) as exc:
+    except (SourceError, DeploymentNotFound, PrototypeError, RuntimeError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
     return 2
 

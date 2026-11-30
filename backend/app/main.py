@@ -32,7 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     events = EventStore(engine)
     videos = VideoLibrary(data / "videos", max_bytes=settings.max_upload_mb * 1024**2)
     runs = RunManager(data / "runs", videos=videos, registry=default_registry, events=events,
-                      station_id=settings.station_id)
+                      station_id=settings.station_id, prototypes_dir=data / "prototypes")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

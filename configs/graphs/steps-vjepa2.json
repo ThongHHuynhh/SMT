@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "Step recognition (V-JEPA 2)",
+  "nodes": [
+    {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 2.0, "sample_fps": 8}, "position": {"x": 0, "y": 0}},
+    {"id": "roi", "type": "preprocess.roi_crop", "params": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}, "position": {"x": 240, "y": 0}},
+    {"id": "model", "type": "model.vjepa2", "params": {"checkpoint": "vitl", "precision": "fp16", "frames": 16}, "position": {"x": 480, "y": 0}},
+    {"id": "match", "type": "inference.match_action", "params": {"prototypes": "", "method": "knn", "k": 3, "unknown_threshold": 0.5}, "position": {"x": 720, "y": 0}},
+    {"id": "actions", "type": "logic.action_events", "params": {"confirm_ticks": 2}, "position": {"x": 960, "y": 0}},
+    {"id": "store", "type": "result.event_store", "position": {"x": 1200, "y": 0}}
+  ],
+  "edges": [
+    {"source": "window", "source_port": "clip", "target": "roi", "target_port": "clip"},
+    {"source": "roi", "source_port": "clip", "target": "model", "target_port": "clip"},
+    {"source": "model", "source_port": "embedding", "target": "match", "target_port": "embedding"},
+    {"source": "match", "source_port": "scores", "target": "actions", "target_port": "scores"},
+    {"source": "actions", "source_port": "events", "target": "store", "target_port": "events"}
+  ]
+}
