@@ -17,4 +17,4 @@ USER vi
 
 ENV PATH="/app/.venv/bin:$PATH" VI_DATA_DIR=/data
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:create_app", "--factory", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"]

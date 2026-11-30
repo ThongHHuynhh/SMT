@@ -1,10 +1,152 @@
-"""Command line entry point: ``vi <command>``."""
+"""Command line: ``vi nodes | validate | run | deploy | rollback | history``."""
 
 import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import app.nodes  # noqa: F401 - registers built-in nodes
+from app.core.settings import Settings, get_settings
+from app.platform.context import ExecutionMode, Services
+from app.platform.deployments import DeploymentNotFound, DeploymentStore
+from app.platform.engine import Engine, TickResult
+from app.platform.graph import (
+    GraphError,
+    GraphIssue,
+    GraphSpec,
+    Severity,
+    compile_graph,
+    parse_graph,
+)
+from app.platform.registry import default_registry
+from app.runtime.frame_buffer import FrameBuffer
+from app.runtime.runner import OfflineRunner
+from app.runtime.sources import SourceError, VideoFileSource
+from app.storage.db import make_engine, upgrade_database
+from app.storage.events import EventStore
+
+
+def _load_graph(path: Path) -> GraphSpec:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # JSON and Unicode errors are ValueErrors
+        raise GraphError([GraphIssue(Severity.ERROR, f"cannot read {path}: {exc}")]) from exc
+    return parse_graph(raw)
+
+
+def _print(value: Any) -> None:
+    print(json.dumps(value, indent=2, default=str))
+
+
+def cmd_nodes(args: argparse.Namespace, settings: Settings) -> int:
+    _print(default_registry.catalog())
+    return 0
+
+
+def cmd_validate(args: argparse.Namespace, settings: Settings) -> int:
+    compiled = compile_graph(_load_graph(args.graph), default_registry)
+    _print({"valid": True, "hash": compiled.hash,
+            "warnings": [w.to_dict() for w in compiled.warnings]})
+    return 0
+
+
+def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
+    """Replay a video through a graph on the source clock; write events to the database."""
+    compiled = compile_graph(_load_graph(args.graph), default_registry)
+    engine = make_engine(args.database or settings.resolved_database_url)
+    upgrade_database(engine)
+    store = EventStore(engine)
+    buffer = FrameBuffer(args.camera, max_seconds=args.buffer_seconds,
+                         max_frames=args.buffer_frames)
+    mode = ExecutionMode.PREVIEW if args.preview else ExecutionMode.DEPLOYED
+    runner_engine = Engine(compiled, Services(station_id=settings.station_id,
+                                              frames={args.camera: buffer}, events=store), mode)
+
+    def on_tick(result: TickResult) -> None:
+        for node_id, outputs in result.outputs.items():
+            for event in outputs.get("events") or []:
+                print(json.dumps({"node": node_id, "category": event.category.value,
+                                  "ts": round(event.ts, 3), "score": event.score}))
+        for node_id in result.failed:
+            print(json.dumps({"node": node_id, "tick_ts": round(result.tick_ts, 3),
+                              "error": result.runs[node_id].message}), file=sys.stderr)
+
+    source = VideoFileSource(args.video, camera_id=args.camera, max_side=args.max_side)
+    stats = OfflineRunner(source, buffer, runner_engine, stride_s=args.stride,
+                          on_tick=on_tick).run()
+    print(json.dumps({"summary": stats.summary()}), file=sys.stderr)
+    return 1 if stats.ticks_with_failures else 0
+
+
+def _deployments(settings: Settings) -> DeploymentStore:
+    return DeploymentStore(settings.deployments_dir, default_registry,
+                           station_id=settings.station_id)
+
+
+def cmd_deploy(args: argparse.Namespace, settings: Settings) -> int:
+    deployment, created = _deployments(settings).deploy(_load_graph(args.graph), note=args.note)
+    _print({**deployment.summary(), "created": created})
+    return 0
+
+
+def cmd_rollback(args: argparse.Namespace, settings: Settings) -> int:
+    _print(_deployments(settings).rollback(args.revision).summary())
+    return 0
+
+
+def cmd_history(args: argparse.Namespace, settings: Settings) -> int:
+    _print(_deployments(settings).history())
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="vi", description="Visual intelligence platform")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("nodes", help="print the node catalogue").set_defaults(func=cmd_nodes)
+
+    validate = sub.add_parser("validate", help="check a graph JSON file")
+    validate.add_argument("graph", type=Path)
+    validate.set_defaults(func=cmd_validate)
+
+    run = sub.add_parser("run", help="replay a video file through a graph")
+    run.add_argument("graph", type=Path)
+    run.add_argument("--video", type=Path, required=True)
+    run.add_argument("--camera", default="cam0")
+    run.add_argument("--stride", type=float, default=0.5, help="seconds between ticks")
+    run.add_argument("--max-side", type=int, default=None, help="downscale frames on decode")
+    run.add_argument("--buffer-seconds", type=float, default=4.0)
+    run.add_argument("--buffer-frames", type=int, default=240)
+    run.add_argument("--database", default=None, help="SQLAlchemy URL (default: settings)")
+    run.add_argument("--preview", action="store_true", help="skip nodes with external effects")
+    run.set_defaults(func=cmd_run)
+
+    deploy = sub.add_parser("deploy", help="activate a graph as a new revision")
+    deploy.add_argument("graph", type=Path)
+    deploy.add_argument("--note", default="")
+    deploy.set_defaults(func=cmd_deploy)
+
+    rollback = sub.add_parser("rollback", help="redeploy an earlier revision")
+    rollback.add_argument("--revision", type=int, default=None)
+    rollback.set_defaults(func=cmd_rollback)
+
+    sub.add_parser("history", help="list revisions").set_defaults(func=cmd_history)
+    return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="vi", description="Visual intelligence platform")
-    parser.add_subparsers(dest="command", required=True)
-    parser.parse_args(argv)
-    return 0
+    args = build_parser().parse_args(argv)
+    try:
+        code: int = args.func(args, get_settings())
+        return code
+    except GraphError as exc:
+        print(json.dumps({"error": "invalid graph", "detail": str(exc),
+                          "issues": [i.to_dict() for i in exc.issues]}), file=sys.stderr)
+    except (SourceError, DeploymentNotFound) as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

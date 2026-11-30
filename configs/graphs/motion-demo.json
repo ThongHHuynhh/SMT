@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "Motion demo",
+  "nodes": [
+    {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 1.0, "sample_fps": 8}, "position": {"x": 0, "y": 0}},
+    {"id": "roi", "type": "preprocess.roi_crop", "params": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}, "position": {"x": 240, "y": 0}},
+    {"id": "motion", "type": "inference.motion", "params": {"threshold": 8.0}, "position": {"x": 480, "y": 0}},
+    {"id": "change", "type": "logic.event_on_change", "position": {"x": 720, "y": 0}},
+    {"id": "store", "type": "result.event_store", "position": {"x": 960, "y": 0}}
+  ],
+  "edges": [
+    {"source": "window", "source_port": "clip", "target": "roi", "target_port": "clip"},
+    {"source": "roi", "source_port": "clip", "target": "motion", "target_port": "clip"},
+    {"source": "motion", "source_port": "motion", "target": "change", "target_port": "signal"},
+    {"source": "change", "source_port": "events", "target": "store", "target_port": "events"}
+  ]
+}
