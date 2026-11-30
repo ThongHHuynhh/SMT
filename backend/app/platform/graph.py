@@ -125,9 +125,8 @@ def graph_hash(graph: CompiledGraph) -> str:
     """
     payload = {
         "schema_version": graph.spec.schema_version,
-        "nodes": sorted(({"id": n.id, "type": n.spec.type,
-                          "params": n.params.model_dump(mode="json")} for n in graph.nodes),
-                        key=lambda n: n["id"]),
+        "nodes": [{"id": n.id, "type": n.spec.type, "params": n.params.model_dump(mode="json")}
+                  for n in sorted(graph.nodes, key=lambda n: n.id)],
         "edges": sorted([e.source, e.source_port, e.target, e.target_port]
                         for e in graph.spec.edges),
     }
