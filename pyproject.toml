@@ -12,8 +12,17 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
+    "python-multipart>=0.0.9",
     "sqlalchemy>=2.0",
     "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+# Model inference (F3+). Install with: uv sync --extra ml
+ml = [
+    "safetensors>=0.4",
+    "torch>=2.7",
+    "transformers>=4.53",
 ]
 
 [project.scripts]
@@ -26,6 +35,14 @@ dev = [
     "pytest>=8.3",
     "ruff>=0.6",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
 
 [build-system]
 requires = ["hatchling"]

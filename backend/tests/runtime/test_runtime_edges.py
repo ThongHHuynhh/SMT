@@ -137,3 +137,19 @@ def test_tick_results_reach_the_callback(test_video):
 
     assert [r.runs["r"].status.value for r in results] == ["ok"] * len(results)
     assert len(results) == 4
+
+
+def test_offline_runner_stops_when_cancelled(test_video):
+    import threading
+
+    registry, seen = tick_recorder()
+    cancel = threading.Event()
+
+    def on_tick(result: TickResult) -> None:
+        cancel.set()
+
+    stats = OfflineRunner(VideoFileSource(test_video), FrameBuffer("cam0"), engine_for(registry),
+                          stride_s=0.5, on_tick=on_tick, cancel=cancel).run()
+
+    assert stats.ticks == 1
+    assert stats.frames < FRAMES

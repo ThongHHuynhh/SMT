@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     database_url: str | None = None
     station_id: str = "station-1"
+    max_upload_mb: int = 4096
 
     @property
     def resolved_database_url(self) -> str:

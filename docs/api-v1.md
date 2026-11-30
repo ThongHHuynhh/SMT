@@ -1,0 +1,87 @@
+# API v1 contract
+
+Base: `http://localhost:8000/v1`. JSON everywhere except file upload and video download.
+Errors: `{"detail": "..."}` or, for graph problems, `{"detail": {"issues": [Issue]}}` with HTTP 422.
+The web UI is served from `/` when `frontend/dist` exists. Dev: Vite on `:5173` proxies `/v1` to `:8000`.
+
+Status column: **live** = exists now, **A2** = built this round.
+
+## Shapes
+
+```ts
+type Issue = { severity: "error" | "warning"; message: string; node_id: string | null };
+
+type Graph = {                       // stored graph JSON (schema_version 1)
+  schema_version: 1; name: string;
+  nodes: { id: string; type: string; params: Record<string, unknown>;
+           position?: { x: number; y: number }; ui?: Record<string, unknown> }[];
+  edges: { source: string; source_port: string; target: string; target_port: string }[];
+  ui?: Record<string, unknown>;
+};
+
+type NodeType = {                    // one entry of GET /nodes
+  type: string; stage: "input" | "preprocess" | "inference" | "logic" | "result";
+  title: string; description: string;
+  inputs: Port[]; outputs: Port[];
+  params_schema: JSONSchema;         // Pydantic JSON Schema: build the inspector form from it
+  side_effect: "none" | "external"; stateful: boolean; deprecated: boolean;
+};
+type Port = { name: string; type: string; required: boolean; description: string };
+
+type Video = { id: string; name: string; size_bytes: number; duration_s: number;
+               fps: number; width: number; height: number; frames: number; added_at: string };
+
+type Procedure = { id: string; name: string; description: string;
+                   steps: { id: string; name: string; description: string }[] };
+
+type Labels = { video_id: string; procedure_id: string; role: "demo" | "test";
+                segments: { step_id: string; start_s: number; end_s: number }[];
+                updated_at: string };
+
+type RunStatus = "queued" | "running" | "done" | "failed";
+type Run = { id: string; status: RunStatus; progress: number;   // 0..1
+             video_id: string; graph: Graph; stride_s: number; max_side: number | null;
+             store_events: boolean; created_at: string; error: string | null;
+             summary: Record<string, unknown> | null; ticks?: Tick[] };  // ticks only on GET /runs/{id}
+type Tick = { ts: number;                                       // seconds from video start
+              nodes: Record<string, { status: "ok" | "skipped" | "failed" | "preview_blocked";
+                                      ms: number; message: string }>;
+              outputs: Record<string, Record<string, unknown>> };  // node_id -> port -> summary
+```
+
+Output summaries in `Tick.outputs` (by port type):
+`clip` → `{frames, t_start, t_end, width, height}`; `signal` → `{value, score}`;
+`events` → `[{category, ts, score, observed_action, expected_action}]`;
+`embedding` → `{dim, encoder}`; `action_scores` → `{label, unknown, top: [{step_id, score}]}`.
+
+## Endpoints
+
+| Method | Path | Body / query | Returns | Status |
+|---|---|---|---|---|
+| GET | `/nodes` | | `{stages, port_types, nodes: NodeType[]}` | live |
+| POST | `/graphs/validate` | `Graph` | `{valid, issues: Issue[], hash}` | live |
+| GET | `/graphs` | | `{name, title, updated_at}[]` | A2 |
+| GET | `/graphs/{name}` | | `Graph` | A2 |
+| PUT | `/graphs/{name}` | `Graph` (may be invalid; saved as draft) | `Graph` | A2 |
+| DELETE | `/graphs/{name}` | | 204 | A2 |
+| GET | `/deployments` | | `{active_revision, revisions: Summary[]}` | live |
+| GET | `/deployments/active` | | Deployment (404 if none) | live |
+| GET | `/deployments/{revision}` | | Deployment | live |
+| POST | `/deployments` | `{graph, note}` | 201 new / 200 unchanged / 422 issues | live |
+| POST | `/deployments/rollback` | `{revision?: number}` | 201 / 404 | live |
+| GET | `/events` | `limit, category, station_id` | event rows, newest first | live |
+| GET | `/videos` | | `Video[]` newest first | A2 |
+| POST | `/videos` | multipart `file` | `Video` (201) | A2 |
+| GET | `/videos/{id}/file` | supports `Range` | video bytes (for `<video>`) | A2 |
+| DELETE | `/videos/{id}` | | 204 (also deletes its labels) | A2 |
+| GET | `/procedures` | | `Procedure[]` | A2 |
+| PUT | `/procedures/{id}` | `Procedure` | `Procedure` | A2 |
+| DELETE | `/procedures/{id}` | | 204 | A2 |
+| GET | `/videos/{id}/labels` | | `Labels` (404 if none) | A2 |
+| PUT | `/videos/{id}/labels` | `Labels` without `updated_at` | `Labels`; 422 on overlap, out of range, unknown step | A2 |
+| POST | `/runs` | `{video_id, graph? or graph_name?, stride_s=0.5, max_side=640, store_events=false}` | `Run` (202) | A2 |
+| GET | `/runs` | | `Run[]` without ticks, newest first | A2 |
+| GET | `/runs/{id}` | | `Run` with `ticks` | A2 |
+
+Runs execute one at a time in the background on the source clock (same as `vi run`).
+`store_events=false` runs in preview mode: nothing is written to the event database.

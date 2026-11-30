@@ -59,12 +59,15 @@ def _record(stats: RunStats, result: TickResult) -> None:
 
 class OfflineRunner:
     def __init__(self, source: FrameSource, buffer: FrameBuffer, engine: Engine,
-                 *, stride_s: float = 0.5, on_tick: TickCallback | None = None) -> None:
+                 *, stride_s: float = 0.5, on_tick: TickCallback | None = None,
+                 cancel: threading.Event | None = None) -> None:
+        """``cancel``: when set, the replay stops after the current frame."""
         if stride_s <= 0:
             raise ValueError("stride_s must be positive")
         self.source, self.buffer, self.engine = source, buffer, engine
         self.stride_s = stride_s
         self.on_tick = on_tick
+        self.cancel = cancel
         self.stats = RunStats()
 
     def run(self) -> RunStats:
@@ -74,6 +77,8 @@ class OfflineRunner:
             last_tick: float | None = None
             last_ts: float | None = None
             while (frame := self.source.read()) is not None:
+                if self.cancel is not None and self.cancel.is_set():
+                    return self.stats
                 self.buffer.append(frame)
                 self.stats.frames += 1
                 last_ts = frame.ts

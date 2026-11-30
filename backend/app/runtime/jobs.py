@@ -1,0 +1,280 @@
+"""Background runs: replay a library video through a graph and keep a per-tick timeline.
+
+One worker thread runs jobs in order (models share one GPU). Each run is a
+small ``<id>.json`` (status, summary) plus ``<id>.ticks.json`` written when the
+run ends. While a run is active its live state is served from memory.
+Runs left queued or running by a crash are marked failed at startup.
+"""
+
+import json
+import logging
+import queue
+import threading
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field, ValidationError
+
+from app.core.files import replace_atomic
+from app.library.videos import VideoLibrary
+from app.platform.context import ExecutionMode, Services
+from app.platform.engine import Engine, TickResult
+from app.platform.graph import CompiledGraph, GraphSpec, compile_graph
+from app.platform.registry import Registry
+from app.platform.types import Clip, Event, Signal
+from app.runtime.frame_buffer import FrameBuffer
+from app.runtime.runner import OfflineRunner
+from app.runtime.sources import VideoFileSource
+from app.storage.events import EventStore
+
+log = logging.getLogger(__name__)
+
+
+class RunStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class Run(BaseModel):
+    id: str
+    status: RunStatus
+    progress: float = 0.0
+    video_id: str
+    graph: GraphSpec
+    stride_s: float
+    max_side: int | None
+    store_events: bool
+    created_at: datetime
+    error: str | None = None
+    summary: dict[str, Any] | None = None
+
+
+class RunRequest(BaseModel):
+    video_id: str
+    graph: GraphSpec
+    stride_s: float = Field(default=0.5, ge=0.05, le=10)
+    max_side: int | None = Field(default=640, ge=64, le=4096)
+    store_events: bool = False
+
+
+class RunNotFound(LookupError):
+    pass
+
+
+class RunError(ValueError):
+    pass
+
+
+MAX_TICKS = 20_000  # per run; keeps the timeline small enough to hold and serve
+
+
+Summarizer = Callable[[Any], Any]
+
+
+def _event(e: Event) -> dict[str, Any]:
+    return {"category": e.category.value, "ts": round(e.ts, 3), "score": e.score,
+            "observed_action": e.observed_action, "expected_action": e.expected_action}
+
+
+# Payload type -> JSON summary for the timeline. Nodes with new payload types add entries.
+SUMMARIZERS: dict[type, Summarizer] = {
+    Clip: lambda c: {"frames": len(c), "t_start": round(c.t_start, 3), "t_end": round(c.t_end, 3),
+                     "width": int(c.frames.shape[2]), "height": int(c.frames.shape[1])},
+    Signal: lambda s: {"value": s.value, "score": round(s.score, 4)},
+    Event: _event,
+}
+
+
+def summarize(value: Any) -> Any:
+    if isinstance(value, list):
+        return [summarize(item) for item in value]
+    summarizer = SUMMARIZERS.get(type(value))
+    if summarizer is not None:
+        return summarizer(value)
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return {"type": type(value).__name__}
+
+
+def tick_record(result: TickResult) -> dict[str, Any]:
+    return {
+        "ts": round(result.tick_ts, 3),
+        "nodes": {node_id: {"status": run.status.value, "ms": round(run.duration_ms, 2),
+                            "message": run.message} for node_id, run in result.runs.items()},
+        "outputs": {node_id: {port: summarize(value) for port, value in outputs.items()}
+                    for node_id, outputs in result.outputs.items()},
+    }
+
+
+class RunManager:
+    def __init__(self, root: Path, *, videos: VideoLibrary, registry: Registry,
+                 events: EventStore, station_id: str) -> None:
+        self.root = root
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.videos, self.registry, self.events = videos, registry, events
+        self.station_id = station_id
+        self._queue: queue.Queue[str | None] = queue.Queue()
+        self._lock = threading.Lock()
+        self._active: Run | None = None
+        self._active_ticks: list[dict[str, Any]] = []
+        self._thread: threading.Thread | None = None
+        self._stopping = threading.Event()
+        self._fail_interrupted()
+
+    def start(self) -> None:
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._work, name="vi-runs", daemon=True)
+            self._thread.start()
+
+    def stop(self, timeout: float = 10.0) -> None:
+        """Cancel the active run, leave queued runs (marked interrupted on next start)."""
+        self._stopping.set()
+        if self._thread and self._thread.is_alive():
+            self._queue.put(None)
+            self._thread.join(timeout)
+            if self._thread.is_alive():
+                log.warning("run worker did not stop within %.0fs", timeout)
+
+    def submit(self, request: RunRequest) -> Run:
+        """Queue a run. Raises GraphError for a graph that does not compile."""
+        if self._stopping.is_set():
+            raise RunError("server is shutting down")
+        video = self.videos.get(request.video_id)
+        compile_graph(request.graph, self.registry)
+        if video.duration_s / request.stride_s > MAX_TICKS:
+            raise RunError(f"{video.duration_s:.0f}s at stride {request.stride_s}s is more than "
+                           f"{MAX_TICKS} ticks; raise stride_s")
+        run = Run(id=uuid.uuid4().hex[:12], status=RunStatus.QUEUED,
+                  created_at=datetime.now(UTC), **request.model_dump())
+        self._save(run)
+        self._queue.put(run.id)
+        return run
+
+    def get(self, run_id: str, *, with_ticks: bool = True) -> dict[str, Any]:
+        with self._lock:
+            if self._active is not None and self._active.id == run_id:
+                data = self._active.model_dump(mode="json")
+                if with_ticks:
+                    data["ticks"] = list(self._active_ticks)
+                return data
+        run = self._load(run_id)
+        data = run.model_dump(mode="json")
+        if with_ticks:
+            ticks_path = self.root / f"{run_id}.ticks.json"
+            data["ticks"] = _read_json_list(ticks_path)
+        return data
+
+    def list(self) -> list[dict[str, Any]]:
+        rows = []
+        for path in self.root.glob("*.json"):
+            if path.name.endswith(".ticks.json"):
+                continue
+            try:
+                rows.append(self.get(path.stem, with_ticks=False))
+            except (RunNotFound, ValidationError, ValueError):
+                continue
+        return sorted(rows, key=lambda r: r["created_at"], reverse=True)
+
+    def _work(self) -> None:
+        while (run_id := self._queue.get()) is not None:
+            if self._stopping.is_set():
+                break
+            try:
+                self._execute(self._load(run_id))
+            except Exception:  # one broken run (disk full, bad file) must not stop the worker
+                log.exception("run %s could not be executed or saved", run_id)
+            finally:
+                with self._lock:
+                    self._active, self._active_ticks = None, []
+
+    def _execute(self, run: Run) -> None:
+        run.status = RunStatus.RUNNING
+        with self._lock:
+            self._active, self._active_ticks = run, []
+        self._save(run)
+        ticks: list[dict[str, Any]] = []
+        try:
+            compiled = compile_graph(run.graph, self.registry)
+            camera_id = _single_camera(compiled)
+            video = self.videos.get(run.video_id)
+            buffer = FrameBuffer(camera_id, max_seconds=_buffer_seconds(compiled),
+                                 max_frames=10_000)
+            mode = ExecutionMode.DEPLOYED if run.store_events else ExecutionMode.PREVIEW
+            services = Services(station_id=self.station_id, frames={camera_id: buffer},
+                                events=self.events)
+            engine = Engine(compiled, services, mode)
+
+            def on_tick(result: TickResult) -> None:
+                record = tick_record(result)
+                ticks.append(record)
+                with self._lock:
+                    self._active_ticks.append(record)
+                    if video.duration_s > 0:
+                        run.progress = min(1.0, result.tick_ts / video.duration_s)
+
+            source = VideoFileSource(self.videos.path(run.video_id), camera_id=camera_id,
+                                     max_side=run.max_side)
+            stats = OfflineRunner(source, buffer, engine, stride_s=run.stride_s,
+                                  on_tick=on_tick, cancel=self._stopping).run()
+            run.summary = stats.summary()
+            if self._stopping.is_set():
+                run.status, run.error = RunStatus.FAILED, "cancelled: server shutting down"
+            else:
+                run.status, run.progress = RunStatus.DONE, 1.0
+        except Exception as exc:
+            log.exception("run %s failed", run.id)
+            run.status, run.error = RunStatus.FAILED, f"{type(exc).__name__}: {exc}"
+        replace_atomic(self.root / f"{run.id}.ticks.json", _dumps(ticks))
+        self._save(run)
+
+    def _save(self, run: Run) -> None:
+        replace_atomic(self.root / f"{run.id}.json", run.model_dump_json(indent=2))
+
+    def _load(self, run_id: str) -> Run:
+        path = self.root / f"{run_id}.json"
+        if not run_id.isalnum() or not path.is_file():
+            raise RunNotFound(f"run {run_id} not found")
+        return Run.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def _fail_interrupted(self) -> None:
+        for path in self.root.glob("*.json"):
+            if path.name.endswith(".ticks.json"):
+                continue
+            try:
+                run = Run.model_validate_json(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, ValidationError):
+                continue
+            if run.status in (RunStatus.QUEUED, RunStatus.RUNNING):
+                self._save(run.model_copy(update={
+                    "status": RunStatus.FAILED, "error": "interrupted by a server restart"}))
+
+
+def _single_camera(compiled: CompiledGraph) -> str:
+    cameras = {str(node.params.camera_id) for node in compiled.nodes
+               if node.spec.type == "input.window" and hasattr(node.params, "camera_id")}
+    if len(cameras) > 1:
+        raise RunError(f"a run replays one video, but the graph reads cameras {sorted(cameras)}")
+    return str(cameras.pop()) if cameras else "cam0"
+
+
+def _buffer_seconds(compiled: CompiledGraph) -> float:
+    windows = [float(getattr(node.params, "seconds", 0.0)) for node in compiled.nodes
+               if node.spec.type == "input.window"]
+    return max([4.0, *(w + 1.0 for w in windows)])
+
+
+def _read_json_list(path: Path) -> list[Any]:
+    if not path.is_file():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, list) else []
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))

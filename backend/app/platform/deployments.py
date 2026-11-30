@@ -12,16 +12,14 @@ and skipped, so a station can always deploy its way out.
 """
 
 import logging
-import os
-import tempfile
 import threading
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from app.core.files import create_exclusive, replace_atomic
 from app.platform.graph import CompiledGraph, GraphSpec, compile_graph
 from app.platform.registry import Registry
 
@@ -120,10 +118,10 @@ class DeploymentStore:
                 graph=compiled.spec,
             )
             text = deployment.model_dump_json(indent=2)
-            if _create_exclusive(self._revisions_dir / f"{number:06d}.json", text):
+            if create_exclusive(self._revisions_dir / f"{number:06d}.json", text):
                 break
             number += 1  # another process took this number
-        _replace_atomic(self._active_path, text)
+        replace_atomic(self._active_path, text)
         return deployment
 
     def _revision_files(self) -> dict[int, Path]:
@@ -150,44 +148,3 @@ def _read(path: Path) -> Deployment | None:
     except (OSError, ValueError, ValidationError) as exc:
         log.error("cannot read deployment file %s: %s", path, exc)
         return None
-
-
-def _write_temp(directory: Path, name: str, text: str) -> Path:
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-    return Path(tmp)
-
-
-def _create_exclusive(path: Path, text: str) -> bool:
-    """Write ``path`` complete or not at all. False if it already exists."""
-    tmp = _write_temp(path.parent, path.name, text)
-    try:
-        os.link(tmp, path)
-        return True
-    except FileExistsError:
-        return False
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-def _replace_atomic(path: Path, text: str, attempts: int = 5) -> None:
-    """Atomic replace. Retries briefly on Windows, where a reader holding the file blocks it."""
-    tmp = _write_temp(path.parent, path.name, text)
-    try:
-        for attempt in range(attempts):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                if attempt == attempts - 1:
-                    raise
-                time.sleep(0.05 * (attempt + 1))
-    finally:
-        tmp.unlink(missing_ok=True)
