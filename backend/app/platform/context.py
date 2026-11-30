@@ -16,6 +16,8 @@ class ExecutionMode(StrEnum):
 
 
 class FrameReader(Protocol):
+    max_seconds: float
+
     def window(self, seconds: float, *, end_ts: float | None = None,
                sample_fps: float | None = None) -> Clip | None: ...
 

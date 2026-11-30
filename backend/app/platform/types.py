@@ -73,9 +73,12 @@ class Clip:
 
 @dataclass(frozen=True, slots=True)
 class Signal:
+    """A true/false observation at time ``ts`` from one camera."""
+
     value: bool
     score: float
     ts: float
+    camera_id: str
 
 
 class EventCategory(StrEnum):
