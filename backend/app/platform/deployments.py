@@ -83,7 +83,7 @@ class DeploymentStore:
                 earlier = [r for r in self._revision_files() if r < current]
                 if not earlier:
                     raise DeploymentNotFound("no earlier revision to roll back to")
-                revision = earlier[-1]
+                revision = max(earlier)  # directory listing order is not sorted on Linux
             target = self._read_revision(revision)
             compiled = compile_graph(target.graph, self.registry)
             return self._activate(compiled, note=f"rollback to revision {revision}",
