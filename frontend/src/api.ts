@@ -1,0 +1,275 @@
+// Typed client for docs/api-v1.md. Shapes mirror the contract; keep them in sync.
+
+export type Issue = { severity: "error" | "warning"; message: string; node_id: string | null };
+
+export type GraphNode = {
+  id: string;
+  type: string;
+  params: Record<string, unknown>;
+  position?: { x: number; y: number };
+  ui?: Record<string, unknown>;
+};
+export type GraphEdge = { source: string; source_port: string; target: string; target_port: string };
+export type Graph = {
+  schema_version: 1;
+  name: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  ui?: Record<string, unknown>;
+};
+export type GraphListItem = { name: string; title: string; updated_at: string };
+
+export type JSONSchema = {
+  type?: string | string[];
+  title?: string;
+  description?: string;
+  default?: unknown;
+  enum?: unknown[];
+  const?: unknown;
+  $ref?: string;
+  anyOf?: JSONSchema[];
+  oneOf?: JSONSchema[];
+  allOf?: JSONSchema[];
+  properties?: Record<string, JSONSchema>;
+  required?: string[];
+  $defs?: Record<string, JSONSchema>;
+  definitions?: Record<string, JSONSchema>;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  multipleOf?: number;
+  items?: JSONSchema;
+};
+
+export type Stage = "input" | "preprocess" | "inference" | "logic" | "result";
+export type Port = { name: string; type: string; required: boolean; description: string };
+export type NodeType = {
+  type: string;
+  stage: Stage;
+  title: string;
+  description: string;
+  inputs: Port[];
+  outputs: Port[];
+  params_schema: JSONSchema;
+  side_effect: "none" | "external";
+  stateful: boolean;
+  deprecated: boolean;
+};
+export type Catalog = { stages: string[]; port_types: Record<string, string>; nodes: NodeType[] };
+
+export type ValidateResult = { valid: boolean; issues: Issue[]; hash: string | null };
+
+export type DeploymentSummary = {
+  schema_version?: 1;
+  revision: number;
+  graph_hash?: string;
+  deployed_at?: string;
+  station_id?: string;
+  note?: string;
+  rollback_of?: number | null;
+  error?: string; // unreadable revision file
+};
+export type Deployment = DeploymentSummary & { graph: Graph };
+export type DeploymentHistory = { active_revision: number | null; revisions: DeploymentSummary[] };
+
+export type EventRow = {
+  event_id: string;
+  category: string;
+  ts: number;
+  recorded_at: string;
+  station_id: string;
+  camera_id: string;
+  deployment_revision: number | null;
+  verification: string;
+  review_status: string;
+  score: number | null;
+  recipe_id: string | null;
+  recipe_version: number | null;
+  cycle_id: string | null;
+  product_id: string | null;
+  observed_action: string | null;
+  expected_action: string | null;
+  model_version: string | null;
+  clip_path: string | null;
+  evidence: Record<string, unknown>;
+};
+
+export type Video = {
+  id: string;
+  name: string;
+  size_bytes: number;
+  duration_s: number;
+  fps: number;
+  width: number;
+  height: number;
+  frames: number;
+  added_at: string;
+};
+
+export type ProcedureStep = { id: string; name: string; description: string };
+export type Procedure = { id: string; name: string; description: string; steps: ProcedureStep[] };
+
+export type Segment = { step_id: string; start_s: number; end_s: number };
+export type Labels = {
+  video_id: string;
+  procedure_id: string;
+  role: "demo" | "test";
+  segments: Segment[];
+  updated_at: string;
+};
+
+export type RunStatus = "queued" | "running" | "done" | "failed";
+export type NodeTickStatus = { status: "ok" | "skipped" | "failed" | "preview_blocked"; ms: number; message: string };
+export type Tick = {
+  ts: number;
+  nodes: Record<string, NodeTickStatus>;
+  outputs: Record<string, Record<string, unknown>>;
+};
+export type Run = {
+  id: string;
+  status: RunStatus;
+  progress: number;
+  video_id: string;
+  graph: Graph;
+  stride_s: number;
+  max_side: number | null;
+  store_events: boolean;
+  created_at: string;
+  error: string | null;
+  summary: Record<string, unknown> | null;
+  ticks?: Tick[];
+};
+export type RunRequest = {
+  video_id: string;
+  graph?: Graph;
+  graph_name?: string;
+  stride_s?: number;
+  max_side?: number | null;
+  store_events?: boolean;
+};
+
+/** A non-2xx response. `issues` is set when the body was `{detail: {issues}}`. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly issues: Issue[] = [],
+  ) {
+    super(message);
+  }
+}
+
+const BASE = "/v1";
+
+function detailMessage(detail: unknown): { message: string; issues: Issue[] } {
+  if (typeof detail === "string") return { message: detail, issues: [] };
+  if (detail && typeof detail === "object" && "issues" in detail && Array.isArray(detail.issues)) {
+    const issues = detail.issues as Issue[];
+    return { message: issues.map((i) => i.message).join("; "), issues };
+  }
+  if (Array.isArray(detail)) {
+    // FastAPI request validation: [{loc, msg}]
+    const parts = detail.map((d: { loc?: unknown[]; msg?: string }) =>
+      [Array.isArray(d.loc) ? d.loc.slice(1).join(".") : "", d.msg ?? ""].filter(Boolean).join(": "),
+    );
+    return { message: parts.join("; "), issues: [] };
+  }
+  return { message: JSON.stringify(detail), issues: [] };
+}
+
+async function request<T>(method: string, path: string, body?: unknown, init?: RequestInit): Promise<{ status: number; data: T }> {
+  const headers: Record<string, string> = {};
+  let payload: BodyInit | undefined;
+  if (body instanceof FormData) payload = body;
+  else if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, { method, headers, body: payload, ...init });
+  } catch (e) {
+    if (init?.signal?.aborted) throw e; // caller cancelled; not a backend problem
+    throw new ApiError(0, "Backend unreachable");
+  }
+  if (res.status === 204) return { status: 204, data: undefined as T };
+  const text = await res.text();
+  let data: unknown = undefined;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+  if (!res.ok) {
+    const detail = data && typeof data === "object" && "detail" in data ? (data as { detail: unknown }).detail : data;
+    const { message, issues } = detailMessage(detail ?? res.statusText);
+    throw new ApiError(res.status, message || `HTTP ${res.status}`, issues);
+  }
+  return { status: res.status, data: data as T };
+}
+
+const get = async <T>(path: string, signal?: AbortSignal) => (await request<T>("GET", path, undefined, { signal })).data;
+const enc = encodeURIComponent;
+
+export const api = {
+  nodes: () => get<Catalog>("/nodes"),
+  validate: async (graph: Graph) => (await request<ValidateResult>("POST", "/graphs/validate", graph)).data,
+
+  graphs: () => get<GraphListItem[]>("/graphs"),
+  graph: (name: string) => get<Graph>(`/graphs/${enc(name)}`),
+  saveGraph: async (name: string, graph: Graph) => (await request<Graph>("PUT", `/graphs/${enc(name)}`, graph)).data,
+  deleteGraph: async (name: string) => void (await request("DELETE", `/graphs/${enc(name)}`)),
+
+  deployments: () => get<DeploymentHistory>("/deployments"),
+  deployment: (revision: number) => get<Deployment>(`/deployments/${revision}`),
+  /** status 201 = new revision, 200 = unchanged. 422 throws ApiError with issues. */
+  deploy: (graph: Graph, note: string) => request<Deployment>("POST", "/deployments", { graph, note }),
+  rollback: async (revision?: number) => (await request<Deployment>("POST", "/deployments/rollback", revision === undefined ? {} : { revision })).data,
+
+  events: (q: { limit?: number; category?: string; station_id?: string }) => {
+    const params = new URLSearchParams();
+    if (q.limit) params.set("limit", String(q.limit));
+    if (q.category) params.set("category", q.category);
+    if (q.station_id) params.set("station_id", q.station_id);
+    const qs = params.toString();
+    return get<EventRow[]>(`/events${qs ? `?${qs}` : ""}`);
+  },
+
+  videos: () => get<Video[]>("/videos"),
+  uploadVideo: async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return (await request<Video>("POST", "/videos", form)).data;
+  },
+  videoFileUrl: (id: string) => `${BASE}/videos/${enc(id)}/file`,
+  deleteVideo: async (id: string) => void (await request("DELETE", `/videos/${enc(id)}`)),
+
+  procedures: () => get<Procedure[]>("/procedures"),
+  saveProcedure: async (p: Procedure) => (await request<Procedure>("PUT", `/procedures/${enc(p.id)}`, p)).data,
+  deleteProcedure: async (id: string) => void (await request("DELETE", `/procedures/${enc(id)}`)),
+
+  /** null when the video has no labels yet (404). */
+  labels: async (videoId: string, signal?: AbortSignal): Promise<Labels | null> => {
+    try {
+      return await get<Labels>(`/videos/${enc(videoId)}/labels`, signal);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+  },
+  saveLabels: async (videoId: string, labels: Omit<Labels, "updated_at">) =>
+    (await request<Labels>("PUT", `/videos/${enc(videoId)}/labels`, labels)).data,
+
+  startRun: async (req: RunRequest) => (await request<Run>("POST", "/runs", req)).data,
+  runs: () => get<Run[]>("/runs"),
+  run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${enc(id)}`, signal),
+};
+
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) return e.status ? `${e.status}: ${e.message}` : e.message;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}

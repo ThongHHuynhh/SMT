@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --raised: #f9fafb;
+  --line: #dde1e6;
+  --fg: #16191d;
+  --muted: #646b75;
+  --accent: #2563eb;
+  --accent-fg: #ffffff;
+  --danger: #dc2626;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --canvas-dot: #c8cdd4;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #0f1216;
+  --panel: #171b21;
+  --raised: #1e232a;
+  --line: #2c333c;
+  --fg: #e6e9ed;
+  --muted: #959eaa;
+  --accent: #3b82f6;
+  --accent-fg: #ffffff;
+  --danger: #f05252;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --canvas-dot: #2f3640;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Shared control look: inputs 6px, buttons 8px (small 6px). */
+.field {
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg);
+  padding: 0 8px;
+  min-width: 0;
+  font: inherit;
+}
+.field:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.field[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+select.field {
+  padding-right: 4px;
+}
+
+/* React Flow theming */
+.react-flow {
+  --xy-background-color: var(--bg);
+  --xy-edge-stroke: var(--muted);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--raised);
+  --xy-controls-button-color: var(--fg);
+  --xy-controls-button-border-color: var(--line);
+  --xy-minimap-background-color: var(--panel);
+  --xy-attribution-background-color: transparent;
+}
+.react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--panel);
+}
+.react-flow__handle.connectingto:not(.valid) {
+  opacity: 0.35;
+}
+.react-flow__controls {
+  border-radius: 8px;
+  overflow: hidden;
+}

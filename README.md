@@ -11,10 +11,12 @@ Plans: [docs/build-plan.md](docs/build-plan.md) (audit and phases) and
 | Phase | State |
 |---|---|
 | F0 repo and environment | done |
-| F1 platform core, no models | done (no camera, no models yet) |
-| F2 to F9 | not started |
+| F1 platform core | done |
+| F3 few-shot recognition (V-JEPA 2 node, teach, benchmark) | done; real accuracy needs labelled videos (F2) |
+| F7 web UI and node editor | done (first version) |
+| F2 data, F4-F6, F8-F9 | not started |
 
-No AI model runs yet. Nothing in this repo fakes model output.
+Nothing in this repo fakes model output.
 
 ## Setup
 
@@ -27,6 +29,16 @@ uv run uvicorn app.main:create_app --factory --app-dir backend --port 8000
 ```
 
 Open `http://localhost:8000/health`.
+
+## Web UI
+
+```bash
+cd frontend && npm ci && npm run build && cd ..
+uv run uvicorn app.main:create_app --factory --app-dir backend --port 8000
+```
+
+Open `http://localhost:8000`. Pages: Editor, Run, Label, Deploys, Events.
+For UI development run `npm run dev` in `frontend/` (port 5173, proxies `/v1` to 8000).
 
 ## Try it
 

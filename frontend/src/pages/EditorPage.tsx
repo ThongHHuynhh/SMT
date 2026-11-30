@@ -1,0 +1,408 @@
+// Node editor: graph library, palette, canvas, inspector, validate/save/deploy, undo/redo.
+import {
+  addEdge, applyEdgeChanges, applyNodeChanges, Background, BackgroundVariant, Controls, ReactFlow, ReactFlowProvider, useReactFlow,
+  type Connection, type EdgeChange, type IsValidConnection, type NodeChange,
+} from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent } from "react";
+import { api, ApiError, errorText, type Graph, type GraphListItem, type Issue } from "../api";
+import { useCatalog } from "../catalog";
+import { Button, Empty, isTyping, SectionTitle, StatusLine, Toolbar, useConfirm, type Tone } from "../components/ui";
+import { Latest } from "../lib/async";
+import { useDirty } from "../lib/dirty";
+import { docGraph, docJson, editorReducer, initialEditor, type Doc } from "../lib/editorDoc";
+import { edgeId, graphToFlow, uniqueNodeId, wireProblem, applyIssues, type VNode } from "../lib/graphFlow";
+import { Inspector } from "../editor/Inspector";
+import { nodeTypes } from "../editor/NodeCard";
+import { DRAG_MIME, Palette } from "../editor/Palette";
+import { useEdgeColors } from "../editor/edgeColors";
+
+const LAST_KEY = "vi-editor-graph";
+
+function storageGet(k: string): string | null {
+  try { return localStorage.getItem(k); } catch { return null; }
+}
+function storageSet(k: string, v: string) {
+  try { localStorage.setItem(k, v); } catch { /* storage blocked */ }
+}
+
+function issuesText(issues: Issue[]): string {
+  const errors = issues.filter((i) => i.severity === "error").length;
+  const label = errors ? `${errors} error${errors > 1 ? "s" : ""}` : `${issues.length} warning${issues.length > 1 ? "s" : ""}`;
+  return `${label}: ${issues.map((i) => (i.node_id ? `${i.node_id}: ${i.message}` : i.message)).join("; ")}`;
+}
+
+type Status = { text: string; tone: Tone };
+const ANY_DOC = -1; // status shown whichever document is open
+
+function Editor() {
+  const { catalog, error: catalogError, byType } = useCatalog();
+  const rf = useReactFlow();
+  const [graphs, setGraphs] = useState<GraphListItem[] | null>(null);
+  const [st, dispatch] = useReducer(editorReducer, initialEditor);
+  // Issues and status belong to one document (st.id); results for another document are hidden.
+  const [issueState, setIssueState] = useState<{ id: number; issues: Issue[] }>({ id: 0, issues: [] });
+  const [statusState, setStatusState] = useState<{ id: number; status: Status }>({ id: ANY_DOC, status: { text: "", tone: "muted" } });
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState<string | null>(null);
+  const [armed, confirm] = useConfirm();
+  const stRef = useRef(st);
+  stRef.current = st; // read-only mirror for callbacks
+  const opens = useRef(new Latest());
+  const validations = useRef(new Latest());
+  const dragStart = useRef<Doc | null>(null);
+  const wrapper = useRef<HTMLDivElement>(null);
+
+  const { doc, name: current } = st;
+  const graphJson = useMemo(() => docJson(doc), [doc]);
+  const dirty = current !== null && graphJson !== st.saved;
+  useDirty("editor", dirty, `graph ${current ?? ""}`);
+
+  const issues = issueState.id === st.id ? issueState.issues : [];
+  const status = statusState.id === st.id || statusState.id === ANY_DOC ? statusState.status : { text: "", tone: "muted" as Tone };
+  const setStatus = useCallback((s: Status, id: number = stRef.current.id) => setStatusState({ id, status: s }), []);
+  const setIssues = useCallback((list: Issue[], id: number) => setIssueState({ id, issues: list }), []);
+  const change = useCallback((update: (d: Doc) => Doc) => dispatch({ type: "edit", update }), []);
+
+  // ---- graph library
+  const loadList = useCallback(async () => {
+    try {
+      const list = await api.graphs();
+      setGraphs(list);
+      return list;
+    } catch (e) {
+      setGraphs([]);
+      setStatus({ text: `Graphs: ${errorText(e)}`, tone: "danger" }, ANY_DOC);
+      return [];
+    }
+  }, [setStatus]);
+
+  const open = useCallback(async (name: string) => {
+    const token = opens.current.next(); // the latest open wins, whatever order responses arrive in
+    try {
+      const g = await api.graph(name);
+      if (!opens.current.isCurrent(token)) return;
+      const flow = graphToFlow(g);
+      dispatch({ type: "load", name, doc: { title: g.name, nodes: flow.nodes, edges: flow.edges, ui: g.ui } });
+      storageSet(LAST_KEY, name);
+      requestAnimationFrame(() => rf.fitView({ padding: 0.2 }));
+    } catch (e) {
+      if (opens.current.isCurrent(token)) setStatus({ text: `Open ${name}: ${errorText(e)}`, tone: "danger" }, ANY_DOC);
+    }
+  }, [rf, setStatus]);
+
+  useEffect(() => {
+    void loadList().then((list) => {
+      const last = storageGet(LAST_KEY);
+      const pick = list.find((g) => g.name === last) ?? list[0];
+      if (pick && stRef.current.name === null) void open(pick.name);
+    });
+  }, [loadList, open]);
+
+  const guardDiscard = () => !dirty || window.confirm("Discard unsaved changes?");
+
+  // ---- validation (debounced on every edit)
+  const validate = useCallback(async (json: string) => {
+    const token = validations.current.next();
+    const id = stRef.current.id;
+    try {
+      const r = await api.validate(JSON.parse(json) as Graph);
+      if (!validations.current.isCurrent(token) || stRef.current.id !== id) return;
+      if (docJson(stRef.current.doc) !== json) return; // edited since; the next validation reports
+      setIssues(r.issues, id);
+      setStatus(r.issues.length ? { text: issuesText(r.issues), tone: r.valid ? "warn" : "danger" } : { text: `Valid · ${r.hash?.slice(0, 12) ?? ""}`, tone: "ok" }, id);
+    } catch (e) {
+      if (validations.current.isCurrent(token)) setStatus({ text: `Validate: ${errorText(e)}`, tone: "danger" }, id);
+    }
+  }, [setIssues, setStatus]);
+  useEffect(() => {
+    if (current === null) return;
+    const t = setTimeout(() => void validate(graphJson), 500);
+    return () => clearTimeout(t);
+  }, [graphJson, current, validate]);
+
+  // ---- actions: each captures the document id and only affects that document when it returns
+  const save = useCallback(async () => {
+    const { id, name, doc: d } = stRef.current;
+    if (name === null) return;
+    setBusy(true);
+    try {
+      const sent = docGraph(d);
+      await api.saveGraph(name, sent);
+      dispatch({ type: "saved", id, json: JSON.stringify(sent) }); // snapshot only; newer edits stay dirty
+      setStatus({ text: `Saved ${name}`, tone: "ok" }, id);
+      void loadList();
+    } catch (e) {
+      setStatus({ text: `Save ${name}: ${errorText(e)}`, tone: "danger" }, id);
+    } finally {
+      setBusy(false);
+    }
+  }, [loadList, setStatus]);
+
+  const deploy = async () => {
+    const { id, doc: d } = stRef.current;
+    const sentNote = note;
+    setBusy(true);
+    try {
+      const { status: code, data } = await api.deploy(docGraph(d), sentNote.trim());
+      setIssues([], id);
+      setStatus(code === 201 ? { text: `Deployed revision ${data.revision}`, tone: "ok" } : { text: `Unchanged · revision ${data.revision} active`, tone: "muted" }, id);
+      if (code === 201 && stRef.current.id === id) setNote((cur) => (cur === sentNote ? "" : cur));
+    } catch (e) {
+      if (e instanceof ApiError && e.issues.length) {
+        setIssues(e.issues, id);
+        setStatus({ text: `Not deployed · ${issuesText(e.issues)}`, tone: "danger" }, id);
+      } else setStatus({ text: `Deploy: ${errorText(e)}`, tone: "danger" }, id);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createGraph = async (name: string) => {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) return setStatus({ text: "Name: letters, digits, - and _", tone: "danger" }, ANY_DOC);
+    if (graphs?.some((g) => g.name === name)) return setStatus({ text: `${name} exists`, tone: "danger" }, ANY_DOC);
+    if (!guardDiscard()) return;
+    opens.current.invalidate();
+    try {
+      await api.saveGraph(name, { schema_version: 1, name, nodes: [], edges: [] });
+      setCreating(null);
+      await loadList();
+      await open(name);
+    } catch (e) {
+      setStatus({ text: `Create: ${errorText(e)}`, tone: "danger" }, ANY_DOC);
+    }
+  };
+
+  const removeGraph = async () => {
+    const { id, name } = stRef.current;
+    if (name === null) return;
+    const opensBefore = opens.current.latest;
+    try {
+      await api.deleteGraph(name);
+      const list = await loadList();
+      // Another graph is open, or the user started opening one: leave it alone.
+      if (stRef.current.id !== id || opens.current.latest !== opensBefore) return;
+      opens.current.invalidate();
+      dispatch({ type: "close" });
+      setStatus({ text: `Deleted ${name}`, tone: "muted" }, ANY_DOC);
+      if (list[0]) void open(list[0].name);
+    } catch (e) {
+      setStatus({ text: `Delete ${name}: ${errorText(e)}`, tone: "danger" }, ANY_DOC);
+    }
+  };
+
+  const doUndo = useCallback(() => dispatch({ type: "undo" }), []);
+  const doRedo = useCallback(() => dispatch({ type: "redo" }), []);
+
+  const deleteSelected = useCallback(() => {
+    change((d) => {
+      const gone = new Set(d.nodes.filter((n) => n.selected).map((n) => n.id));
+      const edges = d.edges.filter((e) => !e.selected && !gone.has(e.source) && !gone.has(e.target));
+      if (!gone.size && edges.length === d.edges.length) return d;
+      return { ...d, nodes: d.nodes.filter((n) => !gone.has(n.id)), edges };
+    });
+  }, [change]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); doUndo(); }
+      else if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); doRedo(); }
+      else if (mod && k === "s") { e.preventDefault(); void save(); }
+      else if (e.key === "Delete") { e.preventDefault(); deleteSelected(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [doUndo, doRedo, save, deleteSelected]);
+
+  // ---- canvas handlers (selection and live drag are view changes, not undo steps)
+  const onNodesChange = useCallback((changes: NodeChange<VNode>[]) => {
+    const kept = changes.filter((c) => c.type !== "remove");
+    dispatch({ type: "view", update: (d) => ({ ...d, nodes: applyNodeChanges(kept, d.nodes) }) });
+  }, []);
+  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
+    const kept = changes.filter((c) => c.type !== "remove");
+    dispatch({ type: "view", update: (d) => ({ ...d, edges: applyEdgeChanges(kept, d.edges) }) });
+  }, []);
+
+  const typeOf = useCallback((id: string) => byType.get(stRef.current.doc.nodes.find((n) => n.id === id)?.data.type ?? ""), [byType]);
+  const isValidConnection: IsValidConnection = useCallback(
+    (c) => wireProblem({ source: c.source, sourceHandle: c.sourceHandle ?? null, target: c.target, targetHandle: c.targetHandle ?? null }, typeOf, stRef.current.doc.edges) === null,
+    [typeOf],
+  );
+  const onConnect = useCallback((c: Connection) => {
+    const problem = wireProblem(c, typeOf, stRef.current.doc.edges);
+    if (problem) return setStatus({ text: problem, tone: "danger" });
+    change((d) => (wireProblem(c, typeOf, d.edges) ? d : { ...d, edges: addEdge({ ...c, id: edgeId(c) }, d.edges) }));
+  }, [change, typeOf, setStatus]);
+
+  const addNode = useCallback((type: string, position?: { x: number; y: number }) => {
+    if (stRef.current.name === null) return setStatus({ text: "Create or open a graph first", tone: "warn" }, ANY_DOC);
+    let pos = position;
+    if (!pos) {
+      const box = wrapper.current?.getBoundingClientRect();
+      const center = box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: 0, y: 0 };
+      const p = rf.screenToFlowPosition(center);
+      const k = stRef.current.doc.nodes.length % 5;
+      pos = { x: p.x - 100 + k * 16, y: p.y - 40 + k * 16 };
+    }
+    const at = pos;
+    change((d) => {
+      const id = uniqueNodeId(type, d.nodes.map((n) => n.id));
+      const node: VNode = { id, type: "vnode", position: at, data: { type, params: {}, issues: [] }, selected: true };
+      return { ...d, nodes: [...d.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), node] };
+    });
+  }, [change, rf, setStatus]);
+
+  const onDrop = (e: DragEvent) => {
+    const type = e.dataTransfer.getData(DRAG_MIME);
+    if (!type) return;
+    e.preventDefault();
+    const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    addNode(type, { x: p.x - 100, y: p.y - 20 });
+  };
+
+  // ---- inspector
+  const selectedNodes = doc.nodes.filter((n) => n.selected);
+  const selected = selectedNodes.length === 1 ? selectedNodes[0] : undefined;
+  const setParam = (key: string, value: unknown) => {
+    if (!selected) return;
+    const target = selected.id;
+    change((d) => ({
+      ...d,
+      nodes: d.nodes.map((n) => {
+        if (n.id !== target) return n;
+        const params = { ...n.data.params };
+        if (value === undefined) delete params[key];
+        else params[key] = value;
+        return { ...n, data: { ...n.data, params } };
+      }),
+    }));
+  };
+  const renameNode = (newId: string): string | null => {
+    if (!selected || newId === selected.id) return null;
+    const old = selected.id;
+    change((d) => (d.nodes.some((n) => n.id === newId) ? d : {
+      ...d,
+      nodes: d.nodes.map((n) => (n.id === old ? { ...n, id: newId } : n)),
+      edges: d.edges.map((e) => {
+        const ne = { ...e, source: e.source === old ? newId : e.source, target: e.target === old ? newId : e.target };
+        return { ...ne, id: edgeId(ne) };
+      }),
+    }));
+    return null;
+  };
+
+  const { nodes: shownNodes, graphIssues } = useMemo(() => applyIssues(doc.nodes, issues), [doc.nodes, issues]);
+  const shownEdges = useEdgeColors(doc.edges, doc.nodes, byType);
+  const statusShown = graphIssues.length && status.tone === "ok" ? { text: issuesText(graphIssues), tone: "danger" as Tone } : status;
+
+  return (
+    <>
+      <Toolbar>
+        <span className="w-40 truncate font-medium" title={current ?? ""} data-testid="graph-name">
+          {current ?? "No graph"}
+          {dirty && <span className="text-warn" title="Unsaved changes"> ●</span>}
+        </span>
+        <div className="inline-flex overflow-hidden rounded-lg border border-line">
+          <button type="button" className="h-7 px-3 hover:bg-raised disabled:opacity-45" disabled={!st.history.past.length} onClick={doUndo} title="Undo (Ctrl+Z)">Undo</button>
+          <button type="button" className="h-7 border-l border-line px-3 hover:bg-raised disabled:opacity-45" disabled={!st.history.future.length} onClick={doRedo} title="Redo (Ctrl+Y)">Redo</button>
+        </div>
+        <Button disabled={current === null} onClick={() => void validate(graphJson)} title="Check wiring, params and cycles">Validate</Button>
+        <Button disabled={current === null || busy || !dirty} onClick={() => void save()} title="Save draft (Ctrl+S); invalid graphs are allowed">Save</Button>
+        <Button variant="danger" className="w-20" disabled={current === null} onClick={() => confirm("delete", () => void removeGraph())} title="Delete this graph">
+          {armed === "delete" ? "Confirm" : "Delete"}
+        </Button>
+        <div className="flex-1" />
+        <input className="field w-56" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} title="Deployment note" aria-label="Deployment note" />
+        <Button variant="primary" disabled={current === null || busy} onClick={() => void deploy()} title="Deploy this canvas to the station">Deploy</Button>
+      </Toolbar>
+      <div className="grid min-h-0 flex-1 grid-cols-[240px_minmax(0,1fr)_300px]">
+        <aside className="flex min-h-0 flex-col border-r border-line bg-panel" data-testid="editor-left">
+          <SectionTitle right={<Button small variant="ghost" title="New graph" aria-label="New graph" onClick={() => setCreating(creating === null ? "" : null)}>+</Button>}>Graphs</SectionTitle>
+          <div className="max-h-40 shrink-0 overflow-y-auto border-b border-line pb-1" data-testid="graph-list">
+            {creating !== null && (
+              <input autoFocus className="field mx-2 mb-1 w-[calc(100%-16px)]" placeholder="name" value={creating} aria-label="New graph name" title="Letters, digits, - and _; Enter to create"
+                onChange={(e) => setCreating(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void createGraph(creating.trim()); if (e.key === "Escape") setCreating(null); }} />
+            )}
+            {graphs === null && <div className="px-3 text-muted">Loading…</div>}
+            {graphs?.length === 0 && creating === null && <div className="px-3 text-muted">No graphs</div>}
+            {graphs?.map((g) => (
+              <button key={g.name} type="button" title={`${g.title || g.name}\n${new Date(g.updated_at).toLocaleString()}`}
+                onClick={() => {
+                  if (g.name === current) opens.current.invalidate(); // cancels a pending switch away
+                  else if (guardDiscard()) void open(g.name);
+                }}
+                className={`mx-2 flex h-7 w-[calc(100%-16px)] items-center rounded-md px-2 text-left ${g.name === current ? "bg-accent text-accent-fg" : "hover:bg-raised"}`}>
+                <span className="truncate">{g.name}</span>
+              </button>
+            ))}
+          </div>
+          {catalog ? <Palette catalog={catalog} onAdd={(t) => addNode(t)} /> : <div className="p-3 text-muted">{catalogError ?? "Loading nodes…"}</div>}
+        </aside>
+        <div ref={wrapper} className="relative min-h-0 min-w-0" data-testid="canvas" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}>
+          <ReactFlow
+            nodes={shownNodes}
+            edges={shownEdges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            isValidConnection={isValidConnection}
+            onNodeDragStart={() => { dragStart.current = stRef.current.doc; }}
+            onNodeDragStop={() => {
+              const before = dragStart.current;
+              dragStart.current = null;
+              if (before) dispatch({ type: "checkpoint", before });
+            }}
+            deleteKeyCode={null}
+            fitView
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={16} color="var(--canvas-dot)" />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+          {current === null && graphs !== null && (
+            <div className="pointer-events-none absolute inset-0"><Empty>{graphs.length ? "Select a graph" : "No graphs"}</Empty></div>
+          )}
+        </div>
+        <aside className="flex min-h-0 flex-col border-l border-line bg-panel" data-testid="inspector">
+          <SectionTitle>Inspector</SectionTitle>
+          {selected ? (
+            <Inspector
+              key={selected.id}
+              nodeId={selected.id}
+              nodeType={selected.data.type}
+              spec={byType.get(selected.data.type)}
+              params={selected.data.params}
+              readOnly={false}
+              onParam={setParam}
+              onRename={renameNode}
+              takenIds={new Set(doc.nodes.filter((n) => n.id !== selected.id).map((n) => n.id))}
+            />
+          ) : current !== null ? (
+            <div className="px-3 py-1">
+              <label htmlFor="graph-title" className="flex h-5 items-center text-xs text-muted" title="Display name stored in the graph">Title</label>
+              <input id="graph-title" key={`${st.id}:${doc.title}`} className="field w-full" defaultValue={doc.title}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                onBlur={(e) => { const v = e.target.value; if (v !== stRef.current.doc.title) change((d) => ({ ...d, title: v })); }} />
+              <div className="pt-2 text-xs text-muted">{doc.nodes.length} nodes · {doc.edges.length} wires{selectedNodes.length > 1 ? ` · ${selectedNodes.length} selected` : ""}</div>
+            </div>
+          ) : null}
+        </aside>
+      </div>
+      <StatusLine text={statusShown.text || (dirty ? "Unsaved" : "")} tone={statusShown.tone} />
+    </>
+  );
+}
+
+export function EditorPage() {
+  return (
+    <ReactFlowProvider>
+      <Editor />
+    </ReactFlowProvider>
+  );
+}
