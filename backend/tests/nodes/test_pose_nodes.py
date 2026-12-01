@@ -152,7 +152,7 @@ def test_weights_are_checked_before_use(tmp_path):
     assert path.read_bytes() == onnx
 
 
-@pytest.mark.parametrize("name", ["pose-mediapipe", "pose-rtmw"])
+@pytest.mark.parametrize("name", ["pose-mediapipe", "pose-rtmw", "zones-hands"])
 def test_example_pose_graphs_compile(name):
     graph = parse_graph(json.loads((REPO / "configs/graphs" / f"{name}.json").read_text("utf-8")))
     assert not compile_graph(graph, default_registry).warnings

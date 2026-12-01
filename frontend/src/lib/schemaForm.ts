@@ -18,6 +18,7 @@ export type FormField = {
   exclusiveMinimum?: number;
   exclusiveMaximum?: number;
   multipleOf?: number;
+  widget?: string; // from "x-widget": a custom editor replaces the generic control
 };
 
 function resolveRef(ref: string, root: JSONSchema): JSONSchema {
@@ -89,6 +90,8 @@ export function schemaToFields(schema: JSONSchema): FormField[] {
       default: "default" in raw ? raw.default : s.default,
       options,
     };
+    const widget = raw["x-widget"] ?? s["x-widget"];
+    if (widget) field.widget = widget;
     for (const k of ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] as const) {
       if (typeof s[k] === "number") field[k] = s[k];
     }

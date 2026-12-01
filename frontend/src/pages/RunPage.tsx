@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type GraphListItem, type Labels, type Procedure, type Run, type Video } from "../api";
 import { useCatalog } from "../catalog";
-import { PoseOverlay, Timeline, useVideoTime, VideoSlot, type LaneSpec } from "../components/media";
+import { PoseOverlay, Timeline, useVideoTime, VideoSlot, ZonesOverlay, type LaneSpec } from "../components/media";
 import { Button, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
 import { COLORS, handRuns, poseTracks, type PoseTrack } from "../lib/pose";
 import { labelColor, lanesFromTicks, timeToX, type Lane } from "../lib/timeline";
+import { zoneOccupancy, zonesFromGraph } from "../lib/zones";
 
 const POLL_MS = 1000;
 
@@ -123,7 +124,7 @@ export function RunPage() {
   const [graphName, setGraphName] = useState("");
   const [stride, setStride] = useState("0.5");
   const [storeEvents, setStoreEvents] = useState(false);
-  const [showPose, setShowPose] = useState(true);
+  const [showOverlay, setShowOverlay] = useState(true);
   const [run, setRun] = useState<Run | null>(null);
   const [labels, setLabels] = useState<Labels | null>(null);
   const [procedures, setProcedures] = useState<Procedure[]>([]);
@@ -258,6 +259,10 @@ export function RunPage() {
     return (node: string, port: string) => byType.get(typeOfNode.get(node) ?? "")?.outputs.find((p) => p.name === port)?.type ?? null;
   }, [run, byType]);
   const tracks = useMemo(() => (run?.ticks ? poseTracks(run.ticks, portType) : []), [run, portType]);
+  const zones = useMemo(() => (run ? zonesFromGraph(run.graph) : []), [run]);
+  // A zone still occupied at the last processed tick is shown up to that tick, not beyond.
+  const occupancy = useMemo(() => zoneOccupancy(run?.ticks ?? [], run?.ticks?.at(-1)?.ts ?? 0), [run]);
+  const hasOverlay = tracks.length > 0 || zones.length > 0;
 
   const lanes = useMemo<LaneSpec[]>(() => {
     const out: LaneSpec[] = [];
@@ -319,12 +324,17 @@ export function RunPage() {
         </aside>
         <section className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3" data-testid="run-main">
           <VideoSlot videoRef={videoRef} src={shownVideoId ? api.videoFileUrl(shownVideoId) : null} empty={videos === null ? "Loading…" : "No videos"}
-            overlay={showPose && tracks.length > 0 ? <PoseOverlay videoRef={videoRef} tracks={tracks} time={time} /> : null} />
+            overlay={showOverlay && hasOverlay ? (
+              <>
+                {zones.length > 0 && <ZonesOverlay videoRef={videoRef} zones={zones} occupancy={occupancy} time={time} />}
+                {tracks.length > 0 && <PoseOverlay videoRef={videoRef} tracks={tracks} time={time} />}
+              </>
+            ) : null} />
           <div className="flex h-7 shrink-0 items-center gap-3" data-testid="run-progress">
             <div className="h-2 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
               <div className={`h-full transition-[width] ${run?.status === "failed" ? "bg-danger" : "bg-accent"}`} style={{ width: `${progress * 100}%` }} />
             </div>
-            <span className={tracks.length ? "" : "invisible"}><Toggle checked={showPose} onChange={setShowPose} label="Pose" title="Draw tracked hands and body over the video" /></span>
+            <span className={hasOverlay ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw zones, hands and body over the video" /></span>
             <span className={`w-64 truncate text-xs ${run?.status === "failed" ? "text-danger" : "text-muted"}`} title={run?.summary ? JSON.stringify(run.summary, null, 1) : runText}>{runText || "No run"}</span>
           </div>
           <Timeline duration={duration} time={time} onSeek={seek} lanes={lanes} empty={run ? "No drawable outputs" : "Start or pick a run"} />

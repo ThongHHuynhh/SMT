@@ -18,6 +18,13 @@ _ATTRIBUTE = {"action": "observed_action"}  # filter field -> event attribute
 _FORBIDDEN = set("[]\\")  # keep patterns portable: fnmatch, SQLite GLOB and SQL LIKE agree
 
 
+def check_pattern(value: str, limit: int) -> None:
+    """Raise ValueError for a pattern that would not mean the same everywhere."""
+    if _FORBIDDEN & set(value):
+        raise ValueError("only * and ? are wildcards; [ ] and \\ are not allowed")
+    check_filter_text("pattern", value, limit)
+
+
 class EventLike(Protocol):
     @property
     def category(self) -> EventCategory: ...
@@ -50,10 +57,8 @@ class EventFilter(BaseModel):
         if value is not None:
             if value == "":
                 raise ValueError("leave empty to match all")
-            if _FORBIDDEN & set(value):
-                raise ValueError("only * and ? are wildcards; [ ] and \\ are not allowed")
             attribute = _ATTRIBUTE.get(str(info.field_name), str(info.field_name))
-            check_filter_text("pattern", value, FILTER_TEXT_LIMITS[attribute])
+            check_pattern(value, FILTER_TEXT_LIMITS[attribute])
         return value
 
     def patterns(self) -> dict[str, str]:

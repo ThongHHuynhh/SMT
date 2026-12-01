@@ -27,7 +27,16 @@ from app.platform.context import ExecutionMode, Services
 from app.platform.engine import Engine, TickResult
 from app.platform.graph import CompiledGraph, GraphSpec, compile_graph
 from app.platform.registry import Registry
-from app.platform.types import ActionScores, Clip, Embedding, Event, PortType, Poses, Signal
+from app.platform.types import (
+    ActionScores,
+    Clip,
+    Embedding,
+    Event,
+    Points,
+    PortType,
+    Poses,
+    Signal,
+)
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.graph_inputs import GraphInputError, window_camera, window_seconds
 from app.runtime.runner import OfflineRunner
@@ -124,6 +133,10 @@ SUMMARIZERS: dict[type, Summarizer] = {
     Event: _event,
     Embedding: lambda e: {"dim": int(e.vector.shape[0]), "encoder": e.encoder_id},
     Poses: _poses,
+    Points: lambda p: {"frames": len(p.frames), "points": sum(len(f.points) for f in p.frames),
+                       "subjects": sorted({pt.subject for f in p.frames for pt in f.points}),
+                       "tracks": sorted({pt.track_id for f in p.frames for pt in f.points
+                                         if pt.track_id is not None})},
     ActionScores: lambda a: {"label": a.label, "unknown": a.unknown,
                              "top": [{"step_id": s, "score": round(v, 4)} for s, v in a.top(5)]},
 }

@@ -191,11 +191,11 @@ Source of truth for totals is the event table, never node state: a restart loses
 - [x] Verify: stored vs in-graph filtering agree on 16 filters; PostgreSQL LIKE form checked on SQLite with case-sensitive LIKE; migration up, down, up on a file DB; API and browser checks
 - [ ] Moved to G3: editor widget for filter params (until then the editor shows the filter as JSON)
 
-### G2. Zones
-- [ ] Depends: G1, P1
-- [ ] Files: `backend/app/nodes/zones.py` (new), `frontend/src/editor/ZoneEditor.tsx` (new), Run page overlay
-- [ ] Change: `select.points` (pose → named points: wrists, hand centres, any body point, min confidence); `logic.zones` (points + polygons → entered, exited, dwell events, with N-frame hysteresis so a hand on the edge does not flicker); polygons stored as shares of the frame; zone editor draws polygons on a frame of a chosen video; Run page draws zones and marks events
-- [ ] Verify: unit (point in polygon, hysteresis, several hands, crop regions), live (webcam video: zone on the tray, zone events vs a hand count of placements), UI measured per CLAUDE.md
+### G2. Zones (built 2026-12-01)
+- [x] Files: `backend/app/logic/tracking.py`, `backend/app/logic/zones.py`, `backend/app/nodes/zones.py`, `frontend/src/editor/ZoneEditor.tsx`, `frontend/src/lib/zones.ts`, Run page overlay, example graph `zones-hands`
+- [x] Change: port type `points`; `select.pose_points` (pose → hand centres, wrists, body centre, head, with a track id per person from a greedy nearest-neighbour tracker); `logic.zones` (polygons → zone_entered / zone_exited / zone_dwell with subject, track and zone; edge dead band `margin` plus N-frame hysteresis; lost points exit); zone editor dialog (draw and drag corners on a frame of an uploaded video); Run page fills a zone while occupied
+- [x] Verify: 27 backend + 6 frontend zone tests; live on the desk video: events land on the zone edge crossings (drawn frames checked), dead band cut edge flicker re-entries 8 → 2 and events 54 → 40, one person track over 49.5 s (torso anchor; a whole-body anchor gave 4 ids); zone node 0.1 ms per tick; UI walked and measured (dialog fixed across states, native modal: focus stays in, keys do not reach the graph editor, also in StrictMode dev; Run overlay matches events). Codex: 2 high + 7 medium + 1 low fixed, re-check found 2 medium in the fixes, fixed
+- [ ] Not done: line crossing (planned with person tracking for shops), item count accuracy (needs a desk video where glasses go to one spot, with a hand count)
 
 ### G3. Generic logic
 - [ ] Depends: G1
@@ -258,5 +258,5 @@ Source of truth for totals is the event table, never node state: a restart loses
 
 1. Edge PC hardware: GPU model and VRAM. Proposed minimum is 16 GB to run encoder + small VLM together. Guess, confirm in F0.
 2. AWS region and account: does the customer need data in a specific region?
-3. Commercial product or internal tool (licenses, from build-plan.md)? Blocks G5 and the RTMW weights decision.
-4. Where does the finished product go at the first M1 station (tray, conveyor, hand-off)? Decides the "product finished" zone.
+3. Answered 2026-12-01: internal first, commercial later. Every model and library must allow commercial use (no AGPL, no non-commercial weights) so nothing is swapped later. Open: RTMW training-data licence (Cocktail14) before a commercial release; MediaPipe is the Apache-2.0 fallback.
+4. Answered 2026-12-01: the M1 station is the desk where the eyeglasses are handled (webcam test video). One item = glasses placed in a marked spot: counted when a hand enters that drawn zone (answered 2026-12-01).

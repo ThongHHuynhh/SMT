@@ -1,6 +1,8 @@
 // Video player slot and a time-aligned timeline with lanes and a playhead.
 import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { containRect, drawPose, frameAt, type PoseTrack } from "../lib/pose";
+import { labelColor } from "../lib/timeline";
+import { occupiedAt, type ZoneDef } from "../lib/zones";
 import { formatTime, timeToX, xToTime } from "../lib/timeline";
 import { Empty, useWidth } from "./ui";
 
@@ -154,6 +156,52 @@ export function Timeline({ duration, time, onSeek, lanes, empty }: {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Zone outlines over the video picture; a zone is filled while something is in it. */
+export function ZonesOverlay({ videoRef, zones, occupancy, time }: {
+  videoRef: RefObject<HTMLVideoElement | null>; zones: { key: string; zone: ZoneDef }[];
+  occupancy: Map<string, [number, number][]>; time: number;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [videoSize, setVideoSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const onMeta = () => setVideoSize({ w: v.videoWidth, h: v.videoHeight });
+    onMeta();
+    v.addEventListener("loadedmetadata", onMeta);
+    return () => v.removeEventListener("loadedmetadata", onMeta);
+  }, [videoRef]);
+  const rect = containRect(videoSize.w, videoSize.h, size.w, size.h);
+  return (
+    <div ref={box} className="pointer-events-none absolute inset-0" data-testid="zones-overlay">
+      {rect.w > 0 && (
+        <svg className="absolute" style={{ left: rect.x, top: rect.y }} width={rect.w} height={rect.h}>
+          {zones.map(({ key, zone }) => {
+            const color = labelColor(zone.id);
+            const active = occupiedAt(occupancy.get(key), time);
+            const [lx, ly] = zone.polygon[0] ?? [0, 0];
+            return (
+              <g key={key} data-active={active}>
+                <polygon points={zone.polygon.map(([x, y]) => `${x * rect.w},${y * rect.h}`).join(" ")}
+                  fill={color} fillOpacity={active ? 0.35 : 0} stroke={color} strokeWidth={active ? 3 : 2} />
+                <text x={lx * rect.w + 4} y={ly * rect.h - 6} fontSize={13} fill="#fff" stroke="#000" strokeWidth={3} paintOrder="stroke">{zone.id}</text>
+              </g>
+            );
+          })}
+        </svg>
+      )}
     </div>
   );
 }

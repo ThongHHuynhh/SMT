@@ -40,6 +40,7 @@ export type JSONSchema = {
   exclusiveMaximum?: number;
   multipleOf?: number;
   items?: JSONSchema;
+  "x-widget"?: string; // a custom editor for this param, e.g. "zones"
 };
 
 export type Stage = "input" | "preprocess" | "inference" | "logic" | "result";

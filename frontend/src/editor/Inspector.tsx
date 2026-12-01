@@ -4,6 +4,8 @@ import type { NodeType } from "../api";
 import { Button } from "../components/ui";
 import { checkValue, parseNumberInput, rangeText, schemaToFields, type FormField } from "../lib/schemaForm";
 import { portColor } from "../lib/ports";
+import { parseZones } from "../lib/zones";
+import { ZoneEditor } from "./ZoneEditor";
 
 const NULL = "__null__";
 
@@ -36,6 +38,21 @@ function TextField({ value, placeholder, invalid, onCommit, id, multiline }: {
   );
 }
 
+/** Zone names and a button that opens the drawing dialog. */
+function ZonesField({ id, value, readOnly, onChange }: { id: string; value: unknown; readOnly: boolean; onChange: (v: unknown) => void }) {
+  const [open, setOpen] = useState(false);
+  const zones = parseZones(value);
+  return (
+    <div className="flex items-center gap-2">
+      <span id={id} className="min-w-0 flex-1 truncate text-xs" title={zones.map((z) => `${z.id}: ${z.polygon.length} corners`).join("\n")}>
+        {zones.length ? zones.map((z) => z.id).join(", ") : <span className="text-muted">None</span>}
+      </span>
+      <Button small className="w-14" onClick={() => setOpen(true)} title={readOnly ? "View zones" : "Draw zones on a video frame"}>{readOnly ? "View" : "Draw"}</Button>
+      {open && <ZoneEditor zones={zones} readOnly={readOnly} onClose={() => setOpen(false)} onApply={(z) => { onChange(z); setOpen(false); }} />}
+    </div>
+  );
+}
+
 function ParamField({ field, params, onChange, readOnly }: {
   field: FormField; params: Record<string, unknown>; onChange: (key: string, v: unknown) => void; readOnly: boolean;
 }) {
@@ -47,7 +64,9 @@ function ParamField({ field, params, onChange, readOnly }: {
   const tip = [field.description, rangeText(field), field.hasDefault ? `Default: ${show(field.default) || "empty"}` : ""].filter(Boolean).join("\n");
 
   let control;
-  if (field.kind === "boolean") {
+  if (field.widget === "zones") {
+    control = <ZonesField id={id} value={effective} readOnly={readOnly} onChange={(z) => onChange(field.key, z)} />;
+  } else if (field.kind === "boolean") {
     control = (
       <input id={id} type="checkbox" disabled={readOnly} checked={Boolean(effective)} onChange={(e) => onChange(field.key, e.target.checked)} className="h-4 w-4 accent-[var(--accent)]" />
     );

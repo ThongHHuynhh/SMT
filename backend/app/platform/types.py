@@ -20,6 +20,7 @@ class PortType(StrEnum):
     EMBEDDING = "embedding"
     ACTION_SCORES = "action_scores"
     POSE = "pose"
+    POINTS = "points"
     ANY = "any"
 
 
@@ -30,6 +31,7 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
     PortType.EMBEDDING: "A unit-length feature vector for one clip, tagged with its encoder.",
     PortType.ACTION_SCORES: "Similarity of one clip to each taught step; best label or unknown.",
     PortType.POSE: "Body and hand keypoints of each person, for sampled frames of one clip.",
+    PortType.POINTS: "Named, tracked points (e.g. a person's left hand) for sampled frames.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -152,6 +154,31 @@ class Poses:
     camera_id: str
     model_id: str
     frames: tuple[PoseFrame, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TrackedPoint:
+    """One point of interest: what it is, which one, where (shares of the camera frame)."""
+
+    subject: str  # e.g. "hand:left", "person", "object:cart"
+    track_id: str | None  # stable while tracked; None when the source does not track
+    x: float
+    y: float
+    confidence: float
+
+
+@dataclass(frozen=True, slots=True)
+class PointFrame:
+    ts: float
+    points: tuple[TrackedPoint, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Points:
+    """Points for the frames a node sampled, oldest first; zones and lines read these."""
+
+    camera_id: str
+    frames: tuple[PointFrame, ...]
 
 
 IDLE = "idle"  # label for time between steps
