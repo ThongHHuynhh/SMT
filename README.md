@@ -65,9 +65,19 @@ Needs the model extra once: `uv sync --extra ml` (PyTorch CUDA 12.8, about 3 GB)
 3. Set the `prototypes` param of the "Match taught steps" node to `my-steps` (editor or JSON).
 4. Score: `uv run vi benchmark --graph steps-vjepa2 --procedure <procedure-id> --out report.json`
 
-Swap the model by replacing the model node (for example `model.color_motion_baseline`),
-then teach again: prototypes only match the window, crop and model they were taught with.
+Swap the model in the Video embedding node's Model setting (for example the colour + motion
+baseline), then teach again: prototypes only match the window, crop and model they were taught with.
 `uv run vi model-bench --video clip.mp4` measures a model's load time, latency and GPU memory.
+
+## Models are a setting, not a node
+
+Each function is one node (a function block) with a Model setting: Hands + body
+(`inference.pose`) and Video embedding (`inference.video_embed`). Every model of a function
+gives the same output, so changing the model keeps the wires and the other settings.
+`uv run vi models` (or `GET /v1/models`) lists every model with its licence, source, the install
+extra it needs and whether it is installed. The old per-model nodes (`model.rtmw`,
+`model.mediapipe_pose`, `model.vjepa2`, `model.color_motion_baseline`) are deprecated: hidden in
+the palette, still run in saved and deployed graphs.
 
 ## Live monitoring
 
@@ -112,10 +122,11 @@ Keys are never shown again after saving. Drafts are kept in `data/assist/drafts/
 
 Needs the pose extra once: `uv sync --extra ml --extra pose` (`ml` gives RTMW the GPU).
 
-Two swappable nodes output the same `pose` data (COCO 17 body points, 21 points per hand,
-as shares of the camera frame): `model.mediapipe_pose` (Google MediaPipe, CPU) and
-`model.rtmw` (OpenMMLab RTMW + YOLOX person detector, GPU). Model files download on first
-use to `data/models` (`VI_MODEL_DIR`) and are checked against pinned SHA-256 hashes.
+The Hands + body node (`inference.pose`) outputs `pose` data (COCO 17 body points, 21 points
+per hand, as shares of the camera frame) from the model chosen in its Model setting: MediaPipe
+(Google, CPU; hands only, body lite, full or heavy) or RTMW (OpenMMLab RTMW + YOLOX person
+detector, GPU; lightweight, balanced or performance). Model files download on first use to
+`data/models` (`VI_MODEL_DIR`) and are checked against pinned SHA-256 hashes.
 
 Run the example graph `pose-rtmw` or `pose-mediapipe` on a video in the Run page: the
 skeleton is drawn over the video (Pose toggle) and a lane shows hands seen per frame.

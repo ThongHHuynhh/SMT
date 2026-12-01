@@ -95,10 +95,12 @@ def test_defaults_local_first_and_claude_model(tmp_path):
 
 # --- prompt ---
 
-def test_prompt_lists_every_node_and_keeps_fields_named_title():
+def test_prompt_lists_every_current_node_and_keeps_fields_named_title():
     prompt = system_prompt_with_examples(default_registry, REPO_ROOT / "configs")
     for spec in default_registry:
-        assert f'"type":"{spec.type}"' in prompt
+        listed = f'"type":"{spec.type}"' in prompt
+        assert listed != spec.deprecated, spec.type  # deprecated nodes are never offered
+    assert '"rtmw-balanced"' in prompt  # model choices reach the drafter
     assert '"writes_outside_the_run":true' in prompt
     schema = {"title": "X", "properties": {"title": {"title": "Title", "type": "string"}}}
     assert strip_schema(schema) == {"properties": {"title": {"type": "string"}}}

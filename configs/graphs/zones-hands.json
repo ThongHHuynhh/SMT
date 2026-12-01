@@ -3,7 +3,7 @@
   "name": "Hands in zones",
   "nodes": [
     {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 1.0, "sample_fps": null, "min_coverage": 0.5}, "position": {"x": 0, "y": 0}},
-    {"id": "pose", "type": "model.rtmw", "params": {"mode": "balanced", "device": "auto", "min_confidence": 0.3, "fps": 10}, "position": {"x": 240, "y": 0}},
+    {"id": "pose", "type": "inference.pose", "params": {"model": "rtmw-balanced", "device": "auto", "fps": 10}, "position": {"x": 240, "y": 0}},
     {"id": "points", "type": "select.pose_points", "params": {"parts": ["hand"]}, "position": {"x": 480, "y": 0}},
     {"id": "zones", "type": "logic.zones", "params": {"zones": [{"id": "spot", "polygon": [[0.45, 0.62], [0.72, 0.62], [0.72, 0.97], [0.45, 0.97]]}], "subject": "hand:*"}, "position": {"x": 720, "y": 0}},
     {"id": "store", "type": "result.event_store", "position": {"x": 960, "y": 0}}

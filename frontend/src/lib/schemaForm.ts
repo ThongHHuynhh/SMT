@@ -19,6 +19,7 @@ export type FormField = {
   exclusiveMaximum?: number;
   multipleOf?: number;
   widget?: string; // from "x-widget": a custom editor replaces the generic control
+  labels?: Record<string, string>; // from "x-option-labels": display names for enum options
 };
 
 function resolveRef(ref: string, root: JSONSchema): JSONSchema {
@@ -92,6 +93,8 @@ export function schemaToFields(schema: JSONSchema): FormField[] {
     };
     const widget = raw["x-widget"] ?? s["x-widget"];
     if (widget) field.widget = widget;
+    const labels = raw["x-option-labels"] ?? s["x-option-labels"];
+    if (labels && kind === "enum") field.labels = labels;
     if (widget === "event_filter") {
       // The category choices live in the filter's own schema: categories.items.enum.
       const items = s.properties?.categories?.items;
@@ -154,4 +157,9 @@ export function rangeText(field: FormField): string {
   const step = field.multipleOf !== undefined ? `multiple of ${field.multipleOf}` : "";
   if (!lo && !hi) return step;
   return [[lo, "x", hi].filter(Boolean).join(" "), step].filter(Boolean).join(", ");
+}
+
+/** Display name of an enum option: its label when the schema gives one, else the value. */
+export function optionLabel(field: FormField, option: string | number): string {
+  return field.labels?.[String(option)] ?? String(option);
 }

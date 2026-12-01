@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { backoffMs, Latest } from "./async";
 import { setDirty, unsavedWork } from "./dirty";
 import { docJson, editorReducer, initialEditor, type Doc, type EditorState } from "./editorDoc";
-import { checkValue, isMultiple, rangeText, schemaToFields } from "./schemaForm";
+import { checkValue, isMultiple, optionLabel, rangeText, schemaToFields } from "./schemaForm";
 import { labelsDirty, labelsKey, parseSeconds } from "./segments";
 
 const node = (id: string, x = 0, extra: Record<string, unknown> = {}) => ({
@@ -118,6 +118,23 @@ describe("multipleOf", () => {
     expect(checkValue(size!, 33)).toBe("Multiple of 4");
     expect(checkValue(size!, 96)).toBeNull();
     expect(rangeText(size!)).toBe("32 ≤ x ≤ 256, multiple of 4");
+  });
+});
+
+describe("model choices", () => {
+  it("shows a model's name and keeps its id as the value", () => {
+    const [model] = schemaToFields({ properties: { model: {
+      type: "string", default: "rtmw-balanced", enum: ["rtmw-balanced", "mediapipe-full"],
+      "x-option-labels": { "rtmw-balanced": "RTMW balanced", "mediapipe-full": "MediaPipe (needs --extra pose)" },
+    } } });
+    expect(model!.kind).toBe("enum");
+    expect(optionLabel(model!, "mediapipe-full")).toBe("MediaPipe (needs --extra pose)");
+    expect(checkValue(model!, "rtmw-balanced")).toBeNull();
+    expect(checkValue(model!, "yolo")).toBe("Not an option");
+  });
+  it("falls back to the value without labels", () => {
+    const [mode] = schemaToFields({ properties: { mode: { type: "string", enum: ["a"] } } });
+    expect(optionLabel(mode!, "a")).toBe("a");
   });
 });
 

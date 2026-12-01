@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { NodeType } from "../api";
 import { Button } from "../components/ui";
-import { checkValue, parseNumberInput, rangeText, schemaToFields, type FormField } from "../lib/schemaForm";
+import { checkValue, optionLabel, parseNumberInput, rangeText, schemaToFields, type FormField } from "../lib/schemaForm";
 import { portColor } from "../lib/ports";
 import { EventFilterField, TextField } from "../components/fields";
 import { parseZones } from "../lib/zones";
@@ -60,7 +60,7 @@ function ParamField({ field, params, onChange, readOnly }: {
         }}>
         {(field.nullable || effective === undefined) && <option value={NULL}>none</option>}
         {field.options.map((o) => (
-          <option key={String(o)} value={String(o)}>{String(o)}</option>
+          <option key={String(o)} value={String(o)}>{optionLabel(field, o)}</option>
         ))}
       </select>
     );

@@ -4,7 +4,7 @@
   "nodes": [
     {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 2.0, "sample_fps": 8}, "position": {"x": 0, "y": 0}},
     {"id": "roi", "type": "preprocess.roi_crop", "params": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}, "position": {"x": 240, "y": 0}},
-    {"id": "model", "type": "model.vjepa2", "params": {"checkpoint": "vitl", "precision": "fp16", "frames": 16}, "position": {"x": 480, "y": 0}},
+    {"id": "model", "type": "inference.video_embed", "params": {"model": "vjepa2-vitl", "precision": "fp16", "frames": 16}, "position": {"x": 480, "y": 0}},
     {"id": "match", "type": "inference.match_action", "params": {"prototypes": "", "method": "knn", "k": 3, "unknown_threshold": 0.5}, "position": {"x": 720, "y": 0}},
     {"id": "actions", "type": "logic.action_events", "params": {"confirm_ticks": 2}, "position": {"x": 960, "y": 0}},
     {"id": "store", "type": "result.event_store", "position": {"x": 1200, "y": 0}}

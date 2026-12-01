@@ -1,10 +1,11 @@
-"""HTTP API v1: node catalogue, graph validation, deployments, events."""
+"""HTTP API v1: node catalogue, model catalogue, graph validation, deployments, events."""
 
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ValidationError
 
+from app.models.catalog import default_catalog
 from app.platform.deployments import DeploymentNotFound, DeploymentStore
 from app.platform.filters import EventFilter
 from app.platform.graph import GraphError, compile_graph, parse_graph
@@ -37,6 +38,12 @@ def _issues(exc: GraphError) -> list[dict[str, Any]]:
 @router.get("/nodes")
 def nodes(request: Request) -> dict[str, Any]:
     return _registry(request).catalog()
+
+
+@router.get("/models")
+def models() -> dict[str, Any]:
+    """Models each function block can run: licence, source, install extra, installed."""
+    return default_catalog.to_dict()
 
 
 @router.post("/graphs/validate")

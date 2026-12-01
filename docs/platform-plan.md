@@ -13,6 +13,11 @@ training data, give the same output for the same input, and every event can be t
 Learning stays in perception (detector nodes). To make setup as easy as a trained model, an LLM drafts
 the graph from a plain-language goal and a person reviews it before deploy (G6); the deployed rules run
 without the LLM.
+Decisions taken (2026-12-01, G5 review): one node per function (a function block) with a Model
+setting, as AI_CORE does (`inference.prompted` in EyeQ); models are catalogue entries behind it
+with licence and source (M0). G5 runs a text-prompted detector, DINOv2 example matching and a small
+local VLM (Qwen3-VL-2B via Ollama) as separate blocks; no frames to a cloud VLM unless a deployment
+turns it on; detector benchmark labels are yes/no per frame in a CSV.
 Decisions taken (2026-12-01, later): the platform is not factory-only. The same detectors, events, logic
 and metrics must serve shops and public spaces (section 2c). Events are domain-neutral: subject (what),
 track_id (which one), zone_id (where); factory fields (recipe, cycle, product) stay optional.
@@ -83,12 +88,13 @@ What the user gives per detector (all one-shot or prompt, never per-product trai
 
 | Detector | User gives | Status |
 |---|---|---|
-| Zones (enter, exit, dwell) | Polygon drawn on a camera frame | Planned G2 |
+| Zones (enter, exit, dwell) | Polygon drawn on a camera frame | Built (G2) |
 | Hands and body | Nothing | Built (P1) |
 | Steps | 1–5 labelled demo videos; later drafted from a prompt (F4) | Built (F3), accuracy not measured |
 | Motion in an area | Area + threshold | Built (motion + crop) |
-| Objects ("screw", "PCB") | Text prompt | Planned G5, licence check first |
-| State checks (yes/no question) | Question text + checkpoint event | Planned G5 (VLM; good at yes/no, bad at counting) |
+| Objects ("screw", "PCB") | Text prompt | Planned G5b, licence check first |
+| One specific item among similar ones | 1–5 example crops | Planned G5d (DINOv2) |
+| State checks (yes/no question) | Question text + checkpoint event | Planned G5c (VLM; good at yes/no, bad at counting) |
 
 Labels are only needed for steps (demo videos) and for measuring accuracy (true count per hour or
 true step times on test videos). Production logs can be the reference for counts.
@@ -116,9 +122,9 @@ Limits for these uses (apply before any retail or public deployment):
 | Task | Current state / problem | Recommended state / solution | Next step |
 |---|---|---|---|
 | Time | EyeQ runs the whole graph per frame. Video actions need 2 s windows at 0.5 s stride. | Camera thread fills a ring buffer and never waits. A scheduler ticks the graph every stride (default 0.5 s). The window node reads the last N seconds from the buffer. | Build in F1. |
-| Node rate | All nodes run each pass. | Node spec gets `rate`: `tick` (default), `frame` (counter, motion) or `async`. | Build in F1. |
+| Node rate | All nodes run each pass. | Node spec gets `rate`: `tick` (default), `frame` (counter, motion) or `async`. | Partly built: `every_tick` (`backend/app/platform/registry.py:71`). `async` in G5a. |
 | State | EyeQ marks state with decorators. Process engine and counter hold long-lived state. | Node spec gets `state=True`. The engine owns a state object per node, resets it on redeploy, and snapshots it for crash recovery. | Build in F1. |
-| Slow nodes | A VLM call takes seconds and must not stall the tick. | `async` nodes submit to a worker pool and emit their result as an event on a later tick. | Build in F6. |
+| Slow nodes | A VLM call takes seconds and must not stall the tick. | `async` nodes submit to a worker pool and emit their result as an event on a later tick. | Not built in F6; build in G5a. |
 | Teach | Teaching is a batch job, not a stream. | Teach is a job made of the same nodes, run over files by a job runner. No second engine. | Build in F4. |
 | Business logic | Must stay testable without models. | Process graph executor, counter and rule executor are pure functions. Their nodes are thin wrappers. | Build in F5. |
 
@@ -165,7 +171,8 @@ Status 2026-12-01. Done = committed with tests and a Codex audit.
 | F6 | Live camera and edge runtime | Planned | G3 |
 | G4 | Metrics: definitions, aggregation API, metrics page | Planned | G3 |
 | F5 | Process engine: recipe, cycles, missing and wrong-order steps | Planned | G3, F3 gate |
-| G5 | Object detector and VLM state-check nodes | Planned | G1, licence check |
+| M0 | Function blocks: one node per function, Model setting, model catalogue (`vi models`, `/v1/models`) | Built (local) | F3, P1 |
+| G5 | Async nodes, object detector, VLM state check, example match (G5a–G5d) | Confirmed 2026-12-01, next after M0 | M0, licence check |
 | F4 | Teach from a prompt: VLM drafts step labels on demo videos | Planned | F3 gate, G5 |
 | G6 | Graph from a description: LLM drafts nodes, wires, zones and metrics; person reviews | Built (real-model checks pending) | M1 (G2, G3, G4) |
 | F8 | AWS control plane | Planned | F6 |
@@ -176,7 +183,8 @@ G1 ─► G2 (zones) ─┐
   └─► G3 (logic) ─┼─► F6 (live) ─► F8 (cloud) ───┐
                   └─► G4 (metrics) ─► G6 (draft) ┼─► F9
 F2 (data) ─► F3 gate ─► F5 (process engine) ─────┘
-G1 ─► G5 (objects, state checks) ─► F4 (teach from prompt)
+M0 (blocks) ─► G5a (async) ─► G5b (objects) ─► G5c (state checks) ─► G5d (example match)
+                                       └─► F4 (teach from prompt, also needs the F3 gate)
 ```
 
 **Milestone M1, "products per day, cycle time and idle time on one real station":** G1 + G2 + G3 + F6 + G4.
@@ -223,10 +231,91 @@ Source of truth for totals is the event table, never node state: a restart loses
 - [ ] Change: recipe asset (ordered steps, optional steps, allowed repeats); pure cycle manager over step events → `cycle_started`, `product_completed`, `possible_missing_step`, `unexpected_action`; node wrapper
 - [ ] Verify: unit (spec section 18 list), live (procedure A test videos: missing-step recall, deviation precision)
 
-### G5. Object and state-check nodes
-- [ ] Depends: G1; licence check per model first (commercial vs internal, section 7)
-- [ ] Change: open-vocabulary detector node (text prompt → `detections`, low rate); detections → points for zones; VLM state-check node (question + checkpoint event → verification event, async)
-- [ ] Verify: precision and recall on 50 labelled frames per prompt, latency and GPU memory next to the running graph
+### M0. Function blocks (built 2026-12-01)
+- [x] Files: `backend/app/models/catalog.py` (new), `backend/app/nodes/pose.py`, `backend/app/nodes/models.py`, `backend/app/api/routes.py` (`GET /v1/models`), `backend/app/cli.py` (`vi models`), Inspector model names (`frontend/src/lib/schemaForm.ts`, `x-option-labels`), example graphs
+- [x] Change: `inference.pose` (MediaPipe hands / lite / full / heavy, RTMW lightweight / balanced / performance) and `inference.video_embed` (V-JEPA 2 ViT-L / H / g, colour + motion). A catalogue entry per model: id, title, licence, source, install extra, required modules, settings it uses, builder. The block's `model` setting lists the entries; settings a model ignores say so in their tooltip. The four per-model nodes are deprecated, not removed
+- [x] Compatibility: saved and deployed graphs keep the deprecated nodes and run unchanged; the block builds the same model objects with the same cache keys (shared when both are loaded). Example graphs moved to the blocks (copied only when missing). Prototypes taught with an old node need teaching again with a block (pipeline hash); none exist yet. Rollback: before reverting, deploy a graph that uses only the old nodes (or roll back to a revision from before M0), and delete or edit any saved graph in `data/graphs` that uses `inference.pose` / `inference.video_embed` (including example copies seeded after M0); prototypes taught through a block must be taught again with the old node. The database is not touched
+- [x] Verify: 22 block tests (schema choices, unknown model refused with the choices, same constructor arguments and one shared load with the old nodes at default and non-default settings, same output, baseline vectors identical, deprecated nodes hidden but compile, example graphs use blocks only, API and CLI); real RTMW on the desk video: old `model.rtmw` graph and new block graph give the same 146 events and 14 placements
+- [ ] Not done: a one-click "replace with block" for old graphs in the editor. Every setting of the old nodes has a block setting (MediaPipe `hands`, baseline `size` included)
+
+### G5. Object and state-check nodes (confirmed 2026-12-01)
+
+Goal: detect and count objects by name ("glasses", "case") and answer yes/no questions about a frame
+("is the case closed?"), set up by text or one example, with no training per product.
+
+Decision: three models with separate jobs, not one. Image features are never sent to an LLM: an LLM
+cannot read them without a trained projector, and that projector is what a VLM already is.
+Note on names: "DINO" in Grounding DINO is a detector design; DINOv2 is an unrelated feature extractor.
+
+| Job | Model type | Speed | Good at | Bad at |
+|---|---|---|---|---|
+| What and where | Open-vocabulary detector (text prompt → boxes) | 2–10 fps, every N frames | Boxes for zones, counting | Fine differences between similar items |
+| "This exact item" | DINOv2 features vs 1–5 example crops | Per box, ms | Telling similar products apart | Finding objects on its own |
+| Yes/no state | Small VLM (image + question → answer) | Seconds, async, on an event | Open questions about a crop | Counting, boxes, speed |
+
+```
+every tick (0.5 s):
+ camera ─► buffer ─► inference.detect [Model: OWLv2 | G-DINO | Florence-2] ─► detections
+            detections ─► select.detection_points (tracker, track_id) ─► points ─► logic.zones ─► events
+            detections ─► inference.image_embed [Model: DINOv2-S | B] ─► logic.match_examples ─► relabelled
+on an event (async, never blocks the tick):
+ events ─► select.event_crops ─► inference.ask_image [Model: Qwen3-VL-2B via Ollama | ...]
+        ─► worker pool (1 per GPU) ─► logic.answer_events ─► state_checked event, stamped at trigger time
+unchanged:
+ events ─► counter / timer / idle / metrics
+ LLM (G6) sees text only: node catalogue, events, metrics
+```
+
+New blocks (each model block follows M0: one node, a Model setting, catalogue entries):
+
+| Node | Kind | In | Params | Out |
+|---|---|---|---|---|
+| `inference.detect` | model block (OWLv2, Grounding DINO tiny, Florence-2) | `clip` (latest frame) | model, prompts, score threshold, every N frames, region | `detections` (box as share of frame, label, score) |
+| `select.detection_points` | logic | `detections` | anchor (centre, bottom centre), labels to keep | `points` with track_id and subject `object:<label>` (reuses `CentroidTracker`, `backend/app/logic/tracking.py:24`) |
+| `inference.image_embed` | model block (DINOv2 small, base) | `detections`, `clip` | model | one vector per box |
+| `logic.match_examples` | logic | box vectors | example set id, min similarity | `detections` relabelled, or `unknown` |
+| `select.event_crops` | logic | `events`, `clip` | trigger filter, crop (zone, subject box, whole frame) | crops stamped with the trigger time |
+| `inference.ask_image` | model block, async (Qwen3-VL-2B via Ollama, any OpenAI-compatible vision server) | crops | model, question, timeout | answers (text, latency) |
+| `logic.answer_events` | logic | answers | expected answer | `state_checked` (yes / no / unsure, raw text, latency) or `state_check_failed` |
+
+Tech to confirm (licence as published; "seen" = I saw it in a model card or README via web search on
+2026-12-01, not in the LICENSE file itself; open each LICENSE before a commercial release):
+
+| Tech | Used for | Licence | Where to check | My check |
+|---|---|---|---|---|
+| OWLv2 `google/owlv2-base-patch16-ensemble` | Detector candidate | Apache-2.0 | huggingface.co/google/owlv2-base-patch16-ensemble | Card tag seen |
+| Grounding DINO tiny `IDEA-Research/grounding-dino-tiny` | Detector candidate | Apache-2.0 | huggingface.co/IDEA-Research/grounding-dino-tiny, github.com/IDEA-Research/GroundingDINO | Tag seen on base card; repo LICENSE not opened |
+| Florence-2 base `microsoft/Florence-2-base` (0.23B) | Detector candidate (grounding prompt) | MIT | huggingface.co/microsoft/Florence-2-base | Card tag seen |
+| Qwen3-VL-2B-Instruct | VLM for `inference.ask_image` | Apache-2.0 | huggingface.co/Qwen/Qwen3-VL-2B-Instruct | Only mirrors seen; official card not seen |
+| DINOv2 small / base `facebook/dinov2-*` | `inference.image_embed` | Apache-2.0 (was CC-BY-NC before 2023: use current weights) | github.com/facebookresearch/dinov2 | README seen |
+| Ollama | Runs the VLM out of process, unloads it when idle | MIT | github.com/ollama/ollama | From memory, not checked |
+| Hugging Face transformers | Runs detector and DINOv2 | Apache-2.0 | github.com/huggingface/transformers | Already a dependency (`pyproject.toml:30`) |
+| Rejected: YOLO-World (GPL-3.0), YOLOE and Ultralytics YOLO (AGPL-3.0) | — | Copyleft, conflicts with section 7 question 3 | roboflow.com/model-licenses/yoloe, ultralytics.com/license | Seen |
+| Not considered until their licences are read: DINOv3, SAM 3 (custom licences) | — | Unknown | — | — |
+
+Every model is pinned by Hugging Face revision hash and recorded in the model registry entry
+(checkpoint, revision, licence; section 2), so a deployment hash names the exact weights.
+
+Slices, each with tests, a Codex audit and a browser check where UI changes:
+
+| ID | Slice | Change | Verify |
+|---|---|---|---|
+| G5a | Async nodes | Node spec gets `async`; the node submits a job to a bounded worker pool and returns; results drain at the next tick as events stamped with the trigger time. Queue full → `check_skipped` event, never silent. Redeploy cancels pending jobs. Offline file runs wait for each result, so they stay repeatable | Fake 2 s node: tick time unchanged, results arrive in order with the trigger time, queue-full, timeout, redeploy and offline cases |
+| G5b | Object detector | `inference.detect` (3 catalogue models), `select.detection_points`; boxes on Run and Live pages; `vi bench-detect` runs each candidate over labelled frames; example graph `desk-objects` (count glasses entering the spot) | Per candidate: presence precision and recall on 50 desk frames labelled yes/no per prompt, fps, GPU MB next to the running graph. Then the desk recording: object count vs your count vs the hand count. Pick the detector from the numbers |
+| G5c | VLM state check | `select.event_crops` → `inference.ask_image` (async) → `logic.answer_events`; image input added to the local OpenAI-compatible provider (`backend/app/assist/providers.py`); answer shown in Events | 30 desk crops with your yes/no answers: accuracy, latency p50 and p95, tick time unchanged while it runs |
+| G5d | Example match | Example sets (crops picked on a frame, DINOv2 vectors stored as an asset), `inference.image_embed` → `logic.match_examples` | Two similar glasses models told apart: accuracy on 30 crops |
+
+Order: G5a → G5b → G5c → G5d. G5b alone already improves the M1 count (glasses, not hands).
+
+Gotchas:
+- A `state_checked` event arrives seconds after its checkpoint. Logic nodes that read it need `late_s`
+  (default 2 s, `backend/app/logic/rules.py:192`) above the check timeout, or the result is ignored as late.
+- 6 GB laptop GPU: keep the detector loaded, run hands on MediaPipe (CPU) while testing, let Ollama
+  load the VLM on demand. Memory per model is unmeasured: G5b and G5c measure it.
+- A cloud VLM (Claude, GPT vision through the G6 providers) would send frames off site: off unless a
+  deployment turns it on (question 5 below).
+- If no candidate reaches the speed needed, later: auto-label frames with the open-vocabulary detector and
+  train a small closed-set detector. Its licence must be checked the same way.
 
 ### F4. Teach from a prompt
 - [ ] Depends: F3 gate, G5
@@ -267,3 +356,5 @@ Source of truth for totals is the event table, never node state: a restart loses
 2. AWS region and account: does the customer need data in a specific region?
 3. Answered 2026-12-01: internal first, commercial later. Every model and library must allow commercial use (no AGPL, no non-commercial weights) so nothing is swapped later. Open: RTMW training-data licence (Cocktail14) before a commercial release; MediaPipe is the Apache-2.0 fallback.
 4. Answered 2026-12-01: the M1 station is the desk where the eyeglasses are handled (webcam test video). One item = glasses placed in a marked spot: counted when a hand enters that drawn zone (answered 2026-12-01).
+5. Answered 2026-12-01: no frames to a cloud VLM by default; a deployment may allow it with a visible flag.
+6. Answered 2026-12-01: benchmark labels are yes/no per prompt in a CSV (`frame, prompt, present`), no boxes.

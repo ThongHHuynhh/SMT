@@ -1,4 +1,4 @@
-"""Command line: ``vi nodes | validate | run | deploy | rollback | history | assist``."""
+"""Command line: ``vi nodes | models | validate | run | deploy | rollback | history | assist``."""
 
 import argparse
 import json
@@ -11,6 +11,7 @@ from app.cli_assist import add_assist_commands
 from app.cli_learning import add_learning_commands
 from app.core.settings import Settings, get_settings
 from app.learning.prototypes import PrototypeError, check_prototypes
+from app.models.catalog import default_catalog
 from app.platform.context import ExecutionMode, Services
 from app.platform.deployments import DeploymentNotFound, DeploymentStore
 from app.platform.engine import Engine, TickResult
@@ -44,6 +45,15 @@ def _print(value: Any) -> None:
 
 def cmd_nodes(args: argparse.Namespace, settings: Settings) -> int:
     _print(default_registry.catalog())
+    return 0
+
+
+def cmd_models(args: argparse.Namespace, settings: Settings) -> int:
+    print(f"{'function':12} {'model':18} {'installed':9} {'extra':6} licence | source")
+    for entry in default_catalog.entries():
+        installed = "yes" if entry.installed() else "no"
+        print(f"{entry.function:12} {entry.id:18} {installed:9} {entry.extra or '-':6} "
+              f"{entry.licence} | {entry.source}")
     return 0
 
 
@@ -122,6 +132,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("nodes", help="print the node catalogue").set_defaults(func=cmd_nodes)
+    sub.add_parser("models", help="list the models per function block, with licences"
+                   ).set_defaults(func=cmd_models)
 
     validate = sub.add_parser("validate", help="check a graph JSON file")
     validate.add_argument("graph", type=Path)
