@@ -30,6 +30,7 @@ from app.platform.registry import Registry
 from app.platform.types import (
     ActionScores,
     Clip,
+    Count,
     Embedding,
     Event,
     Points,
@@ -133,6 +134,7 @@ SUMMARIZERS: dict[type, Summarizer] = {
     Event: _event,
     Embedding: lambda e: {"dim": int(e.vector.shape[0]), "encoder": e.encoder_id},
     Poses: _poses,
+    Count: lambda c: {"value": c.value, "groups": c.groups, "window_s": c.window_s},
     Points: lambda p: {"frames": len(p.frames), "points": sum(len(f.points) for f in p.frames),
                        "subjects": sorted({pt.subject for f in p.frames for pt in f.points}),
                        "tracks": sorted({pt.track_id for f in p.frames for pt in f.points

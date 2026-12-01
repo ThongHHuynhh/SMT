@@ -1,7 +1,8 @@
 """Runs a compiled graph once per tick.
 
 Each tick runs every node in dependency order. A node whose required input has
-no value (upstream failed, skipped, or produced nothing) is skipped. Nodes with
+no value (upstream failed, skipped, or produced nothing) is skipped, unless the node is
+marked ``every_tick`` (then it runs with None for that input). Nodes with
 external side effects run only in ``deployed`` mode. Stateful nodes keep their
 state between ticks until ``reset_state``.
 
@@ -90,7 +91,7 @@ class Engine:
                 value = None
                 if binding is not None:
                     value = result.outputs.get(binding.source, {}).get(binding.source_port)
-                if value is None and port.required:
+                if value is None and port.required and not node.spec.every_tick:
                     missing = port.name
                     break
                 inputs[port.name] = value

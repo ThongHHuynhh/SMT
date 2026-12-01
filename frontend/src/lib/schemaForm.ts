@@ -92,6 +92,12 @@ export function schemaToFields(schema: JSONSchema): FormField[] {
     };
     const widget = raw["x-widget"] ?? s["x-widget"];
     if (widget) field.widget = widget;
+    if (widget === "event_filter") {
+      // The category choices live in the filter's own schema: categories.items.enum.
+      const items = s.properties?.categories?.items;
+      const choices = items ? deref(items, schema).enum : undefined;
+      field.options = (choices ?? []).filter((v): v is string => typeof v === "string");
+    }
     for (const k of ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] as const) {
       if (typeof s[k] === "number") field[k] = s[k];
     }

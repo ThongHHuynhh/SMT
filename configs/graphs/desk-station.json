@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "Desk station (M1)",
+  "nodes": [
+    {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 1.0, "sample_fps": null, "min_coverage": 0.5}, "position": {"x": 0, "y": 0}},
+    {"id": "pose", "type": "model.rtmw", "params": {"mode": "balanced", "device": "auto", "min_confidence": 0.3, "fps": 10}, "position": {"x": 240, "y": 0}},
+    {"id": "points", "type": "select.pose_points", "params": {"parts": ["hand"]}, "position": {"x": 480, "y": 0}},
+    {"id": "zones", "type": "logic.zones", "params": {"zones": [{"id": "spot", "polygon": [[0.45, 0.62], [0.72, 0.62], [0.72, 0.97], [0.45, 0.97]]}], "subject": "hand:*"}, "position": {"x": 720, "y": 0}},
+    {"id": "placements", "type": "logic.counter", "params": {"where": {"categories": ["zone_entered"], "zone_id": "spot"}, "min_gap_s": 1.0, "name": "placements"}, "position": {"x": 960, "y": -160}},
+    {"id": "cycle", "type": "logic.timer", "params": {"start": {"categories": ["zone_entered"], "zone_id": "spot"}, "end": {"categories": ["zone_entered"], "zone_id": "spot"}, "pair": "any", "max_s": 600, "name": "cycle"}, "position": {"x": 960, "y": 0}},
+    {"id": "idle", "type": "logic.idle", "params": {"where": {"categories": ["zone_entered"], "zone_id": "spot"}, "seconds": 30}, "position": {"x": 960, "y": 160}},
+    {"id": "slow", "type": "logic.threshold", "params": {"where": {"categories": ["duration_measured"]}, "field_name": "seconds", "op": ">", "value": 60, "name": "slow_cycle"}, "position": {"x": 1200, "y": 0}},
+    {"id": "all", "type": "logic.merge_events", "position": {"x": 1440, "y": 0}},
+    {"id": "store", "type": "result.event_store", "position": {"x": 1680, "y": 0}}
+  ],
+  "edges": [
+    {"source": "window", "source_port": "clip", "target": "pose", "target_port": "clip"},
+    {"source": "pose", "source_port": "pose", "target": "points", "target_port": "pose"},
+    {"source": "points", "source_port": "points", "target": "zones", "target_port": "points"},
+    {"source": "zones", "source_port": "events", "target": "placements", "target_port": "events"},
+    {"source": "zones", "source_port": "events", "target": "cycle", "target_port": "events"},
+    {"source": "zones", "source_port": "events", "target": "idle", "target_port": "events"},
+    {"source": "cycle", "source_port": "events", "target": "slow", "target_port": "events"},
+    {"source": "zones", "source_port": "events", "target": "all", "target_port": "a"},
+    {"source": "cycle", "source_port": "events", "target": "all", "target_port": "b"},
+    {"source": "idle", "source_port": "events", "target": "all", "target_port": "c"},
+    {"source": "slow", "source_port": "events", "target": "all", "target_port": "d"},
+    {"source": "all", "source_port": "events", "target": "store", "target_port": "events"}
+  ]
+}

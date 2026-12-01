@@ -33,6 +33,26 @@ function laneSpec(lane: Lane, duration: number): LaneSpec {
       },
     };
   }
+  if (lane.kind === "count") {
+    const max = lane.max > 0 ? lane.max : 1;
+    const last = lane.points.at(-1);
+    return {
+      key: lane.key, label: `${lane.key} ${last ? last.value : ""}`.trim(), title: `${lane.key} · count, ${last?.value ?? 0} at the end`,
+      render: (w, h) => {
+        const y = (v: number) => (h - 3 - (v / max) * (h - 6)).toFixed(1);
+        let d = "";
+        lane.points.forEach((p, i) => {
+          const x = timeToX(p.ts, duration, w).toFixed(1);
+          d += i === 0 ? `M${x} ${y(p.value)}` : ` H${x} V${y(p.value)}`;
+        });
+        return (
+          <svg width={w} height={h} className="absolute inset-0">
+            <path d={d} fill="none" stroke="var(--accent)" strokeWidth={1.5} />
+          </svg>
+        );
+      },
+    };
+  }
   if (lane.kind === "events") {
     return {
       key: lane.key, label: lane.key, title: `${lane.key} · ${lane.events.length} events`,

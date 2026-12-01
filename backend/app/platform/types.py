@@ -21,6 +21,7 @@ class PortType(StrEnum):
     ACTION_SCORES = "action_scores"
     POSE = "pose"
     POINTS = "points"
+    COUNT = "count"
     ANY = "any"
 
 
@@ -32,6 +33,7 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
     PortType.ACTION_SCORES: "Similarity of one clip to each taught step; best label or unknown.",
     PortType.POSE: "Body and hand keypoints of each person, for sampled frames of one clip.",
     PortType.POINTS: "Named, tracked points (e.g. a person's left hand) for sampled frames.",
+    PortType.COUNT: "A running count of matching events, optionally per zone, subject or track.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -179,6 +181,16 @@ class Points:
 
     camera_id: str
     frames: tuple[PointFrame, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Count:
+    """How many matching events so far (or in the last ``window_s`` seconds) at ``ts``."""
+
+    ts: float
+    value: int
+    groups: dict[str, int]  # per zone, subject or track; empty when not grouping
+    window_s: float | None
 
 
 IDLE = "idle"  # label for time between steps

@@ -197,11 +197,12 @@ Source of truth for totals is the event table, never node state: a restart loses
 - [x] Verify: 27 backend + 6 frontend zone tests; live on the desk video: events land on the zone edge crossings (drawn frames checked), dead band cut edge flicker re-entries 8 → 2 and events 54 → 40, one person track over 49.5 s (torso anchor; a whole-body anchor gave 4 ids); zone node 0.1 ms per tick; UI walked and measured (dialog fixed across states, native modal: focus stays in, keys do not reach the graph editor, also in StrictMode dev; Run overlay matches events). Codex: 2 high + 7 medium + 1 low fixed, re-check found 2 medium in the fixes, fixed
 - [ ] Not done: line crossing (planned with person tracking for shops), item count accuracy (needs a desk video where glasses go to one spot, with a hand count)
 
-### G3. Generic logic
-- [ ] Depends: G1
-- [ ] Files: `backend/app/logic/` (pure functions, new), `backend/app/nodes/logic.py` (thin nodes, new)
-- [ ] Change: `logic.counter` (filter, period none/hour/shift/day → `count`); `logic.timer` (start filter, end filter, max seconds → `duration_measured` event with seconds); `logic.idle` (filter, seconds → idle started and ended); `logic.rule` (count or duration threshold → `rule_triggered`)
-- [ ] Verify: unit on event streams with no models, replay test on a recorded video with zone events, Codex audit
+### G3. Generic logic (built 2026-12-01)
+- [x] Files: `backend/app/logic/rules.py`, `backend/app/nodes/logic.py`, editor filter widget (`frontend/src/lib/eventFilter.ts`, Inspector), count lane, example graph `desk-station` (M1)
+- [x] Change: port type `count`; `logic.counter` (filter, since start or moving `window_s`, `group_by`, `min_gap_s` against double counts, `alert_at` → rule_triggered); `logic.timer` (start and end filters paired by track / subject / zone / any, `max_s` → duration_measured with seconds); `logic.idle` (no matching event for N s → idle_started, idle_ended); `logic.threshold` (score or a number in evidence vs a limit → rule_triggered); `logic.merge_events` (up to 4 streams into one). Calendar periods (hour / shift / day) moved to G4 metrics over stored events, so a restart loses no counts
+- [x] Robust to late and repeated events: counter keeps counted times for `min_gap_s`, timer keeps its start against older events, idle decides on a watermark (`late_s`, default 2 s); nodes marked `every_tick` run even when their source skipped, so windows, timeouts and idle keep time
+- [x] Verify: 28 unit tests on plain events (late, repeated, restart, skipped source); Codex: 4 high + 9 medium + 1 low fixed, re-check 3 medium fixed; desk video through the API: placements 20 → 14 with min_gap_s 1 s (both hands for one placement), 19 cycle times, logic nodes under 0.1 ms per tick; editor filter widget walked in the browser (field height fixed, bad pattern marked, validate message), count lane on the Run page
+- [ ] Not done: count accuracy needs a desk video with a known number of placements
 
 ### F6. Live camera and edge runtime
 - [ ] Depends: G3

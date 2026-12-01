@@ -33,7 +33,8 @@ export function formatTime(t: number): string {
 export type SignalLane = { kind: "signal"; key: string; points: { ts: number; score: number; value: boolean }[]; max: number };
 export type EventLane = { kind: "events"; key: string; events: { ts: number; category: string; score: number | null }[] };
 export type ActionLane = { kind: "actions"; key: string; segments: { start: number; end: number; label: string; unknown: boolean }[] };
-export type Lane = SignalLane | EventLane | ActionLane;
+export type CountLane = { kind: "count"; key: string; points: { ts: number; value: number }[]; max: number };
+export type Lane = SignalLane | EventLane | ActionLane | CountLane;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -41,6 +42,7 @@ function guessType(v: unknown): string | null {
   if (Array.isArray(v)) return "events";
   if (isObj(v) && "score" in v && "value" in v) return "signal";
   if (isObj(v) && "top" in v && "label" in v) return "action_scores";
+  if (isObj(v) && "value" in v && "groups" in v) return "count";
   return null;
 }
 
@@ -68,6 +70,11 @@ export function lanesFromTicks(ticks: Tick[], stride: number, portType: (node: s
               lane.events.push({ ts: typeof e.ts === "number" ? e.ts : tick.ts, category: e.category, score: typeof e.score === "number" ? e.score : null });
             }
           }
+        } else if (type === "count" && isObj(value) && typeof value.value === "number") {
+          let lane = lanes.get(key) as CountLane | undefined;
+          if (!lane) lanes.set(key, (lane = { kind: "count", key, points: [], max: 0 }));
+          lane.points.push({ ts: tick.ts, value: value.value });
+          lane.max = Math.max(lane.max, value.value);
         } else if (type === "action_scores" && isObj(value)) {
           let lane = lanes.get(key) as ActionLane | undefined;
           if (!lane) lanes.set(key, (lane = { kind: "actions", key, segments: [] }));

@@ -66,6 +66,9 @@ class NodeSpec:
     side_effect: SideEffect = SideEffect.NONE
     state_factory: StateFactory | None = None
     deprecated: bool = False
+    # Run every tick even when an input got no value (its source skipped), so nodes that
+    # keep time (moving windows, timeouts, idle) still see the clock advance.
+    every_tick: bool = False
 
     def input(self, name: str) -> Port | None:
         return next((port for port in self.inputs if port.name == name), None)
@@ -85,6 +88,7 @@ class NodeSpec:
             "side_effect": self.side_effect.value,
             "stateful": self.state_factory is not None,
             "deprecated": self.deprecated,
+            "every_tick": self.every_tick,
         }
 
 
@@ -105,11 +109,13 @@ class Registry:
              inputs: tuple[Port, ...] = (), outputs: tuple[Port, ...] = (),
              params: type[BaseModel] = NoParams, side_effect: SideEffect = SideEffect.NONE,
              state: StateFactory | None = None, deprecated: bool = False,
-             description: str = "") -> Callable[[Handler], Handler]:
+             description: str = "", every_tick: bool = False) -> Callable[[Handler], Handler]:
         """Decorator that registers ``handler`` as node type ``node_type``.
 
         ``state`` is a factory ``(params) -> state`` for nodes that remember
         things between ticks. The engine owns the state and resets it on redeploy.
+        ``every_tick`` runs the node even when an input got no value this tick; the
+        input is then None.
         """
 
         def decorator(handler: Handler) -> Handler:
@@ -118,6 +124,7 @@ class Registry:
                 type=node_type, stage=stage, title=title, description=description or doc,
                 inputs=inputs, outputs=outputs, params=params, handler=handler,
                 side_effect=side_effect, state_factory=state, deprecated=deprecated,
+                every_tick=every_tick,
             ))
             return handler
 
