@@ -11,6 +11,7 @@ import { Latest } from "../lib/async";
 import { useDirty } from "../lib/dirty";
 import { docGraph, docJson, editorReducer, initialEditor, type Doc } from "../lib/editorDoc";
 import { edgeId, graphToFlow, uniqueNodeId, wireProblem, applyIssues, type VNode } from "../lib/graphFlow";
+import { DraftDialog } from "../editor/DraftDialog";
 import { Inspector } from "../editor/Inspector";
 import { nodeTypes } from "../editor/NodeCard";
 import { DRAG_MIME, Palette } from "../editor/Palette";
@@ -45,6 +46,7 @@ function Editor() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
   const [armed, confirm] = useConfirm();
   const stRef = useRef(st);
   stRef.current = st; // read-only mirror for callbacks
@@ -191,6 +193,17 @@ function Editor() {
     }
   };
 
+  /** A drafted graph opens under a new name, unsaved: nothing reaches the library until Save. */
+  const openDraft = (name: string, g: Graph) => {
+    if (!guardDiscard()) return;
+    opens.current.invalidate();
+    const flow = graphToFlow(g);
+    dispatch({ type: "load", name, doc: { title: g.name, nodes: flow.nodes, edges: flow.edges, ui: g.ui }, unsaved: true });
+    setDrafting(false);
+    setStatus({ text: `Draft opened as ${name} · review, then Save`, tone: "warn" }, ANY_DOC);
+    requestAnimationFrame(() => rf.fitView({ padding: 0.2 }));
+  };
+
   const doUndo = useCallback(() => dispatch({ type: "undo" }), []);
   const doRedo = useCallback(() => dispatch({ type: "redo" }), []);
 
@@ -311,6 +324,7 @@ function Editor() {
           <button type="button" className="h-7 border-l border-line px-3 hover:bg-raised disabled:opacity-45" disabled={!st.history.future.length} onClick={doRedo} title="Redo (Ctrl+Y)">Redo</button>
         </div>
         <Button disabled={current === null} onClick={() => void validate(graphJson)} title="Check wiring, params and cycles">Validate</Button>
+        <Button onClick={() => setDrafting(true)} title="Draft a graph from a written goal with an LLM; it opens unsaved for review">Draft</Button>
         <Button disabled={current === null || busy || !dirty} onClick={() => void save()} title="Save draft (Ctrl+S); invalid graphs are allowed">Save</Button>
         <Button variant="danger" className="w-20" disabled={current === null} onClick={() => confirm("delete", () => void removeGraph())} title="Delete this graph">
           {armed === "delete" ? "Confirm" : "Delete"}
@@ -381,6 +395,7 @@ function Editor() {
               readOnly={false}
               onParam={setParam}
               onRename={renameNode}
+              note={typeof selected.data.ui?.assist_note === "string" ? selected.data.ui.assist_note : undefined}
               takenIds={new Set(doc.nodes.filter((n) => n.id !== selected.id).map((n) => n.id))}
             />
           ) : current !== null ? (
@@ -395,6 +410,7 @@ function Editor() {
         </aside>
       </div>
       <StatusLine text={statusShown.text || (dirty ? "Unsaved" : "")} tone={statusShown.tone} />
+      {drafting && <DraftDialog takenNames={new Set(graphs?.map((g) => g.name) ?? [])} onOpen={openDraft} onClose={() => setDrafting(false)} />}
     </>
   );
 }

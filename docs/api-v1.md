@@ -79,6 +79,11 @@ points, hands: 21 points; left/right are the person's own sides).
 | GET, PUT, DELETE | `/metrics/{name}` | `{name, title, where, measure, field_name, period, group_by}` | definition (PUT: name must match the URL) | G4 |
 | GET | `/metrics/{name}/values` | `from`, `to` (ISO times, default last 24 h, at most 93 days), `station_id` | `{spec, unit, buckets: [{start, end, label, value, groups: [{name, kind: value|none|other, value}], events}], total, events_read, truncated, timezone}`; 422 for a broken stored definition | G4 |
 | POST | `/metrics/query` | `{spec, from, to, station_id}` | as values, for an unsaved definition | G4 |
+| GET | `/assist/config` | | `{provider, providers: {local, anthropic, openai, claude_cli, codex_cli: {title, model, timeout_s, base_url?, key?: saved|env|none, key_env?, login?}}}`; keys are never returned | G6 |
+| PUT | `/assist/config` | `{provider?, providers?: {<name>: {model?, base_url? (local only), login?, timeout_s?, api_key? ("" removes)}}}` | as GET; 422 never echoes the body | G6 |
+| POST | `/assist/test` | `{provider?}` | `{ok, provider, model?, reply?, error?, elapsed_s}` (one tiny call; uses quota) | G6 |
+| POST | `/assist/draft` | `{goal (1-4000 chars), provider?}` | `{id, ok, goal, provider, model, rounds, summary, graph, metrics, todo, review, problems, warnings, error, elapsed_s, created_at}`; never saves or deploys; 502 if the provider fails on the first reply | G6 |
+| GET | `/assist/drafts/{id}` | | stored draft: result, messages, replies, system prompt hash | G6 |
 | GET | `/live` | – | `{running, revision, started_at, error, camera, stats, last_seq, config}` | F6 |
 | PUT | `/live/config` | `{source, max_side=960, stride_s=0.5, autostart=false}`; source = camera index, `rtsp://`, `http(s)://` or `video:<id>` | status; restarts a running live run | F6 |
 | POST | `/live/start`, `/live/stop` | – | status; start is 409 when nothing is deployed | F6 |

@@ -101,9 +101,10 @@ function ParamField({ field, params, onChange, readOnly }: {
   );
 }
 
-export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, onRename, takenIds }: {
+export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, onRename, takenIds, note }: {
   nodeId: string; spec: NodeType | undefined; nodeType: string; params: Record<string, unknown>; readOnly: boolean;
   onParam: (key: string, v: unknown) => void; onRename: (newId: string) => string | null; takenIds: Set<string>;
+  note?: string; // why the drafting assistant chose this node
 }) {
   const fields = useMemo(() => (spec ? schemaToFields(spec.params_schema) : []), [spec]);
   const [idError, setIdError] = useState<string | null>(null);
@@ -133,17 +134,18 @@ export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, o
             }} />
         )}
       </div>
-      {spec && (spec.inputs.length > 0 || spec.outputs.length > 0) && (
-        <details className="px-3 py-1 text-xs">
+      {(note || (spec && (spec.inputs.length > 0 || spec.outputs.length > 0))) && (
+        <details className="px-3 py-1 text-xs" data-testid="node-details">
           <summary className="cursor-pointer text-muted">Details</summary>
-          <div className="pt-1">{spec.description}</div>
-          {[...spec.inputs.map((p) => ["in", p] as const), ...spec.outputs.map((p) => ["out", p] as const)].map(([dir, p]) => (
+          {note && <div className="pt-1" data-testid="assist-note"><span className="text-muted">Draft: </span>{note}</div>}
+          {spec && <div className="pt-1">{spec.description}</div>}
+          {spec && [...spec.inputs.map((p) => ["in", p] as const), ...spec.outputs.map((p) => ["out", p] as const)].map(([dir, p]) => (
             <div key={dir + p.name} className="flex items-center gap-1 pt-1" title={p.description}>
               <span className="inline-block h-2 w-2 rounded-full" style={{ background: portColor(p.type) }} />
               <span className="text-muted">{dir}</span> {p.name}: {p.type}
             </div>
           ))}
-          {spec.stateful && <div className="pt-1 text-muted">Keeps state between ticks</div>}
+          {spec?.stateful && <div className="pt-1 text-muted">Keeps state between ticks</div>}
         </details>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">

@@ -31,6 +31,14 @@ describe("editorReducer", () => {
     expect(loaded.saved).toBe(docJson(docA));
     expect(loaded.history.past).toHaveLength(0);
   });
+  it("opens a draft unsaved, so the graph is dirty until saved", () => {
+    const s = run(loaded, { type: "load", name: "draft-1", doc: docB, unsaved: true });
+    expect(s.name).toBe("draft-1");
+    expect(s.saved).toBe("");
+    expect(docJson(s.doc)).not.toBe(s.saved);
+    const saved = run(s, { type: "saved", id: s.id, json: docJson(s.doc) });
+    expect(saved.saved).toBe(docJson(docB));
+  });
   it("records edits and undoes/redoes them, deterministic under double invocation", () => {
     const s = run(loaded, rename("x"), rename("y"));
     expect(s.history.past.map((d) => d.title)).toEqual(["A", "x"]);

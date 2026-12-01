@@ -16,7 +16,7 @@ export type EditorState = {
 };
 
 export type EditorAction =
-  | { type: "load"; name: string; doc: Doc }
+  | { type: "load"; name: string; doc: Doc; unsaved?: boolean } // unsaved: opens dirty (a draft not yet in the library)
   | { type: "close" }
   | { type: "edit"; update: (d: Doc) => Doc } // undoable
   | { type: "view"; update: (d: Doc) => Doc } // selection, live drag: not undoable
@@ -42,7 +42,7 @@ export const initialEditor: EditorState = { id: 0, name: null, doc: EMPTY_DOC, h
 export function editorReducer(s: EditorState, a: EditorAction): EditorState {
   switch (a.type) {
     case "load":
-      return { id: s.id + 1, name: a.name, doc: a.doc, history: emptyHistory(), saved: docJson(a.doc) };
+      return { id: s.id + 1, name: a.name, doc: a.doc, history: emptyHistory(), saved: a.unsaved ? "" : docJson(a.doc) };
     case "close":
       return { ...initialEditor, id: s.id + 1 };
     case "edit": {

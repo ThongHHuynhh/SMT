@@ -167,7 +167,7 @@ Status 2026-12-01. Done = committed with tests and a Codex audit.
 | F5 | Process engine: recipe, cycles, missing and wrong-order steps | Planned | G3, F3 gate |
 | G5 | Object detector and VLM state-check nodes | Planned | G1, licence check |
 | F4 | Teach from a prompt: VLM drafts step labels on demo videos | Planned | F3 gate, G5 |
-| G6 | Graph from a description: LLM drafts nodes, wires, zones and metrics; person reviews | Planned | M1 (G2, G3, G4) |
+| G6 | Graph from a description: LLM drafts nodes, wires, zones and metrics; person reviews | Built (real-model checks pending) | M1 (G2, G3, G4) |
 | F8 | AWS control plane | Planned | F6 |
 | F9 | Generalization: procedures B and C by config only | Planned | G4, F5, F8, G6 |
 
@@ -233,7 +233,10 @@ Source of truth for totals is the event table, never node state: a restart loses
 - [ ] Change: VLM drafts step boundaries on demo videos from the step list; user corrects in the Label page; then `vi teach`
 - [ ] Verify: drafted boundaries vs human labels (mean boundary error in seconds), labelling time saved
 
-### G6. Graph from a description
+### G6. Graph from a description (built 2026-12-01)
+- [x] Built: `backend/app/assist/` (config + write-only keys bound to their URL, providers, prompt, draft loop), `backend/app/api/assist_routes.py`, `backend/app/cli_assist.py` (`vi assist draft | test | login`), editor `DraftDialog`; providers local OpenAI-compatible (default), Claude API, OpenAI API, Claude subscription (`claude -p`, own login folder), Codex (`codex exec`, tools off); draft opens unsaved under a new name; reason per node in Details; zones to draw and external-effect nodes listed; drafts stored in `data/assist/drafts/`, id in graph `ui.assist`
+- [x] Verify so far: 36 tests against fake HTTP servers and fake CLI binaries (no real model); UI walked and measured with a stand-in local server; Codex audit 4 high + 4 medium, re-check 2 high + 6 medium, second re-check 2 medium, all fixed except the Windows Job Object below
+- [ ] Open: drafting from a camera frame (needs a vision model; not built); Windows: a CLI child that outlives the CLI itself is not killed (POSIX kills the whole group); the 20-goal benchmark below; real-model tests T7-T10 in `docs/manual-tests.md`
 - [ ] Depends: M1 (zone, logic and metric nodes exist to draft with)
 - [ ] Files: `backend/app/assist/` (new: prompt builder, draft validator), `backend/app/api/assist_routes.py` (new), editor "Draft from description" panel
 - [ ] Change: user writes the goal ("count products put in the tray, alert if a cycle takes over 90 s") and picks a camera frame; the LLM gets the node catalogue (`GET /v1/nodes`: ports, param schemas, descriptions) and returns graph JSON plus metric definitions; the server compiles it (`compile_graph`) and returns errors to the LLM to fix, up to 3 rounds; the draft opens in the editor as unsaved, with the LLM's reasoning per node in each node's Details; zones it cannot place are left for the user to draw. Deploy stays a human action; the LLM never deploys and is not in the running graph

@@ -254,6 +254,22 @@ export type MetricResult = {
   from: string; to: string; truncated: boolean; timezone: string;
 };
 
+export type AssistProviderName = "local" | "anthropic" | "openai" | "claude_cli" | "codex_cli";
+export type AssistProvider = {
+  title: string; model: string; timeout_s: number;
+  base_url?: string; // API providers
+  key?: "saved" | "env" | "none"; key_env?: string | null; // API providers
+  login?: "own" | "existing"; // CLI providers
+};
+export type AssistConfig = { provider: AssistProviderName; providers: Record<AssistProviderName, AssistProvider> };
+export type AssistProviderPatch = { model?: string; base_url?: string; login?: "own" | "existing"; timeout_s?: number; api_key?: string };
+export type AssistTest = { ok: boolean; provider: AssistProviderName; model?: string; reply?: string; error?: string; elapsed_s: number };
+export type AssistDraft = {
+  id: string; ok: boolean; goal: string; provider: AssistProviderName; model: string; rounds: number; summary: string;
+  graph: Graph | null; metrics: MetricSpec[]; todo: string[]; review: string[]; problems: string[]; warnings: string[];
+  elapsed_s: number; created_at: string;
+};
+
 const get = async <T>(path: string, signal?: AbortSignal) => (await request<T>("GET", path, undefined, { signal })).data;
 const enc = encodeURIComponent;
 
@@ -327,6 +343,15 @@ export const api = {
   },
   saveLabels: async (videoId: string, labels: Omit<Labels, "updated_at">) =>
     (await request<Labels>("PUT", `/videos/${enc(videoId)}/labels`, labels)).data,
+
+  assistConfig: () => get<AssistConfig>("/assist/config"),
+  setAssistConfig: async (patch: { provider?: AssistProviderName; providers?: Partial<Record<AssistProviderName, AssistProviderPatch>> }) =>
+    (await request<AssistConfig>("PUT", "/assist/config", patch)).data,
+  /** One tiny call to the provider; uses the account's quota. */
+  assistTest: async (provider: AssistProviderName) => (await request<AssistTest>("POST", "/assist/test", { provider })).data,
+  /** Draft a graph for review; never saves or deploys. 502 = the provider failed. */
+  assistDraft: async (goal: string, provider: AssistProviderName, signal?: AbortSignal) =>
+    (await request<AssistDraft>("POST", "/assist/draft", { goal, provider }, { signal })).data,
 
   startRun: async (req: RunRequest) => (await request<Run>("POST", "/runs", req)).data,
   runs: () => get<Run[]>("/runs"),

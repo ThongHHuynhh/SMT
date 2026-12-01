@@ -89,6 +89,25 @@ idle). Pick the events with the same filter as the logic nodes. Examples are cop
 empty = this machine's zone) and `VI_SHIFTS` (JSON list, default
 `["06:00-14:00","14:00-22:00","22:00-06:00"]`).
 
+## Draft a graph from a goal
+
+Editor → **Draft**: write the goal ("count glasses put on the tray; alert if a cycle takes
+over 90 s"), press Draft, review the result, then **Open**: the graph opens under a new
+name, unsaved. Draw the zones it lists, Save, and Deploy yourself. The LLM never deploys
+and is not part of the running graph.
+
+Pick who drafts in the dialog's **Settings** (also `uv run vi assist test`):
+
+| Provider | Needs |
+|---|---|
+| Local model (default) | An OpenAI-compatible server, e.g. Ollama (`ollama pull <model>`), and its model name. The prompt is about 8K tokens: give the server a context of 16K or more (Ollama: `OLLAMA_CONTEXT_LENGTH=16384`). |
+| Claude API | An API key (saved in Settings or `ANTHROPIC_API_KEY`). |
+| OpenAI API | An API key and a model name (`OPENAI_API_KEY` also works). |
+| Claude subscription | Claude Code installed; sign in once with `uv run vi assist login claude`. |
+| Codex | Codex CLI installed; `uv run vi assist login codex`, or set Login to Existing. |
+
+Keys are never shown again after saving. Drafts are kept in `data/assist/drafts/`.
+
 ## Hand and body tracking
 
 Needs the pose extra once: `uv sync --extra ml --extra pose` (`ml` gives RTMW the GPU).
