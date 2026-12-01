@@ -8,6 +8,11 @@ Decisions taken (2026-11-30): hybrid edge + cloud, copy EyeQ's pattern into a ne
 Decisions taken (2026-12-01): models are swappable nodes; monitoring is general, not per use case: every
 question (count, cycle time, missed step, idle, safety) is built from general detectors, events, logic
 nodes and metrics, configured in the editor (section 2b). Counting is one metric, not a feature.
+Decisions are explicit rules and state machines, not a trained decision model: they need no per-station
+training data, give the same output for the same input, and every event can be traced to its cause.
+Learning stays in perception (detector nodes). To make setup as easy as a trained model, an LLM drafts
+the graph from a plain-language goal and a person reviews it before deploy (G6); the deployed rules run
+without the LLM.
 
 ## 1. What to copy from EyeQ and what to change
 
@@ -141,13 +146,14 @@ Status 2026-12-01. Done = committed with tests and a Codex audit.
 | F5 | Process engine: recipe, cycles, missing and wrong-order steps | Planned | G3, F3 gate |
 | G5 | Object detector and VLM state-check nodes | Planned | G1, licence check |
 | F4 | Teach from a prompt: VLM drafts step labels on demo videos | Planned | F3 gate, G5 |
+| G6 | Graph from a description: LLM drafts nodes, wires, zones and metrics; person reviews | Planned | M1 (G2, G3, G4) |
 | F8 | AWS control plane | Planned | F6 |
-| F9 | Generalization: procedures B and C by config only | Planned | G4, F5, F8 |
+| F9 | Generalization: procedures B and C by config only | Planned | G4, F5, F8, G6 |
 
 ```
 G1 ─► G2 (zones) ─┐
   └─► G3 (logic) ─┼─► F6 (live) ─► F8 (cloud) ───┐
-                  └─► G4 (metrics) ──────────────┼─► F9
+                  └─► G4 (metrics) ─► G6 (draft) ┼─► F9
 F2 (data) ─► F3 gate ─► F5 (process engine) ─────┘
 G1 ─► G5 (objects, state checks) ─► F4 (teach from prompt)
 ```
@@ -200,6 +206,14 @@ Source of truth for totals is the event table, never node state: a restart loses
 - [ ] Depends: F3 gate, G5
 - [ ] Change: VLM drafts step boundaries on demo videos from the step list; user corrects in the Label page; then `vi teach`
 - [ ] Verify: drafted boundaries vs human labels (mean boundary error in seconds), labelling time saved
+
+### G6. Graph from a description
+- [ ] Depends: M1 (zone, logic and metric nodes exist to draft with)
+- [ ] Files: `backend/app/assist/` (new: prompt builder, draft validator), `backend/app/api/assist_routes.py` (new), editor "Draft from description" panel
+- [ ] Change: user writes the goal ("count products put in the tray, alert if a cycle takes over 90 s") and picks a camera frame; the LLM gets the node catalogue (`GET /v1/nodes`: ports, param schemas, descriptions) and returns graph JSON plus metric definitions; the server compiles it (`compile_graph`) and returns errors to the LLM to fix, up to 3 rounds; the draft opens in the editor as unsaved, with the LLM's reasoning per node in each node's Details; zones it cannot place are left for the user to draw. Deploy stays a human action; the LLM never deploys and is not in the running graph
+- [ ] Safety: drafts run in preview only; nodes with external effects are flagged for review; prompt and draft are stored with the graph revision for audit
+- [ ] Model: Claude via API (cloud role) or a local model on the edge; choice depends on section 7 question 3 and whether goals may leave the site
+- [ ] Verify: a fixed set of 20 written goals with hand-built reference graphs: share that compile first time, share that match the reference after review, edits needed per draft, time to a deployed graph vs building by hand
 
 ### F8. AWS control plane
 - [ ] Depends: F6
