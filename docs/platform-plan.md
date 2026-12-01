@@ -5,6 +5,9 @@ It runs as a local edge PC next to the camera plus an AWS control plane.
 This plan wraps the phases in [build-plan.md](build-plan.md). Its recognition gate (P2) still decides whether the product works at all.
 
 Decisions taken (2026-11-30): hybrid edge + cloud, copy EyeQ's pattern into a new repo, visual node editor.
+Decisions taken (2026-12-01): models are swappable nodes; monitoring is general, not per use case: every
+question (count, cycle time, missed step, idle, safety) is built from general detectors, events, logic
+nodes and metrics, configured in the editor (section 2b). Counting is one metric, not a feature.
 
 ## 1. What to copy from EyeQ and what to change
 
@@ -27,13 +30,18 @@ Decisions taken (2026-11-30): hybrid edge + cloud, copy EyeQ's pattern into a ne
 | Port type | Payload | Produced by |
 |---|---|---|
 | `clip` | camera_id, t_start, t_end, frames (N x H x W x 3 uint8), timestamps | Window node reading the ring buffer |
-| `embedding` | encoder_id, vector or sequence, clip time range | Encoder node |
-| `action_scores` | time, ranked (step_id, score), raw label, unknown flag | Matcher node |
+| `embedding` | encoder_id, vector or sequence, clip time range | Encoder node (built: V-JEPA 2, baseline) |
+| `action_scores` | time, ranked (step_id, score), raw label, unknown flag | Matcher node (built) |
+| `pose` | per tracked frame: people with COCO-17 body and 21-point hands, shares of the camera frame | Pose nodes (built: RTMW, MediaPipe) |
+| `points` | named points per frame (e.g. right wrist of person 0, box centre of object 3) | Point picker node; feeds zones |
 | `detections` / `tracks` | bbox, label, score, track_id | Detector and tracker nodes |
 | `process_state` | cycle_id, current step, expected next, completed, missing | Process engine node |
-| `events` | the event schema from spec section 14 | Engine, counter, rule and VLM nodes |
+| `events` | the event schema from spec section 14, plus `subject` (what: "hand:right", "object:pcb") and `zone_id` | Every detector, logic and VLM node |
 | `count` | counter id, totals by status (conforming, nonconforming, uncertain) | Counter node |
 | `trigger`, `boolean`, `records`, `image`, `any` | Same as EyeQ | Various |
+
+An **event filter** (category + optional subject, zone_id, step id) is the one way logic nodes and
+metrics select events. Every logic node and every metric takes filters, never a hard-coded event type.
 
 Assets, all versioned and immutable once published:
 
@@ -44,6 +52,38 @@ Assets, all versioned and immutable once published:
 | Prototype set | Embeddings per step, encoder_id, source clips | `.safetensors` + JSON index |
 | Model | Checkpoint id, version, license, precision | Model registry entry |
 | Deployment | Station id, template revision, recipe version, model versions, hash | JSON with revisions |
+
+## 2b. General model: detectors → events → logic → metrics
+
+```
+Camera → detectors ──────► events ───────► logic nodes ──────► metrics
+         zones, hands,      zone_entered,    counter, timer,     per hour / shift / day:
+         steps, objects,    step_completed,  idle, rule,         count, rate, duration
+         state checks       state_true …     process engine      (p50, p95), share of time
+```
+
+| Question | Built from (no new code per question) |
+|---|---|
+| Products per day | counter(filter: "product finished") → metric count per day. "Finished" = zone event, last step or state check |
+| Cycle time | timer(start filter, end filter) → metric duration p50/p95 |
+| Missed or wrong-order step | process engine over step events, against the recipe |
+| Idle time | idle(filter, N seconds) → metric share of time |
+| Hand in a forbidden area | zone(hand points) → rule → alert event |
+| "Is the cover on?" | state check node at a checkpoint event → verification event |
+
+What the user gives per detector (all one-shot or prompt, never per-product training):
+
+| Detector | User gives | Status |
+|---|---|---|
+| Zones (enter, exit, dwell) | Polygon drawn on a camera frame | Planned G2 |
+| Hands and body | Nothing | Built (P1) |
+| Steps | 1–5 labelled demo videos; later drafted from a prompt (F4) | Built (F3), accuracy not measured |
+| Motion in an area | Area + threshold | Built (motion + crop) |
+| Objects ("screw", "PCB") | Text prompt | Planned G5, licence check first |
+| State checks (yes/no question) | Question text + checkpoint event | Planned G5 (VLM; good at yes/no, bad at counting) |
+
+Labels are only needed for steps (demo videos) and for measuring accuracy (true count per hour or
+true step times on test videos). Production logs can be the reference for counts.
 
 ## 3. Engine design
 
@@ -80,70 +120,94 @@ Camera → Edge PC (Ubuntu, NVIDIA GPU, Docker)
 | AWS hosting | Spec bans Kubernetes. | Start with ECS (API, UI) + one GPU EC2 worker + S3 + RDS. Infrastructure as code from day one. | F8 |
 | Privacy | Workplace video. | Face blur before any upload. Retention per site. Spec section 21 limits stay. | F8 |
 
-## 5. Slices in landing order
+## 5. Roadmap
+
+Status 2026-12-01. Done = committed with tests and a Codex audit.
+
+| ID | Slice | Status | Depends |
+|---|---|---|---|
+| F0 | Repo, CI, Docker, settings | Done (556e262) | — |
+| F1 | Platform core: types, registry, graph, tick engine, buffer, deployments, event DB, API, CLI | Done (ed5da7d..c51271d) | F0 |
+| A2 | Video library, labels, graph library, background runs | Done (b899cd9) | F1 |
+| F3 | Model nodes, prototypes, matcher, action events, teach and benchmark CLI | Done (d3b879e); accuracy gate open | F1 |
+| F7 | Web UI: node editor, run timeline, label tool, deployments, events | Done early (f9f338e) | F1 |
+| P1 | Hand and body tracking nodes, skeleton overlay | Done (a26104a) | F1 |
+| F2 | Real data: record and label procedure A | Waiting on user | — |
+| G1 | Generic events: subject and zone fields, event filter | Next | F1 |
+| G2 | Zones: polygon editor, point picker, zone events | Planned | G1, P1 |
+| G3 | Generic logic: counter, timer, idle, rule | Planned | G1 |
+| F6 | Live camera and edge runtime | Planned | G3 |
+| G4 | Metrics: definitions, aggregation API, metrics page | Planned | G3 |
+| F5 | Process engine: recipe, cycles, missing and wrong-order steps | Planned | G3, F3 gate |
+| G5 | Object detector and VLM state-check nodes | Planned | G1, licence check |
+| F4 | Teach from a prompt: VLM drafts step labels on demo videos | Planned | F3 gate, G5 |
+| F8 | AWS control plane | Planned | F6 |
+| F9 | Generalization: procedures B and C by config only | Planned | G4, F5, F8 |
 
 ```
-F0 ──► F1 ──► F3 (gate) ──► F4 ──┐
-F2 (data) ──────┘           F5 ──┴─► F6 ──► F7 (editor) ──► F9
-                                       └──► F8 (cloud) ──────┘
+G1 ─► G2 (zones) ─┐
+  └─► G3 (logic) ─┼─► F6 (live) ─► F8 (cloud) ───┐
+                  └─► G4 (metrics) ──────────────┼─► F9
+F2 (data) ─► F3 gate ─► F5 (process engine) ─────┘
+G1 ─► G5 (objects, state checks) ─► F4 (teach from prompt)
 ```
 
-F1 and F2 run in parallel. F7 and F8 run in parallel. Nothing after F3 starts until F3 passes.
+**Milestone M1, "products per day, cycle time and idle time on one real station":** G1 + G2 + G3 + F6 + G4.
+Needs no video labels. F2 and the F3 gate run in parallel; F5 follows once steps are accurate enough.
 
-### F0. Repo and environment
-- [ ] Depends: answer to hardware question in build-plan.md
-- [ ] Files: `pyproject.toml`, `docker/`, `configs/`, `README.md`
-- [ ] Change: uv project, Python 3.11, PyTorch for CUDA 12.8+, CI running lint and tests, `ROLE` setting
-- [ ] Result: `docker compose up` starts an empty API with `/health`
-- [ ] Verify: unit (CI green), live (`/health` returns ok in the container), perf (model smoke script prints VRAM and clip latency, 5 runs, median and spread)
+Source of truth for totals is the event table, never node state: a restart loses no counts.
 
-### F1. Platform core (no models)
-- [ ] Depends: F0
-- [ ] Files: `backend/app/platform/` (types, registry, graph, engine, scheduler, deployments, storage interfaces)
-- [ ] Change: data shapes from section 2, node registry with `rate` and `state`, graph validation, tick engine, ring buffer, deployment revisions with hash and rollback
-- [ ] Nodes: video file input, ROI crop, window, frame-difference motion, event sink. All real code, no fake inference.
-- [ ] Result: a graph JSON plays a video file and writes motion events to SQLite
-- [ ] Verify: unit (bad wiring, cycles and unknown node types rejected, rollback restores the old graph), live (run the graph on a recorded video), perf (camera thread drops no frames while a slow node runs, ticks stay within 10% of stride)
+### G1. Generic events
+- [ ] Files: `backend/app/platform/types.py`, `backend/app/platform/filters.py` (new), `backend/app/storage/events.py`, new Alembic migration, `backend/app/api/routes.py`, `frontend/src/components/EventFilterField.tsx` (new)
+- [ ] Change: `Event.subject` and `Event.zone_id` (nullable); categories `zone_entered`, `zone_exited`, `zone_dwell`, `idle_started`, `idle_ended`, `duration_measured`; `EventFilter` (category list, subject glob, zone_id, step id) with `matches(event)`; `/v1/events` filters by it; editor form widget for filter params
+- [ ] Compatibility: new columns nullable, old rows read as null, migration has a downgrade
+- [ ] Verify: unit (filter matching, migration up and down on a copy of a real DB), API test, editor widget test
 
-### F2. Data (parallel with F1)
-- [ ] Depends: F0
-- [ ] Change: record and label procedure A per build-plan.md P1
-- [ ] Verify: label validator script passes
+### G2. Zones
+- [ ] Depends: G1, P1
+- [ ] Files: `backend/app/nodes/zones.py` (new), `frontend/src/editor/ZoneEditor.tsx` (new), Run page overlay
+- [ ] Change: `select.points` (pose → named points: wrists, hand centres, any body point, min confidence); `logic.zones` (points + polygons → entered, exited, dwell events, with N-frame hysteresis so a hand on the edge does not flicker); polygons stored as shares of the frame; zone editor draws polygons on a frame of a chosen video; Run page draws zones and marks events
+- [ ] Verify: unit (point in polygon, hysteresis, several hands, crop regions), live (webcam video: zone on the tray, zone events vs a hand count of placements), UI measured per CLAUDE.md
 
-### F3. Recognition nodes and gate
-- [ ] Depends: F1, F2
-- [ ] Files: `backend/app/nodes/encoder.py`, `matcher.py`, `benchmarks/`
-- [ ] Change: encoder node (V-JEPA 2 and one image encoder), matcher node (kNN, prototype, unknown threshold), benchmark CLI that runs a graph over labelled videos
-- [ ] Verify: frame macro F1 and edit score on held-out videos, runs and spread recorded. Gate per build-plan.md P2.
+### G3. Generic logic
+- [ ] Depends: G1
+- [ ] Files: `backend/app/logic/` (pure functions, new), `backend/app/nodes/logic.py` (thin nodes, new)
+- [ ] Change: `logic.counter` (filter, period none/hour/shift/day → `count`); `logic.timer` (start filter, end filter, max seconds → `duration_measured` event with seconds); `logic.idle` (filter, seconds → idle started and ended); `logic.rule` (count or duration threshold → `rule_triggered`)
+- [ ] Verify: unit on event streams with no models, replay test on a recorded video with zone events, Codex audit
 
-### F4. Teach job
-- [ ] Depends: F3
-- [ ] Change: VLM node, DTW alignment, prototype builder, recipe draft writer, job runner
-- [ ] Verify: auto boundaries vs labels, recipe passes validation, teach time recorded
+### F6. Live camera and edge runtime
+- [ ] Depends: G3
+- [ ] Change: camera source (USB and RTSP) with reconnect and `camera_disconnected` events; run the deployed graph with `LiveRunner`; Live page (video, overlay, counters); local outbox table; state snapshot for crash recovery
+- [ ] Verify: live (file-as-camera gives the same events as an offline run; unplug and replug recovers), perf (8 h soak with flat memory, frame drops and tick lag recorded)
 
-### F5. Process engine, counter, events
-- [ ] Depends: F3
-- [ ] Change: pure process graph executor, cycle manager, counter, event writer, each wrapped as a node. CLI experiment from spec section 23.
-- [ ] Verify: unit (spec section 18 list), live (CLI on procedure A test videos), metrics reported
+### G4. Metrics
+- [ ] Depends: G3 (F6 for live data)
+- [ ] Files: `backend/app/metrics/` (new), `backend/app/api/metrics_routes.py` (new), `frontend/src/pages/MetricsPage.tsx` (new)
+- [ ] Change: metric definition asset (name, event filter, aggregation count / rate / duration p50 and p95 / share of time, period hour / shift / day, group by station or zone); shift calendar in settings; `/v1/metrics/{name}?from=&to=`; Metrics page with tables and small charts
+- [ ] Verify: unit (aggregation on fixed event sets, time zones, shift boundaries), live (one real day vs the production log: count error per hour)
 
-### F6. Edge runtime
-- [ ] Depends: F4, F5
-- [ ] Change: live camera node with reconnect, async VLM node, local API + WebSocket, outbox table, live monitor page
-- [ ] Verify: live (file-as-camera matches F5 metrics, unplug and replug recovers), perf (8 h soak with flat memory, latency from action end to event)
+### F5. Process engine
+- [ ] Depends: G3, F3 gate passed
+- [ ] Change: recipe asset (ordered steps, optional steps, allowed repeats); pure cycle manager over step events → `cycle_started`, `product_completed`, `possible_missing_step`, `unexpected_action`; node wrapper
+- [ ] Verify: unit (spec section 18 list), live (procedure A test videos: missing-step recall, deviation precision)
 
-### F7. Visual node editor
-- [ ] Depends: F6
-- [ ] Files: `frontend/` (React, TypeScript, React Flow)
-- [ ] Change: palette from `GET /nodes`, wiring with type check, inspector from param specs, preview run, deploy with revision history
-- [ ] Verify: live (build the procedure A graph from an empty canvas, deploy, see events), UI measured per CLAUDE.md layout rules. Review-gated: operator checks before merge.
+### G5. Object and state-check nodes
+- [ ] Depends: G1; licence check per model first (commercial vs internal, section 7)
+- [ ] Change: open-vocabulary detector node (text prompt → `detections`, low rate); detections → points for zones; VLM state-check node (question + checkpoint event → verification event, async)
+- [ ] Verify: precision and recall on 50 labelled frames per prompt, latency and GPU memory next to the running graph
 
-### F8. AWS control plane (parallel with F7)
+### F4. Teach from a prompt
+- [ ] Depends: F3 gate, G5
+- [ ] Change: VLM drafts step boundaries on demo videos from the step list; user corrects in the Label page; then `vi teach`
+- [ ] Verify: drafted boundaries vs human labels (mean boundary error in seconds), labelling time saved
+
+### F8. AWS control plane
 - [ ] Depends: F6
 - [ ] Change: S3 and RDS adapters, registry API, SQS teach queue + GPU worker, device enrollment, deployment pull, event push, infrastructure as code
 - [ ] Verify: live (teach in AWS, edge pulls the recipe, cut the network for 10 min, events arrive once after reconnect), perf (sync lag and upload volume per hour)
 
 ### F9. Generalization
-- [ ] Depends: F7, F8
+- [ ] Depends: G4, F5, F8
 - [ ] Change: procedures B and C, data and config only
 - [ ] Verify: code diff between procedure runs is empty, metrics per procedure, both `ROLE=all` and edge + cloud
 
@@ -158,4 +222,5 @@ F1 and F2 run in parallel. F7 and F8 run in parallel. Nothing after F3 starts un
 
 1. Edge PC hardware: GPU model and VRAM. Proposed minimum is 16 GB to run encoder + small VLM together. Guess, confirm in F0.
 2. AWS region and account: does the customer need data in a specific region?
-3. Commercial product or internal tool (licenses, from build-plan.md)?
+3. Commercial product or internal tool (licenses, from build-plan.md)? Blocks G5 and the RTMW weights decision.
+4. Where does the finished product go at the first M1 station (tray, conveyor, hand-off)? Decides the "product finished" zone.
