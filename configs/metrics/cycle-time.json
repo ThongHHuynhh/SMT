@@ -1,0 +1,9 @@
+{
+  "name": "cycle-time",
+  "title": "Cycle time (median)",
+  "where": {"categories": ["duration_measured"], "action": "cycle"},
+  "measure": "p50",
+  "field_name": "seconds",
+  "period": "hour",
+  "group_by": "none"
+}

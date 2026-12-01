@@ -75,6 +75,10 @@ points, hands: 21 points; left/right are the person's own sides).
 | POST | `/deployments` | `{graph, note}` | 201 new / 200 unchanged / 422 issues | live |
 | POST | `/deployments/rollback` | `{revision?: number}` | 201 / 404 | live |
 | GET | `/events` | `limit, category (repeatable: any of), subject, track_id, zone_id, action, camera_id, station_id`; text filters are case-sensitive with `*` (any run) and `?` (one character); `[`, `]`, `\` refused (422) | event rows, newest first, with `subject`, `track_id`, `zone_id` | G1 |
+| GET | `/metrics` | – | saved metric definitions | G4 |
+| GET, PUT, DELETE | `/metrics/{name}` | `{name, title, where, measure, field_name, period, group_by}` | definition (PUT: name must match the URL) | G4 |
+| GET | `/metrics/{name}/values` | `from`, `to` (ISO times, default last 24 h, at most 93 days), `station_id` | `{spec, unit, buckets: [{start, end, label, value, groups: [{name, kind: value|none|other, value}], events}], total, events_read, truncated, timezone}`; 422 for a broken stored definition | G4 |
+| POST | `/metrics/query` | `{spec, from, to, station_id}` | as values, for an unsaved definition | G4 |
 | GET | `/live` | – | `{running, revision, started_at, error, camera, stats, last_seq, config}` | F6 |
 | PUT | `/live/config` | `{source, max_side=960, stride_s=0.5, autostart=false}`; source = camera index, `rtsp://`, `http(s)://` or `video:<id>` | status; restarts a running live run | F6 |
 | POST | `/live/start`, `/live/stop` | – | status; start is 409 when nothing is deployed | F6 |

@@ -1,0 +1,9 @@
+{
+  "name": "placements-per-hour",
+  "title": "Placements per hour",
+  "where": {"categories": ["counted"], "action": "placements"},
+  "measure": "count",
+  "field_name": "seconds",
+  "period": "hour",
+  "group_by": "none"
+}

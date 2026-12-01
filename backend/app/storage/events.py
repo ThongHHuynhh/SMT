@@ -111,6 +111,24 @@ class EventStore:
             return [{name: _json_value(getattr(row, name)) for name in _COLUMNS} for row in rows]
 
 
+    def between(self, start: datetime, end: datetime, *, where: EventFilter | None = None,
+                station_id: str | None = None, limit: int = 1_000_000
+                ) -> tuple[list[dict[str, Any]], bool]:
+        """Events recorded in [start, end), oldest first, and whether ``limit`` cut it."""
+        query = (select(EventRow)
+                 .where(EventRow.recorded_at >= start.astimezone(UTC),
+                        EventRow.recorded_at < end.astimezone(UTC))
+                 .order_by(EventRow.recorded_at, EventRow.ts, EventRow.event_id))
+        if where is not None:
+            query = query.where(*self.conditions(where))
+        if station_id:
+            query = query.where(EventRow.station_id == station_id)
+        with Session(self._engine) as session:
+            rows = session.scalars(query.limit(limit + 1)).all()
+            out = [{name: _json_value(getattr(row, name)) for name in _COLUMNS}
+                   for row in rows[:limit]]
+        return out, len(rows) > limit
+
     def conditions(self, where: EventFilter) -> list[ColumnElement[bool]]:
         """SQL conditions for a filter, with the same meaning as ``EventFilter.matches``."""
         out: list[ColumnElement[bool]] = []

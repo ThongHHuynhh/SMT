@@ -64,11 +64,14 @@ def test_counter_window_alert_rearms_between_ticks():
     second, _ = run("logic.counter", {"events": [entered(0.5)]}, params, state=ctx.state,
                     tick_ts=0.5)
 
-    assert len(first["events"]) == 1 and len(second["events"]) == 1
+    alerts = [[e for e in out["events"] if e.category == C.RULE_TRIGGERED]
+              for out in (first, second)]
+    assert [len(a) for a in alerts] == [1, 1]
 
 
 def test_counter_node_alerts_once_when_reaching_the_limit():
-    params = {"where": {"categories": ["zone_entered"]}, "alert_at": 2, "name": "two_done"}
+    params = {"where": {"categories": ["zone_entered"]}, "alert_at": 2, "name": "two_done",
+              "emit_counted": False}
     first, ctx = run("logic.counter", {"events": [entered(1.0)]}, params, tick_ts=1.0)
     second, ctx = run("logic.counter", {"events": [entered(2.0)]}, params, state=ctx.state,
                       tick_ts=2.0)
@@ -81,6 +84,28 @@ def test_counter_node_alerts_once_when_reaching_the_limit():
     assert alert.category == C.RULE_TRIGGERED
     assert alert.evidence == {"rule": "two_done", "count": 2, "alert_at": 2}
     assert summarize(third["count"]) == {"value": 3, "groups": {}, "window_s": None}
+
+
+def test_counter_emits_one_counted_event_per_item_with_its_name():
+    params = {"where": {"categories": ["zone_entered"]}, "min_gap_s": 1.0, "name": "placements"}
+    both_hands = [entered(5.0, side="right"), entered(5.3, side="left")]
+    out, _ = run("logic.counter", {"events": both_hands}, params, tick_ts=6.0)
+    [counted] = out["events"]
+
+    assert (counted.category, counted.observed_action, counted.ts) == (C.COUNTED, "placements",
+                                                                       5.0)
+    assert (counted.zone_id, counted.subject) == ("spot", "hand:right")
+    assert counted.evidence["source_event_id"] == both_hands[0].event_id
+
+
+def test_timer_and_threshold_events_carry_the_node_name():
+    params = {"start": {"categories": ["zone_entered"]}, "end": {"categories": ["zone_entered"]},
+              "pair": "any", "name": "cycle"}
+    timed, _ = run("logic.timer", {"events": [entered(2.0), entered(5.5)]}, params, tick_ts=6.0)
+    slow, _ = run("logic.threshold", {"events": timed["events"]}, {"value": 1, "name": "slow"})
+
+    assert timed["events"][0].observed_action == "cycle"
+    assert slow["events"][0].observed_action == "slow"
 
 
 def test_counter_node_starts_again_when_the_source_restarts():

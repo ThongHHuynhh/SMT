@@ -1,12 +1,11 @@
 // Zones drawn on a camera frame: types, checks matching the backend, occupancy from run events.
 // Must match backend app/nodes/zones.py (ZoneSpec) and app/logic/zones.py (inside).
 import type { Graph, Tick } from "../api";
+import { isSafeName } from "./names";
 
 export type Corner = [x: number, y: number]; // shares of the camera frame, 0..1
 export type ZoneDef = { id: string; polygon: Corner[] };
 
-const NAME = /^[A-Za-z0-9_-]{1,64}$/;
-const DEVICES = new Set(["con", "prn", "aux", "nul", ...Array.from({ length: 9 }, (_, i) => `com${i + 1}`), ...Array.from({ length: 9 }, (_, i) => `lpt${i + 1}`)]);
 export const MAX_ZONES = 32;
 export const MAX_CORNERS = 64;
 
@@ -63,7 +62,7 @@ export function zoneProblems(zones: ZoneDef[]): string[] {
   const seen = new Set<string>();
   zones.forEach((z, i) => {
     const name = z.id || `Zone ${i + 1}`;
-    if (!NAME.test(z.id) || DEVICES.has(z.id.toLowerCase())) problems.push(`${name}: name uses letters, digits, - or _`);
+    if (!isSafeName(z.id)) problems.push(`${name}: name uses letters, digits, - or _`);
     else if (seen.has(z.id)) problems.push(`${name}: name used twice`);
     seen.add(z.id);
     if (z.polygon.length < 3) problems.push(`${name}: needs 3 corners`);

@@ -230,6 +230,7 @@ class EventCategory(StrEnum):
     PROCESS_INTERRUPTED = "process_interrupted"
     CAMERA_DISCONNECTED = "camera_disconnected"
     CAMERA_RECONNECTED = "camera_reconnected"
+    COUNTED = "counted"  # one item a counter counted; the counter's name is the action
     RULE_TRIGGERED = "rule_triggered"
     MOTION_STARTED = "motion_started"
     MOTION_STOPPED = "motion_stopped"

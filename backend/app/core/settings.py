@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     database_url: str | None = None
     station_id: str = "station-1"
     max_upload_mb: int = 4096
+    # Site calendar for metrics. timezone: IANA name ("Europe/London"); empty = this
+    # machine's zone. shifts: JSON list of "HH:MM-HH:MM" covering the day exactly once.
+    timezone: str = ""
+    shifts: list[str] = ["06:00-14:00", "14:00-22:00", "22:00-06:00"]
     # Downloaded model weights; default <data_dir>/models. Process-wide like the
     # Hugging Face cache: model loaders read it from get_settings() (VI_MODEL_DIR).
     model_dir: Path | None = None

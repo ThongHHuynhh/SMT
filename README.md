@@ -80,6 +80,15 @@ Turn on **Auto** to start monitoring whenever the server starts (an edge PC afte
 A new deployment restarts the live run by itself. Live monitoring runs on `VI_ROLE=edge` or
 `all`, not on a cloud-only server.
 
+## Metrics
+
+The **Metrics** page turns stored events into numbers per hour, shift or day: counts,
+distinct tracks, sums, means, medians, 95th percentiles, maxima, or share of time (e.g.
+idle). Pick the events with the same filter as the logic nodes. Examples are copied in from
+`configs/metrics`. Periods use the site calendar: `VI_TIMEZONE` (e.g. `Europe/London`;
+empty = this machine's zone) and `VI_SHIFTS` (JSON list, default
+`["06:00-14:00","14:00-22:00","22:00-06:00"]`).
+
 ## Hand and body tracking
 
 Needs the pose extra once: `uv sync --extra ml --extra pose` (`ml` gives RTMW the GPU).

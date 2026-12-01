@@ -239,6 +239,21 @@ export type LiveTick = Tick & { seq: number };
 export type LiveStay = { node: string; zone_id: string; subject: string | null; track_id: string | null; since: number };
 export type LiveTicks = { run_id: string; ticks: LiveTick[]; more: boolean; open_stays: LiveStay[]; last_seq: number };
 
+export type MetricMeasure = "count" | "distinct_tracks" | "sum" | "mean" | "p50" | "p95" | "max" | "share_of_time";
+export type MetricPeriod = "hour" | "shift" | "day";
+export type MetricGroup = "none" | "zone" | "subject" | "track" | "action" | "camera" | "station";
+export type MetricSpec = {
+  name: string; title: string; where: Record<string, unknown>; measure: MetricMeasure;
+  field_name: string; period: MetricPeriod; group_by: MetricGroup;
+};
+/** kind "none": events without the split value; "other": the folded tail. */
+export type MetricGroupValue = { name: string; kind: "value" | "none" | "other"; value: number | null };
+export type MetricBucket = { start: string; end: string; label: string; value: number | null; groups: MetricGroupValue[]; events: number };
+export type MetricResult = {
+  spec: MetricSpec; unit: string; buckets: MetricBucket[]; total: number | null; events_read: number;
+  from: string; to: string; truncated: boolean; timezone: string;
+};
+
 const get = async <T>(path: string, signal?: AbortSignal) => (await request<T>("GET", path, undefined, { signal })).data;
 const enc = encodeURIComponent;
 
@@ -264,6 +279,12 @@ export const api = {
     return res.blob();
   },
   activeDeployment: () => get<Deployment>("/deployments/active"),
+  metrics: () => get<MetricSpec[]>("/metrics"),
+  saveMetric: async (spec: MetricSpec) => (await request<MetricSpec>("PUT", `/metrics/${enc(spec.name)}`, spec)).data,
+  deleteMetric: async (name: string) => void (await request("DELETE", `/metrics/${enc(name)}`)),
+  /** Values of a (possibly unsaved) definition over [from, to). */
+  queryMetric: async (spec: MetricSpec, from: string, to: string, signal?: AbortSignal) =>
+    (await request<MetricResult>("POST", "/metrics/query", { spec, from, to }, { signal })).data,
   deployments: () => get<DeploymentHistory>("/deployments"),
   deployment: (revision: number) => get<Deployment>(`/deployments/${revision}`),
   /** status 201 = new revision, 200 = unchanged. 422 throws ApiError with issues. */

@@ -1805,6 +1805,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "python-multipart" },
     { name = "sqlalchemy" },
+    { name = "tzdata" },
     { name = "uvicorn" },
 ]
 
@@ -1849,6 +1850,7 @@ requires-dist = [
     { name = "torch", marker = "extra == 'ml'", specifier = ">=2.7", index = "https://download.pytorch.org/whl/cu128" },
     { name = "torchvision", marker = "extra == 'ml'", specifier = ">=0.22", index = "https://download.pytorch.org/whl/cu128" },
     { name = "transformers", marker = "extra == 'ml'", specifier = ">=4.53" },
+    { name = "tzdata", specifier = ">=2024.1" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 provides-extras = ["ml", "pose"]

@@ -1,5 +1,8 @@
 """Generic logic nodes over events: merge, count, time between, idle, threshold.
 
+Every event these nodes emit carries the node's ``name`` as its action
+(``observed_action``), so a metric can pick e.g. "counted, action placements".
+
 Every node selects events with an ``EventFilter`` (category, subject, zone, track,
 action, camera), so the same nodes answer "glasses placed per hour" at a desk and
 "people through the entrance" in a shop. Logic lives in ``app.logic.rules``.
@@ -30,12 +33,14 @@ SafeName = Annotated[str, AfterValidator(check_safe_name)]
 
 # --- merge -------------------------------------------------------------------------------
 
+MERGE_PORTS = "abcdefgh"
+
 @node("logic.merge_events", stage=Stage.LOGIC, title="Merge events",
-      inputs=tuple(Port(name, PortType.EVENTS, required=name == "a") for name in "abcd"),
+      inputs=tuple(Port(name, PortType.EVENTS, required=name == "a") for name in MERGE_PORTS),
       outputs=(Port("events", PortType.EVENTS, description="All inputs, oldest first."),))
 def merge_events(ctx: NodeContext, inputs: dict, params: BaseModel) -> dict:
-    """Join up to four event streams into one, e.g. to store them with one node."""
-    merged = [e for name in "abcd" for e in _events(inputs, name)]
+    """Join up to eight event streams into one, e.g. to store them with one node."""
+    merged = [e for name in MERGE_PORTS for e in _events(inputs, name)]
     return {"events": sorted(merged, key=lambda e: e.ts)}
 
 
@@ -54,7 +59,9 @@ class CounterParams(BaseModel):
                                                 "one (e.g. both hands for one placement).")
     alert_at: int | None = Field(default=None, ge=1,
                                  description="Emit rule_triggered when the count reaches this.")
-    name: SafeName = Field(default="count", description="Name in alert events.")
+    emit_counted: bool = Field(default=True, description="Emit a counted event per item, so "
+                                                         "metrics count what this counts.")
+    name: SafeName = Field(default="count", description="Action name in its events.")
 
 
 @dataclass(slots=True)
@@ -68,8 +75,8 @@ class CounterState:
       state=lambda p: CounterState(Counter(p.where, p.window_s, p.group_by, p.min_gap_s)),
       every_tick=True, inputs=(Port("events", PortType.EVENTS),),
       outputs=(Port("count", PortType.COUNT, description="Running count at the tick time."),
-               Port("events", PortType.EVENTS, description="rule_triggered when alert_at is "
-                                                         "reached.")))
+               Port("events", PortType.EVENTS, description="counted per item; "
+                                                         "rule_triggered at alert_at.")))
 def counter(ctx: NodeContext, inputs: dict, params: CounterParams) -> dict:
     """Count matching events since the start, or within a moving time window."""
     state: CounterState = ctx.state
@@ -82,14 +89,20 @@ def counter(ctx: NodeContext, inputs: dict, params: CounterParams) -> dict:
         state.alerted = False  # dropped below (moving window) before this tick's events
     counted = state.counter.feed(_events(inputs))
     value, groups = state.counter.value(ctx.tick_ts)
-    alerts: list[Event] = []
+    out: list[Event] = []
+    if params.emit_counted:
+        out += [Event(EventCategory.COUNTED, e.ts, e.camera_id, subject=e.subject,
+                      track_id=e.track_id, zone_id=e.zone_id, observed_action=params.name,
+                      evidence={"source_event_id": e.event_id,
+                                "source_category": e.category.value})
+                for e in counted]
     if params.alert_at is not None and value >= params.alert_at and not state.alerted:
         state.alerted = True
-        alerts.append(Event(EventCategory.RULE_TRIGGERED, ctx.tick_ts,
-                            counted[-1].camera_id if counted else "",
-                            evidence={"rule": params.name, "count": value,
-                                      "alert_at": params.alert_at}))
-    return {"count": Count(ctx.tick_ts, value, groups, params.window_s), "events": alerts}
+        out.append(Event(EventCategory.RULE_TRIGGERED, ctx.tick_ts,
+                         counted[-1].camera_id if counted else "", observed_action=params.name,
+                         evidence={"rule": params.name, "count": value,
+                                   "alert_at": params.alert_at}))
+    return {"count": Count(ctx.tick_ts, value, groups, params.window_s), "events": out}
 
 
 # --- timer -------------------------------------------------------------------------------
@@ -131,6 +144,7 @@ def timer(ctx: NodeContext, inputs: dict, params: TimerParams) -> dict:
     for m in measured:
         out.append(Event(EventCategory.DURATION_MEASURED, m.end.ts, m.end.camera_id,
                          subject=m.end.subject, track_id=m.end.track_id, zone_id=m.end.zone_id,
+                         observed_action=params.name,
                          evidence={"name": params.name, "seconds": round(m.seconds, 3),
                                    "start_ts": round(m.start.ts, 3),
                                    "start_event_id": m.start.event_id,
@@ -148,6 +162,7 @@ class IdleParams(BaseModel):
                            description="No activity this long counts as idle.")
     late_s: float = Field(default=2.0, ge=0, le=60,
                           description="Wait this long for late events before deciding.")
+    name: SafeName = Field(default="idle", description="Action name in its events.")
 
 
 def _idle(params: IdleParams) -> Idle:
@@ -174,7 +189,7 @@ def idle(ctx: NodeContext, inputs: dict, params: IdleParams) -> dict:
         state.idle = _idle(params)
     state.last_ts = ctx.tick_ts
     category = {"started": EventCategory.IDLE_STARTED, "ended": EventCategory.IDLE_ENDED}
-    return {"events": [Event(category[c.kind], c.ts, c.camera_id,
+    return {"events": [Event(category[c.kind], c.ts, c.camera_id, observed_action=params.name,
                              evidence={"seconds": round(c.seconds, 3)})
                        for c in state.idle.feed(ctx.tick_ts, _events(inputs))]}
 
@@ -205,6 +220,7 @@ def threshold(ctx: NodeContext, inputs: dict, params: ThresholdParams) -> dict:
         number = measure(event, params.field_name)
         if number is not None and crosses(params.op, number, params.value):
             out.append(Event(EventCategory.RULE_TRIGGERED, event.ts, event.camera_id,
+                             observed_action=params.name,
                              subject=event.subject, track_id=event.track_id,
                              zone_id=event.zone_id, score=event.score,
                              evidence={"rule": params.name, "field": params.field_name,

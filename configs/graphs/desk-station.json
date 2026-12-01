@@ -25,6 +25,7 @@
     {"source": "cycle", "source_port": "events", "target": "all", "target_port": "b"},
     {"source": "idle", "source_port": "events", "target": "all", "target_port": "c"},
     {"source": "slow", "source_port": "events", "target": "all", "target_port": "d"},
+    {"source": "placements", "source_port": "events", "target": "all", "target_port": "e"},
     {"source": "all", "source_port": "events", "target": "store", "target_port": "events"}
   ]
 }

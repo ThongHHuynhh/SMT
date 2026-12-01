@@ -212,11 +212,11 @@ Source of truth for totals is the event table, never node state: a restart loses
 - [ ] Not done: local outbox (with F8 sync), engine state snapshot (counts come from stored events, so a restart loses none; timer and idle state restart empty), more than one camera per station
 - [ ] Verify: live (file-as-camera gives the same events as an offline run; unplug and replug recovers), perf (8 h soak with flat memory, frame drops and tick lag recorded)
 
-### G4. Metrics
-- [ ] Depends: G3 (F6 for live data)
-- [ ] Files: `backend/app/metrics/` (new), `backend/app/api/metrics_routes.py` (new), `frontend/src/pages/MetricsPage.tsx` (new)
-- [ ] Change: metric definition asset (name, event filter, aggregation count / rate / duration p50 and p95 / share of time, period hour / shift / day, group by station or zone); shift calendar in settings; `/v1/metrics/{name}?from=&to=`; Metrics page with tables and small charts
-- [ ] Verify: unit (aggregation on fixed event sets, time zones, shift boundaries), live (one real day vs the production log: count error per hour)
+### G4. Metrics (built 2026-12-01)
+- [x] Files: `backend/app/metrics/` (calendar, compute, library), `backend/app/api/metrics_routes.py`, `backend/app/storage/events.py` (`between`), `frontend/src/pages/MetricsPage.tsx`, `frontend/src/lib/metricsChart.ts`, examples in `configs/metrics`
+- [x] Change: metric definition (event filter, measure count / distinct_tracks / sum / mean / p50 / p95 / max / share_of_time, period hour / shift / day, split by zone / subject / track / action / camera / station, up to 8 groups then "other"); periods by recorded time on the site calendar (`VI_TIMEZONE`, `VI_SHIFTS`; DST-safe); `/v1/metrics` (list, get, put, delete, values, query); Metrics page (definition editor, 24 h / 7 d / 30 d, total tiles, column chart with hover tooltips, table). Logic nodes now name their events (action = node name) and the counter emits one `counted` event per item, so metrics count what the counter counted
+- [x] Verify: 18 metric tests (shift rules, overnight shift, 25-hour day, every measure, clipped share of time, groups, stored events by recorded time, API, bad calendar); browser on a seeded day of events: layout identical across 5 states, tooltip, table, new metric saved. Chart colour validated (dataviz validator, light and dark). Codex: 1 high + 9 medium + 2 low, re-checks 4 medium (calendar clock changes), all fixed
+- [ ] Not done: count error per hour against a real production log (needs the M1 desk recording)
 
 ### F5. Process engine
 - [ ] Depends: G3, F3 gate passed

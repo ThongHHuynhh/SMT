@@ -1,0 +1,9 @@
+{
+  "name": "idle-share",
+  "title": "Idle time per shift",
+  "where": {"categories": ["idle_ended"]},
+  "measure": "share_of_time",
+  "field_name": "seconds",
+  "period": "shift",
+  "group_by": "none"
+}

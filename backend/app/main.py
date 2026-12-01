@@ -11,11 +11,14 @@ import app.nodes  # noqa: F401 - registers built-in nodes
 from app import __version__
 from app.api.library_routes import router as library_router
 from app.api.live_routes import router as live_router
+from app.api.metrics_routes import router as metrics_router
 from app.api.routes import router
 from app.core.settings import Role, Settings, get_settings
 from app.library.annotations import LabelStore, ProcedureStore
 from app.library.graphs import GraphLibrary
 from app.library.videos import VideoLibrary
+from app.metrics.calendar import Calendar, CalendarError, parse_shifts, site_zone
+from app.metrics.library import MetricLibrary
 from app.platform.deployments import DeploymentStore
 from app.platform.registry import default_registry
 from app.runtime.jobs import RunManager
@@ -62,9 +65,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.labels = LabelStore(data / "labels")
     api.state.graphs = GraphLibrary(data / "graphs", seed_dir=REPO_ROOT / "configs" / "graphs")
     api.state.runs = runs
+    api.state.metrics = MetricLibrary(data / "metrics", seed_dir=REPO_ROOT / "configs" / "metrics")
+    try:  # a bad calendar setting disables metrics with a clear error, not the whole server
+        api.state.calendar = Calendar(site_zone(settings.timezone), parse_shifts(settings.shifts))
+    except CalendarError as exc:
+        api.state.calendar, api.state.calendar_error = None, str(exc)
     api.include_router(router)
     api.include_router(library_router)
     api.include_router(live_router)
+    api.include_router(metrics_router)
 
     @api.get("/health")
     def health() -> dict[str, str]:
