@@ -6,6 +6,13 @@ marked ``every_tick`` (then it runs with None for that input). Nodes with
 external side effects run only in ``deployed`` mode. Stateful nodes keep their
 state between ticks until ``reset_state``.
 
+Async nodes (``NodeSpec.asynchronous``) hand their inputs to a background worker and
+return at once; the same or a later tick emits what the job returned, in submission
+order (see ``app.platform.async_jobs``). They run on every tick, also without new
+input, to emit finished jobs. With ``async_inline`` (the default: file runs, teaching,
+tests) the job runs inside the tick with no timeout, so results are repeatable; the live
+runner turns it off.
+
 Not re-entrant across threads: one runner thread drives ``tick``. A lock
 guards against misuse.
 """
@@ -18,9 +25,10 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from app.platform.async_jobs import AsyncJobs, Job
 from app.platform.context import ExecutionMode, NodeContext, NodeSkip, Services
-from app.platform.graph import CompiledGraph
-from app.platform.registry import SideEffect
+from app.platform.graph import CompiledGraph, CompiledNode
+from app.platform.registry import AsyncPolicy, SideEffect
 
 log = logging.getLogger(__name__)
 
@@ -53,8 +61,12 @@ class TickResult:
 
 class Engine:
     def __init__(self, graph: CompiledGraph, services: Services,
-                 mode: ExecutionMode = ExecutionMode.DEPLOYED) -> None:
+                 mode: ExecutionMode = ExecutionMode.DEPLOYED, *,
+                 async_inline: bool = True) -> None:
         self._graph = graph
+        self.async_inline = async_inline
+        self._nodes = {node.id: node for node in graph.nodes}
+        self._async = AsyncJobs(self._run_job, inline=async_inline)
         # Preview must not reach outside the run, even from a node not flagged external.
         self.services = (dataclasses.replace(services, events=None)
                          if mode is ExecutionMode.PREVIEW else services)
@@ -75,6 +87,21 @@ class Engine:
     def reset_state(self) -> None:
         with self._lock:
             self._init_states()
+            self._async.reset()
+
+    def close(self) -> None:
+        """Stop async work: waiting jobs are dropped, a running job finishes unseen, and
+        later ticks emit nothing from async nodes. Returns at once, also while a tick is
+        stuck (it never waits for the tick lock). A tick already past its last check may
+        still finish. Idempotent."""
+        self._async.close()
+
+    @property
+    def closed(self) -> bool:
+        return self._async.closed
+
+    def pending_jobs(self) -> int:
+        return self._async.pending()
 
     def tick(self, tick_ts: float) -> TickResult:
         with self._lock:
@@ -95,13 +122,18 @@ class Engine:
                     missing = port.name
                     break
                 inputs[port.name] = value
-            if missing is not None:
+            if missing is not None and node.spec.asynchronous is None:
                 result.runs[node.id] = NodeRun(NodeStatus.SKIPPED,
                                                message=f"no value on input {missing!r}")
                 continue
             if node.spec.side_effect is SideEffect.EXTERNAL and self.mode is ExecutionMode.PREVIEW:
                 result.runs[node.id] = NodeRun(NodeStatus.PREVIEW_BLOCKED,
                                                message="external effect skipped in preview")
+                continue
+            if node.spec.asynchronous is not None:
+                self._async_step(node, node.spec.asynchronous,
+                                 None if missing is not None else inputs, missing, tick_ts,
+                                 result)
                 continue
 
             ctx = NodeContext(node.id, tick_ts, self.mode, self.services,
@@ -133,6 +165,86 @@ class Engine:
             result.runs[node.id] = NodeRun(NodeStatus.OK, _elapsed_ms(node_started))
         result.duration_ms = _elapsed_ms(started)
         return result
+
+    # --- async nodes ---------------------------------------------------------------------
+
+    def _run_job(self, job: Job) -> dict[str, Any]:
+        """Runs on the worker thread (or inline): the handler plus output checks only."""
+        node = self._nodes[job.node_id]
+        assert job.inputs is not None
+        produced = node.spec.handler(job.ctx, job.inputs, node.params)
+        _check_async_outputs(node, produced)
+        return produced
+
+    def _async_step(self, node: CompiledNode, policy: AsyncPolicy,
+                    inputs: dict[str, Any] | None, missing: str | None, tick_ts: float,
+                    result: TickResult) -> None:
+        node_started = time.perf_counter()
+        ctx = NodeContext(node.id, tick_ts, self.mode, self.services)
+        report_problems: list[tuple[str, Exception | None]] = []
+
+        def report(job: Job, reason: str) -> dict[str, Any] | None:
+            if policy.on_failure is None or job.inputs is None:
+                return None
+            try:
+                outputs = policy.on_failure(job.ctx, job.inputs, node.params, reason)
+                _check_async_outputs(node, outputs)
+                return outputs
+            except Exception as exc:  # a broken report must not hide the original problem
+                report_problems.append((f"on_failure: {type(exc).__name__}: {exc}", exc))
+                return None
+
+        step = self._async.step(node.id, policy, async_timeout(node), ctx, inputs, report)
+        step.problems.extend(report_problems)
+        if step.closed or self._async.closed:  # close() came first: emit nothing
+            result.runs[node.id] = NodeRun(NodeStatus.SKIPPED, _elapsed_ms(node_started),
+                                           "the engine is stopping")
+            return
+        merged = {port.name: [item for out in step.outputs
+                              for item in out.get(port.name) or ()]
+                  for port in node.spec.outputs
+                  if any(out.get(port.name) is not None for out in step.outputs)}
+        if merged:  # a port no job filled stays absent, so nodes needing it skip
+            result.outputs[node.id] = merged
+        for message, error in step.problems:
+            if self._last_error.get(node.id) != message:  # log each new problem once
+                log.error("node %s (%s): %s", node.id, node.spec.type, message, exc_info=error)
+                self._last_error[node.id] = message
+        if step.succeeded and not step.problems:
+            self._last_error.pop(node.id, None)
+        waiting = f"{step.pending} pending" if step.pending else ""
+        if step.problems:
+            status, message = NodeStatus.FAILED, "; ".join(m for m, _ in step.problems)
+        elif step.succeeded:
+            status, message = NodeStatus.OK, waiting
+        elif step.skips:  # a job skipped and none succeeded, even if a new one went out
+            status = NodeStatus.SKIPPED
+            message = "; ".join([*step.skips, *([waiting] if waiting else [])])
+        elif step.submitted:
+            status, message = NodeStatus.OK, waiting
+        else:
+            status = NodeStatus.SKIPPED
+            message = waiting or f"no value on input {missing!r}"
+        result.runs[node.id] = NodeRun(status, _elapsed_ms(node_started), message)
+
+
+def async_timeout(node: CompiledNode) -> float:
+    """A node's ``timeout_s`` param, else its policy's. Checked when the graph compiles."""
+    policy = node.spec.asynchronous
+    assert policy is not None
+    value = getattr(node.params, "timeout_s", policy.timeout_s)
+    return float(value)
+
+
+def _check_async_outputs(node: CompiledNode, produced: Any) -> None:
+    if not isinstance(produced, dict):
+        raise TypeError(f"handler returned {type(produced).__name__}, expected dict")
+    undeclared = set(produced) - {port.name for port in node.spec.outputs}
+    if undeclared:
+        raise RuntimeError(f"handler returned undeclared outputs {sorted(undeclared)}")
+    for name, value in produced.items():
+        if value is not None and not isinstance(value, list | tuple):
+            raise TypeError(f"async output {name!r} must be a list, got {type(value).__name__}")
 
 
 def _elapsed_ms(started: float) -> float:

@@ -90,6 +90,7 @@ class LiveManager:
         self._runner: LiveRunner | None = None
         self._retired: LiveRunner | None = None  # stopped, but a thread has not ended yet
         self._source: CameraSource | None = None
+        self._engine: Engine | None = None
         self._buffer: FrameBuffer | None = None
         self._revision: int | None = None
         self._started_at: float | None = None
@@ -199,7 +200,8 @@ class LiveManager:
         services = Services(station_id=self.station_id, deployment_revision=deployment.revision,
                             frames={camera_id: buffer}, events=self.events,
                             prototypes_dir=self.prototypes_dir)
-        engine = Engine(compiled, services, ExecutionMode.DEPLOYED)
+        # Async nodes (slow models) run on a worker so the camera tick never waits.
+        engine = Engine(compiled, services, ExecutionMode.DEPLOYED, async_inline=False)
         with self._tick_lock:
             self._runs += 1
             self._run_id = run_id = f"{self._boot}-{self._runs}"
@@ -211,6 +213,7 @@ class LiveManager:
                             on_tick=lambda result: self._on_tick(run_id, result))
         runner.start()  # the camera opens in the acquisition thread, not here
         self._runner, self._source, self._buffer = runner, source, buffer
+        self._engine = engine
         self._revision, self._started_at = deployment.revision, time.time()
         log.info("live run %s started: revision %s on camera %s (%s)", run_id,
                  deployment.revision, camera_id, config.source)
@@ -226,7 +229,9 @@ class LiveManager:
             log.warning("live run did not stop within %.0f s", STOP_TIMEOUT_S)
             self._retired = runner
         self._error = stats.error or self._error
-        self._runner, self._source = None, None
+        if self._engine is not None:
+            self._engine.close()  # drops pending async jobs; a running one finishes unseen
+        self._runner, self._source, self._engine = None, None, None
         log.info("live stopped")
 
     def _restart(self, reason: str) -> None:

@@ -14,7 +14,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.platform.registry import NodeSpec, Registry
+from app.platform.registry import NodeSpec, Registry, valid_timeout
 from app.platform.types import ports_compatible
 
 GRAPH_SCHEMA_VERSION: Final = 1
@@ -179,6 +179,12 @@ def compile_graph(graph: GraphSpec, registry: Registry) -> CompiledGraph:
         except ValidationError as exc:
             for err in exc.errors():
                 error(f"param {_pydantic_message(err)}", gnode.id)
+        else:
+            if spec.asynchronous is not None:
+                timeout = getattr(params[gnode.id], "timeout_s", spec.asynchronous.timeout_s)
+                if not valid_timeout(timeout):
+                    error(f"param timeout_s must be a finite number above 0, got {timeout!r}",
+                          gnode.id)
 
     bindings: dict[str, dict[str, Binding]] = {node_id: {} for node_id in specs}
     bad_target_edges: set[str] = set()

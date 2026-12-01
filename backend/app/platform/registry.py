@@ -7,6 +7,7 @@ follow from its spec.
 """
 
 import builtins
+import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
@@ -39,6 +40,41 @@ class NoParams(BaseModel):
 
 Handler = Callable[[NodeContext, dict[str, Any], Any], dict[str, Any]]
 StateFactory = Callable[[Any], Any]
+# (ctx, inputs, params, reason) -> outputs that report a job that was skipped, failed or timed out
+FailureHandler = Callable[[NodeContext, dict[str, Any], Any, str], dict[str, Any]]
+
+# Outputs an async node may have: lists, so results of several jobs finished by one tick join.
+ASYNC_OUTPUT_TYPES = frozenset({PortType.EVENTS})
+
+
+def valid_timeout(value: object) -> bool:
+    """A usable timeout: a real number, finite (also for huge integers) and above 0."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    try:
+        return math.isfinite(float(value)) and value > 0
+    except OverflowError:
+        return False
+
+
+@dataclass(frozen=True, slots=True)
+class AsyncPolicy:
+    """Run the handler on a background worker so a slow model never holds up the tick.
+
+    The tick hands the inputs to the worker and moves on; the same or a later tick
+    emits what the job returned. Jobs run one at a time per engine, oldest first, and
+    their results and failure reports come out in submission order. ``timeout_s``
+    counts from when a job starts and is replaced by the node's own ``timeout_s`` param
+    when it has one. ``on_failure`` builds the outputs that report a refused, crashed
+    or timed-out job; without it the problem shows only in the node's tick status.
+    """
+
+    max_pending: int = 4  # jobs waiting or running; a new one past this is skipped
+    timeout_s: float = 30.0
+    on_failure: FailureHandler | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"max_pending": self.max_pending, "timeout_s": self.timeout_s}
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +105,7 @@ class NodeSpec:
     # Run every tick even when an input got no value (its source skipped), so nodes that
     # keep time (moving windows, timeouts, idle) still see the clock advance.
     every_tick: bool = False
+    asynchronous: AsyncPolicy | None = None
 
     def input(self, name: str) -> Port | None:
         return next((port for port in self.inputs if port.name == name), None)
@@ -89,6 +126,7 @@ class NodeSpec:
             "stateful": self.state_factory is not None,
             "deprecated": self.deprecated,
             "every_tick": self.every_tick,
+            "async": self.asynchronous.to_dict() if self.asynchronous else None,
         }
 
 
@@ -103,19 +141,36 @@ class Registry:
             names = [port.name for port in ports]
             if len(names) != len(set(names)):
                 raise ValueError(f"node type {spec.type!r} has duplicate {kind} port names")
+        if spec.asynchronous is not None:
+            if spec.state_factory is not None:
+                raise ValueError(f"async node type {spec.type!r} cannot keep state: its jobs "
+                                 "run on another thread")
+            if spec.every_tick:
+                raise ValueError(f"async node type {spec.type!r} cannot be every_tick")
+            wrong = [p.name for p in spec.outputs if p.type not in ASYNC_OUTPUT_TYPES]
+            if wrong:
+                raise ValueError(f"async node type {spec.type!r} outputs {wrong} must be one of "
+                                 f"{sorted(t.value for t in ASYNC_OUTPUT_TYPES)}")
+            policy = spec.asynchronous
+            if (not isinstance(policy.max_pending, int) or policy.max_pending < 1
+                    or not valid_timeout(policy.timeout_s)):
+                raise ValueError(f"async node type {spec.type!r} needs max_pending >= 1 and "
+                                 "a finite timeout_s > 0")
         self._specs[spec.type] = spec
 
     def node(self, node_type: str, *, stage: Stage, title: str,
              inputs: tuple[Port, ...] = (), outputs: tuple[Port, ...] = (),
              params: type[BaseModel] = NoParams, side_effect: SideEffect = SideEffect.NONE,
              state: StateFactory | None = None, deprecated: bool = False,
-             description: str = "", every_tick: bool = False) -> Callable[[Handler], Handler]:
+             description: str = "", every_tick: bool = False,
+             asynchronous: AsyncPolicy | None = None) -> Callable[[Handler], Handler]:
         """Decorator that registers ``handler`` as node type ``node_type``.
 
         ``state`` is a factory ``(params) -> state`` for nodes that remember
         things between ticks. The engine owns the state and resets it on redeploy.
         ``every_tick`` runs the node even when an input got no value this tick; the
-        input is then None.
+        input is then None. ``asynchronous`` runs the handler on a background worker
+        (see ``AsyncPolicy``).
         """
 
         def decorator(handler: Handler) -> Handler:
@@ -124,7 +179,7 @@ class Registry:
                 type=node_type, stage=stage, title=title, description=description or doc,
                 inputs=inputs, outputs=outputs, params=params, handler=handler,
                 side_effect=side_effect, state_factory=state, deprecated=deprecated,
-                every_tick=every_tick,
+                every_tick=every_tick, asynchronous=asynchronous,
             ))
             return handler
 

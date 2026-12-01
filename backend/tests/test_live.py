@@ -85,8 +85,12 @@ def test_live_runs_the_deployed_graph_stores_events_and_follows_redeploys(tmp_pa
 
         assert _wait(lambda: any(e["category"] == "motion_started"
                                  for e in client.get("/v1/events").json()), timeout=8)
+        live = client.app.state.live
+        engine = live._engine
+        assert engine is not None and not engine.async_inline  # slow models never hold a tick
         stopped = client.post("/v1/live/stop").json()
         assert not stopped["running"] and stopped["camera"] is None
+        assert engine.closed and live._engine is None  # pending async jobs dropped
 
 
 class FakeCapture:
