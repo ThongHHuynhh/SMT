@@ -10,6 +10,7 @@ const KNOWN: Record<string, string> = {
   events: "#ef4444",
   embedding: "#8b5cf6",
   action_scores: "#10b981",
+  pose: "#d946ef",
   detections: "#06b6d4",
   tracks: "#0ea5e9",
   process_state: "#ec4899",

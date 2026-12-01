@@ -1,10 +1,11 @@
 // Run a saved graph on a video and inspect per-node outputs on a timeline aligned to the video.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type GraphListItem, type Labels, type Procedure, type Run, type Video } from "../api";
 import { useCatalog } from "../catalog";
-import { Timeline, useVideoTime, VideoSlot, type LaneSpec } from "../components/media";
+import { PoseOverlay, Timeline, useVideoTime, VideoSlot, type LaneSpec } from "../components/media";
 import { Button, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
+import { COLORS, handRuns, poseTracks, type PoseTrack } from "../lib/pose";
 import { labelColor, lanesFromTicks, timeToX, type Lane } from "../lib/timeline";
 
 const POLL_MS = 1000;
@@ -68,6 +69,29 @@ function laneSpec(lane: Lane, duration: number): LaneSpec {
   };
 }
 
+function poseLane(track: PoseTrack, duration: number): LaneSpec {
+  const runs = handRuns(track).filter((r) => r.hands > 0);
+  // The timeline calls render on every playhead move; the bars only change with the size.
+  let drawn: { w: number; h: number; svg: ReactNode } | null = null;
+  return {
+    key: track.key, label: track.key, title: `${track.key} · hands seen (bar height: 0, 1, 2+) · ${track.model}`,
+    render: (w, h) => {
+      if (drawn?.w !== w || drawn.h !== h) {
+        drawn = { w, h, svg: (
+          <svg width={w} height={h} className="absolute inset-0">
+            {runs.map((r, i) => {
+              const x0 = timeToX(r.start, duration, w);
+              const bar = (r.hands / 2) * (h - 6);
+              return <rect key={i} x={x0} y={h - 3 - bar} width={Math.max(1, timeToX(r.end, duration, w) - x0)} height={bar} fill={COLORS.left_hand} opacity={0.7} />;
+            })}
+          </svg>
+        ) };
+      }
+      return drawn.svg;
+    },
+  };
+}
+
 export function labelLane(labels: Labels, procedure: Procedure | undefined, duration: number): LaneSpec {
   const name = (id: string) => procedure?.steps.find((s) => s.id === id)?.name ?? id;
   return {
@@ -99,6 +123,7 @@ export function RunPage() {
   const [graphName, setGraphName] = useState("");
   const [stride, setStride] = useState("0.5");
   const [storeEvents, setStoreEvents] = useState(false);
+  const [showPose, setShowPose] = useState(true);
   const [run, setRun] = useState<Run | null>(null);
   const [labels, setLabels] = useState<Labels | null>(null);
   const [procedures, setProcedures] = useState<Procedure[]>([]);
@@ -228,18 +253,23 @@ export function RunPage() {
   const { time, duration: metaDuration } = useVideoTime(videoRef, shownVideoId || null);
   const duration = metaDuration || video?.duration_s || 0;
 
+  const portType = useMemo(() => {
+    const typeOfNode = new Map(run?.graph.nodes.map((n) => [n.id, n.type]) ?? []);
+    return (node: string, port: string) => byType.get(typeOfNode.get(node) ?? "")?.outputs.find((p) => p.name === port)?.type ?? null;
+  }, [run, byType]);
+  const tracks = useMemo(() => (run?.ticks ? poseTracks(run.ticks, portType) : []), [run, portType]);
+
   const lanes = useMemo<LaneSpec[]>(() => {
     const out: LaneSpec[] = [];
     if (labels) out.push(labelLane(labels, procedures.find((p) => p.id === labels.procedure_id), duration));
     if (run?.ticks) {
-      const typeOfNode = new Map(run.graph.nodes.map((n) => [n.id, n.type]));
-      const portType = (node: string, port: string) => byType.get(typeOfNode.get(node) ?? "")?.outputs.find((p) => p.name === port)?.type ?? null;
       // Step lanes sit next to the reference labels so they can be compared.
       const runLanes = lanesFromTicks(run.ticks, run.stride_s, portType);
       for (const lane of [...runLanes.filter((l) => l.kind === "actions"), ...runLanes.filter((l) => l.kind !== "actions")]) out.push(laneSpec(lane, duration));
     }
+    for (const track of tracks) out.push(poseLane(track, duration));
     return out;
-  }, [labels, procedures, run, byType, duration]);
+  }, [labels, procedures, run, portType, tracks, duration]);
 
   const seek = (t: number) => { if (videoRef.current) videoRef.current.currentTime = t; };
   const progress = run ? (run.status === "done" ? 1 : run.progress) : 0;
@@ -288,11 +318,13 @@ export function RunPage() {
           </div>
         </aside>
         <section className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3" data-testid="run-main">
-          <VideoSlot videoRef={videoRef} src={shownVideoId ? api.videoFileUrl(shownVideoId) : null} empty={videos === null ? "Loading…" : "No videos"} />
+          <VideoSlot videoRef={videoRef} src={shownVideoId ? api.videoFileUrl(shownVideoId) : null} empty={videos === null ? "Loading…" : "No videos"}
+            overlay={showPose && tracks.length > 0 ? <PoseOverlay videoRef={videoRef} tracks={tracks} time={time} /> : null} />
           <div className="flex h-7 shrink-0 items-center gap-3" data-testid="run-progress">
             <div className="h-2 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
               <div className={`h-full transition-[width] ${run?.status === "failed" ? "bg-danger" : "bg-accent"}`} style={{ width: `${progress * 100}%` }} />
             </div>
+            <span className={tracks.length ? "" : "invisible"}><Toggle checked={showPose} onChange={setShowPose} label="Pose" title="Draw tracked hands and body over the video" /></span>
             <span className={`w-64 truncate text-xs ${run?.status === "failed" ? "text-danger" : "text-muted"}`} title={run?.summary ? JSON.stringify(run.summary, null, 1) : runText}>{runText || "No run"}</span>
           </div>
           <Timeline duration={duration} time={time} onSeek={seek} lanes={lanes} empty={run ? "No drawable outputs" : "Start or pick a run"} />

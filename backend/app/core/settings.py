@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     database_url: str | None = None
     station_id: str = "station-1"
     max_upload_mb: int = 4096
+    # Downloaded model weights; default <data_dir>/models. Process-wide like the
+    # Hugging Face cache: model loaders read it from get_settings() (VI_MODEL_DIR).
+    model_dir: Path | None = None
+
+    @property
+    def models_dir(self) -> Path:
+        return self.model_dir or self.data_dir / "models"
 
     @property
     def resolved_database_url(self) -> str:

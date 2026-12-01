@@ -8,6 +8,7 @@ Runs left queued or running by a crash are marked failed at startup.
 
 import json
 import logging
+import math
 import queue
 import threading
 import uuid
@@ -24,9 +25,9 @@ from app.learning.prototypes import PrototypeError, check_prototypes
 from app.library.videos import VideoLibrary
 from app.platform.context import ExecutionMode, Services
 from app.platform.engine import Engine, TickResult
-from app.platform.graph import GraphSpec, compile_graph
+from app.platform.graph import CompiledGraph, GraphSpec, compile_graph
 from app.platform.registry import Registry
-from app.platform.types import ActionScores, Clip, Embedding, Event, Signal
+from app.platform.types import ActionScores, Clip, Embedding, Event, PortType, Poses, Signal
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.graph_inputs import GraphInputError, window_camera, window_seconds
 from app.runtime.runner import OfflineRunner
@@ -74,6 +75,18 @@ class RunError(ValueError):
 
 
 MAX_TICKS = 20_000  # per run; keeps the timeline small enough to hold and serve
+# Pose keypoints are kept for every tracked frame (for the overlay): 30 min at 10 fps.
+MAX_POSE_FRAMES = 18_000
+
+
+def pose_frames(compiled: CompiledGraph, duration_s: float, video_fps: float) -> int:
+    """Most frames the graph's pose nodes can track over the video."""
+    total = 0
+    for node in compiled.nodes:
+        if any(port.type == PortType.POSE for port in node.spec.outputs):
+            fps = getattr(node.params, "fps", None)
+            total += math.ceil(duration_s * (min(fps, video_fps) if fps else video_fps))
+    return total
 
 
 Summarizer = Callable[[Any], Any]
@@ -84,6 +97,24 @@ def _event(e: Event) -> dict[str, Any]:
             "observed_action": e.observed_action, "expected_action": e.expected_action}
 
 
+def _points(points: Any) -> list[list[float]] | None:
+    """Rounded rows; a non-finite row becomes (0, 0, 0): never drawn, and valid JSON."""
+    if points is None:
+        return None
+    return [[round(float(x), 4), round(float(y), 4), round(float(c), 2)]
+            if math.isfinite(x) and math.isfinite(y) and math.isfinite(c) else [0.0, 0.0, 0.0]
+            for x, y, c in points]
+
+
+def _poses(p: Poses) -> dict[str, Any]:
+    """Every tracked frame with its keypoints, so the UI can draw them over the video."""
+    return {"model": p.model_id, "frames": [
+        {"ts": round(f.ts, 3), "people": [
+            {"body": _points(person.body), "left_hand": _points(person.left_hand),
+             "right_hand": _points(person.right_hand)} for person in f.people]}
+        for f in p.frames]}
+
+
 # Payload type -> JSON summary for the timeline. Nodes with new payload types add entries.
 SUMMARIZERS: dict[type, Summarizer] = {
     Clip: lambda c: {"frames": len(c), "t_start": round(c.t_start, 3), "t_end": round(c.t_end, 3),
@@ -91,6 +122,7 @@ SUMMARIZERS: dict[type, Summarizer] = {
     Signal: lambda s: {"value": s.value, "score": round(s.score, 4)},
     Event: _event,
     Embedding: lambda e: {"dim": int(e.vector.shape[0]), "encoder": e.encoder_id},
+    Poses: _poses,
     ActionScores: lambda a: {"label": a.label, "unknown": a.unknown,
                              "top": [{"step_id": s, "score": round(v, 4)} for s, v in a.top(5)]},
 }
@@ -162,6 +194,9 @@ class RunManager:
         if video.duration_s / request.stride_s > MAX_TICKS:
             raise RunError(f"{video.duration_s:.0f}s at stride {request.stride_s}s is more than "
                            f"{MAX_TICKS} ticks; raise stride_s")
+        if pose_frames(compiled, video.duration_s, video.fps) > MAX_POSE_FRAMES:
+            raise RunError(f"{video.duration_s:.0f}s of pose tracking is more than "
+                           f"{MAX_POSE_FRAMES} frames; lower the pose node's fps")
         run = Run(id=uuid.uuid4().hex[:12], status=RunStatus.QUEUED,
                   created_at=datetime.now(UTC), **request.model_dump())
         self._save(run)

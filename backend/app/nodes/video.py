@@ -67,7 +67,11 @@ def roi_crop(ctx: NodeContext, inputs: dict, params: RoiParams) -> dict:
     x0, y0 = int(params.x * width), int(params.y * height)
     x1 = max(x0 + 1, min(width, int((params.x + params.width) * width + 0.5)))
     y1 = max(y0 + 1, min(height, int((params.y + params.height) * height + 0.5)))
-    return {"clip": Clip(clip.camera_id, clip.frames[:, y0:y1, x0:x1], clip.timestamps)}
+    rx, ry, rw, rh = clip.region  # crops of crops stay mapped onto the camera frame
+    region = (rx + rw * x0 / width, ry + rh * y0 / height,
+              rw * (x1 - x0) / width, rh * (y1 - y0) / height)
+    return {"clip": Clip(clip.camera_id, clip.frames[:, y0:y1, x0:x1], clip.timestamps,
+                         region)}
 
 
 class MotionParams(BaseModel):

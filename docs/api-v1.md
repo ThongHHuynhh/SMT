@@ -52,7 +52,10 @@ type Tick = { ts: number;                                       // seconds from 
 Output summaries in `Tick.outputs` (by port type):
 `clip` → `{frames, t_start, t_end, width, height}`; `signal` → `{value, score}`;
 `events` → `[{category, ts, score, observed_action, expected_action}]`;
-`embedding` → `{dim, encoder}`; `action_scores` → `{label, unknown, top: [{step_id, score}]}`.
+`embedding` → `{dim, encoder}`; `action_scores` → `{label, unknown, top: [{step_id, score}]}`;
+`pose` → `{model, frames: [{ts, people: [{body, left_hand, right_hand}]}]}` where each part is
+`null` or a list of `[x, y, confidence]` (x, y as shares of the camera frame; body: COCO 17
+points, hands: 21 points; left/right are the person's own sides).
 
 ## Endpoints
 

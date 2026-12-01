@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "Hands + body (MediaPipe)",
+  "nodes": [
+    {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 1.0, "sample_fps": null, "min_coverage": 0.5}, "position": {"x": 0, "y": 0}},
+    {"id": "pose", "type": "model.mediapipe_pose", "params": {"hands": 2, "body": "full", "people": 1, "min_confidence": 0.5, "fps": 10}, "position": {"x": 240, "y": 0}}
+  ],
+  "edges": [
+    {"source": "window", "source_port": "clip", "target": "pose", "target_port": "clip"}
+  ]
+}

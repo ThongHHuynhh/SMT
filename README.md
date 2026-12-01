@@ -69,6 +69,18 @@ Swap the model by replacing the model node (for example `model.color_motion_base
 then teach again: prototypes only match the window, crop and model they were taught with.
 `uv run vi model-bench --video clip.mp4` measures a model's load time, latency and GPU memory.
 
+## Hand and body tracking
+
+Needs the pose extra once: `uv sync --extra ml --extra pose` (`ml` gives RTMW the GPU).
+
+Two swappable nodes output the same `pose` data (COCO 17 body points, 21 points per hand,
+as shares of the camera frame): `model.mediapipe_pose` (Google MediaPipe, CPU) and
+`model.rtmw` (OpenMMLab RTMW + YOLOX person detector, GPU). Model files download on first
+use to `data/models` (`VI_MODEL_DIR`) and are checked against pinned SHA-256 hashes.
+
+Run the example graph `pose-rtmw` or `pose-mediapipe` on a video in the Run page: the
+skeleton is drawn over the video (Pose toggle) and a lane shows hands seen per frame.
+
 ## Settings
 
 Environment variables, or a `.env` file in the working folder.

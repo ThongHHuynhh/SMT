@@ -9,7 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.models.video_encoder import VideoEncoder, cached
+from app.models.cache import cached
+from app.models.video_encoder import VideoEncoder
 from app.platform.context import NodeContext
 from app.platform.registry import Port, Stage, node
 from app.platform.types import Clip, Embedding, PortType

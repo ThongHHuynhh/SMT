@@ -26,6 +26,13 @@ ml = [
     "torchvision>=0.22",
     "transformers>=4.53",
 ]
+# Hand and body tracking. Install with: uv sync --extra pose
+# onnxruntime-gpu 1.26 is the last build for CUDA 12, matching torch cu128.
+pose = [
+    "mediapipe>=1.2.3",
+    "onnxruntime-gpu==1.26.0",
+    "rtmlib==0.0.16",
+]
 
 [project.scripts]
 vi = "app.cli:main"
@@ -42,6 +49,17 @@ dev = [
 name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
 explicit = true
+
+[tool.uv]
+# The pose libraries ask for extra OpenCV builds and CPU onnxruntime. They would
+# overwrite opencv-python-headless and onnxruntime-gpu (same module names), so
+# drop them; the marker is never true.
+override-dependencies = [
+    "onnxruntime; sys_platform == 'never'",
+    "opencv-contrib-python; sys_platform == 'never'",
+    "opencv-python; sys_platform == 'never'",
+    "sounddevice; sys_platform == 'never'",
+]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu128" }

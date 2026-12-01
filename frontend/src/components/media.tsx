@@ -1,5 +1,6 @@
 // Video player slot and a time-aligned timeline with lanes and a playhead.
-import { useEffect, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { containRect, drawPose, frameAt, type PoseTrack } from "../lib/pose";
 import { formatTime, timeToX, xToTime } from "../lib/timeline";
 import { Empty, useWidth } from "./ui";
 
@@ -44,8 +45,8 @@ export function useVideoTime(ref: RefObject<HTMLVideoElement | null>, src: strin
   return { time, duration, playing };
 }
 
-/** Fixed 16:9 slot; the video letterboxes inside it. */
-export function VideoSlot({ videoRef, src, empty }: { videoRef: RefObject<HTMLVideoElement | null>; src: string | null; empty: string }) {
+/** Fixed 16:9 slot; the video letterboxes inside it. `overlay` draws on top without taking clicks. */
+export function VideoSlot({ videoRef, src, empty, overlay }: { videoRef: RefObject<HTMLVideoElement | null>; src: string | null; empty: string; overlay?: ReactNode }) {
   return (
     <div className="relative aspect-video max-h-[52vh] w-full overflow-hidden rounded-lg border border-line bg-black" data-testid="player">
       {src ? (
@@ -53,8 +54,47 @@ export function VideoSlot({ videoRef, src, empty }: { videoRef: RefObject<HTMLVi
       ) : (
         <div className="absolute inset-0 text-white/70"><Empty>{empty}</Empty></div>
       )}
+      {src && <Fragment key={src}>{overlay}</Fragment>}
     </div>
   );
+}
+
+/** Skeletons of the tracked frame nearest to `time`, drawn over the video picture. */
+export function PoseOverlay({ videoRef, tracks, time }: { videoRef: RefObject<HTMLVideoElement | null>; tracks: PoseTrack[]; time: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [videoSize, setVideoSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const onMeta = () => setVideoSize({ w: v.videoWidth, h: v.videoHeight });
+    onMeta();
+    v.addEventListener("loadedmetadata", onMeta);
+    return () => v.removeEventListener("loadedmetadata", onMeta);
+  }, [videoRef]);
+  useEffect(() => {
+    const el = canvas.current;
+    const ctx = el?.getContext("2d");
+    if (!el || !ctx) return;
+    const dpr = window.devicePixelRatio || 1;
+    el.width = Math.round(size.w * dpr);
+    el.height = Math.round(size.h * dpr);
+    ctx.clearRect(0, 0, el.width, el.height);
+    const rect = containRect(videoSize.w, videoSize.h, el.width, el.height);
+    if (rect.w === 0) return;
+    for (const track of tracks) {
+      const frame = frameAt(track.frames, time, track.gap * 1.5);
+      if (frame) drawPose(ctx, frame, rect, dpr);
+    }
+  }, [tracks, time, size, videoSize]);
+  return <canvas ref={canvas} className="pointer-events-none absolute inset-0 h-full w-full" data-testid="pose-overlay" />;
 }
 
 export type LaneSpec = { key: string; label: string; title?: string; height?: number; render: (width: number, height: number) => ReactNode };

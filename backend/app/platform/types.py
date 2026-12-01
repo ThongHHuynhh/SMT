@@ -18,6 +18,7 @@ class PortType(StrEnum):
     EVENTS = "events"
     EMBEDDING = "embedding"
     ACTION_SCORES = "action_scores"
+    POSE = "pose"
     ANY = "any"
 
 
@@ -27,6 +28,7 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
     PortType.EVENTS: "A list of structured events (possibly empty).",
     PortType.EMBEDDING: "A unit-length feature vector for one clip, tagged with its encoder.",
     PortType.ACTION_SCORES: "Similarity of one clip to each taught step; best label or unknown.",
+    PortType.POSE: "Body and hand keypoints of each person, for sampled frames of one clip.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -49,13 +51,22 @@ class Frame:
     image: np.ndarray  # H x W x 3, uint8, BGR
 
 
+Region = tuple[float, float, float, float]  # x, y, width, height as shares of the camera frame
+FULL_FRAME: Region = (0.0, 0.0, 1.0, 1.0)
+
+
 @dataclass(frozen=True, slots=True)
 class Clip:
-    """Frames from one camera over a time window, oldest first."""
+    """Frames from one camera over a time window, oldest first.
+
+    ``region`` is the part of the camera frame these frames show (after crops),
+    so results can be mapped back onto the full camera image.
+    """
 
     camera_id: str
     frames: np.ndarray  # N x H x W x 3, uint8, BGR
     timestamps: np.ndarray  # N, float64 seconds on the source clock
+    region: Region = FULL_FRAME
 
     def __post_init__(self) -> None:
         if self.frames.ndim != 4 or self.frames.shape[0] == 0:
@@ -94,6 +105,52 @@ class Embedding:
     t_start: float
     t_end: float
     camera_id: str
+
+
+# Keypoint layouts shared by every pose model, so pose models are swappable.
+# Body: COCO 17 points. Hands: the 21-point layout used by MediaPipe, OpenPose and
+# COCO-WholeBody. Each point row is (x, y, confidence); x and y are shares of the
+# full camera frame, confidence is 0..1 (each model's own scale, clipped).
+BODY_POINTS = (
+    "nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder",
+    "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip",
+    "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle",
+)
+HAND_POINTS = (
+    "wrist", "thumb_cmc", "thumb_mcp", "thumb_ip", "thumb_tip", "index_mcp", "index_pip",
+    "index_dip", "index_tip", "middle_mcp", "middle_pip", "middle_dip", "middle_tip", "ring_mcp",
+    "ring_pip", "ring_dip", "ring_tip", "pinky_mcp", "pinky_pip", "pinky_dip", "pinky_tip",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Person:
+    """One person in one frame. Left and right are the person's own sides.
+
+    Any part can be missing (None), e.g. hands seen without a body.
+    """
+
+    body: np.ndarray | None = None  # len(BODY_POINTS) x 3
+    left_hand: np.ndarray | None = None  # len(HAND_POINTS) x 3
+    right_hand: np.ndarray | None = None  # len(HAND_POINTS) x 3
+
+
+@dataclass(frozen=True, slots=True)
+class PoseFrame:
+    ts: float
+    people: tuple[Person, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Poses:
+    """Keypoints for the frames a pose node sampled from one clip, oldest first.
+
+    Empty ``frames`` means no new frame was due this tick.
+    """
+
+    camera_id: str
+    model_id: str
+    frames: tuple[PoseFrame, ...]
 
 
 IDLE = "idle"  # label for time between steps
