@@ -221,6 +221,24 @@ async function request<T>(method: string, path: string, body?: unknown, init?: R
   return { status: res.status, data: data as T };
 }
 
+export type LiveConfig = { source: string; max_side: number | null; stride_s: number; autostart: boolean };
+export type LiveStatus = {
+  running: boolean;
+  want_running: boolean; // Start pressed (or autostart) and not stopped: retried when down
+  run_id: string; // changes on every (re)start, also across server restarts
+  failing_nodes: Record<string, string>; // node id -> message, on the latest tick
+  revision: number | null;
+  started_at: number | null;
+  error: string | null;
+  camera: { id: string; connected: boolean; frames: number; reconnects: number; error: string | null; fps: number } | null;
+  stats: { frames: number; ticks: number; ticks_with_failures: number; ticks_dropped: number; tick_ms_p50: number | null; tick_ms_max: number | null; error: string | null } | null;
+  last_seq: number;
+  config: LiveConfig;
+};
+export type LiveTick = Tick & { seq: number };
+export type LiveStay = { node: string; zone_id: string; subject: string | null; track_id: string | null; since: number };
+export type LiveTicks = { run_id: string; ticks: LiveTick[]; more: boolean; open_stays: LiveStay[]; last_seq: number };
+
 const get = async <T>(path: string, signal?: AbortSignal) => (await request<T>("GET", path, undefined, { signal })).data;
 const enc = encodeURIComponent;
 
@@ -233,6 +251,19 @@ export const api = {
   saveGraph: async (name: string, graph: Graph) => (await request<Graph>("PUT", `/graphs/${enc(name)}`, graph)).data,
   deleteGraph: async (name: string) => void (await request("DELETE", `/graphs/${enc(name)}`)),
 
+  live: (signal?: AbortSignal) => get<LiveStatus>("/live", signal),
+  setLiveConfig: async (config: LiveConfig) => (await request<LiveStatus>("PUT", "/live/config", config)).data,
+  liveStart: async () => (await request<LiveStatus>("POST", "/live/start")).data,
+  liveStop: async () => (await request<LiveStatus>("POST", "/live/stop")).data,
+  /** Ticks after `after`, oldest first; `more` means ask again. `open_stays`: who is in which zone now. */
+  liveTicks: (after: number, signal?: AbortSignal) => get<LiveTicks>(`/live/ticks?after=${after}`, signal),
+  /** The newest camera frame as a JPEG blob (404 until the first frame). */
+  liveFrame: async (signal?: AbortSignal) => {
+    const res = await fetch(`${BASE}/live/frame.jpg`, { signal, cache: "no-store" });
+    if (!res.ok) throw new ApiError(res.status, res.status === 404 ? "No frame yet" : `HTTP ${res.status}`);
+    return res.blob();
+  },
+  activeDeployment: () => get<Deployment>("/deployments/active"),
   deployments: () => get<DeploymentHistory>("/deployments"),
   deployment: (revision: number) => get<Deployment>(`/deployments/${revision}`),
   /** status 201 = new revision, 200 = unchanged. 422 throws ApiError with issues. */

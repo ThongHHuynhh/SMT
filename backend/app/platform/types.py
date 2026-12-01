@@ -229,6 +229,7 @@ class EventCategory(StrEnum):
     REWORK_DETECTED = "rework_detected"
     PROCESS_INTERRUPTED = "process_interrupted"
     CAMERA_DISCONNECTED = "camera_disconnected"
+    CAMERA_RECONNECTED = "camera_reconnected"
     RULE_TRIGGERED = "rule_triggered"
     MOTION_STARTED = "motion_started"
     MOTION_STOPPED = "motion_stopped"

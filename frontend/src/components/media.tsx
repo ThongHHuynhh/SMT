@@ -61,11 +61,37 @@ export function VideoSlot({ videoRef, src, empty, overlay }: { videoRef: RefObje
   );
 }
 
+export type MediaRef = RefObject<HTMLVideoElement | HTMLImageElement | null>;
+
+/** Pixel size of the picture in a <video> or <img>; follows new metadata and new images. */
+export function useNaturalSize(media: MediaRef): { w: number; h: number } {
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = media.current;
+    if (!el) return;
+    const read = () => {
+      const w = el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
+      const h = el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
+      setSize((cur) => (cur.w === w && cur.h === h ? cur : { w, h }));
+    };
+    read();
+    el.addEventListener("loadedmetadata", read);
+    el.addEventListener("load", read);
+    const poll = window.setInterval(read, 1000); // a stream may change size without events
+    return () => {
+      el.removeEventListener("loadedmetadata", read);
+      el.removeEventListener("load", read);
+      window.clearInterval(poll);
+    };
+  }, [media]);
+  return size;
+}
+
 /** Skeletons of the tracked frame nearest to `time`, drawn over the video picture. */
-export function PoseOverlay({ videoRef, tracks, time }: { videoRef: RefObject<HTMLVideoElement | null>; tracks: PoseTrack[]; time: number }) {
+export function PoseOverlay({ videoRef, tracks, time }: { videoRef: MediaRef; tracks: PoseTrack[]; time: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [videoSize, setVideoSize] = useState({ w: 0, h: 0 });
+  const videoSize = useNaturalSize(videoRef);
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
@@ -73,14 +99,6 @@ export function PoseOverlay({ videoRef, tracks, time }: { videoRef: RefObject<HT
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    const onMeta = () => setVideoSize({ w: v.videoWidth, h: v.videoHeight });
-    onMeta();
-    v.addEventListener("loadedmetadata", onMeta);
-    return () => v.removeEventListener("loadedmetadata", onMeta);
-  }, [videoRef]);
   useEffect(() => {
     const el = canvas.current;
     const ctx = el?.getContext("2d");
@@ -162,12 +180,12 @@ export function Timeline({ duration, time, onSeek, lanes, empty }: {
 
 /** Zone outlines over the video picture; a zone is filled while something is in it. */
 export function ZonesOverlay({ videoRef, zones, occupancy, time }: {
-  videoRef: RefObject<HTMLVideoElement | null>; zones: { key: string; zone: ZoneDef }[];
+  videoRef: MediaRef; zones: { key: string; zone: ZoneDef }[];
   occupancy: Map<string, [number, number][]>; time: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [videoSize, setVideoSize] = useState({ w: 0, h: 0 });
+  const videoSize = useNaturalSize(videoRef);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -175,14 +193,6 @@ export function ZonesOverlay({ videoRef, zones, occupancy, time }: {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    const onMeta = () => setVideoSize({ w: v.videoWidth, h: v.videoHeight });
-    onMeta();
-    v.addEventListener("loadedmetadata", onMeta);
-    return () => v.removeEventListener("loadedmetadata", onMeta);
-  }, [videoRef]);
   const rect = containRect(videoSize.w, videoSize.h, size.w, size.h);
   return (
     <div ref={box} className="pointer-events-none absolute inset-0" data-testid="zones-overlay">

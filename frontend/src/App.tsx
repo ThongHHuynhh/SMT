@@ -6,9 +6,10 @@ import { DeploymentsPage } from "./pages/DeploymentsPage";
 import { EditorPage } from "./pages/EditorPage";
 import { EventsPage } from "./pages/EventsPage";
 import { LabelPage } from "./pages/LabelPage";
+import { LivePage } from "./pages/LivePage";
 import { RunPage } from "./pages/RunPage";
 
-type Route = "editor" | "run" | "label" | "deployments" | "events";
+type Route = "editor" | "run" | "live" | "label" | "deployments" | "events";
 
 const icon = (d: string) => (
   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -19,6 +20,7 @@ const icon = (d: string) => (
 const NAV: { route: Route; label: string; tip: string; icon: ReactNode }[] = [
   { route: "editor", label: "Editor", tip: "Build and deploy node graphs", icon: icon("M5 6h4v4H5zM15 14h4v4h-4zM9 8h3a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2") },
   { route: "run", label: "Run", tip: "Run a graph on a video and inspect the timeline", icon: icon("M7 5l12 7-12 7z") },
+  { route: "live", label: "Live", tip: "Monitor the station camera with the deployed graph", icon: icon("M3 7h12v10H3zM15 10l6-3v10l-6-3") },
   { route: "label", label: "Label", tip: "Mark procedure steps in videos", icon: icon("M4 12h16M8 8v8M16 8v8") },
   { route: "deployments", label: "Deploys", tip: "Deployment revisions and rollback", icon: icon("M12 3v12M7 10l5 5 5-5M5 21h14") },
   { route: "events", label: "Events", tip: "Stored events, newest first", icon: icon("M4 6h16M4 12h16M4 18h10") },
@@ -107,6 +109,7 @@ export function App() {
         <main className="flex min-h-0 min-w-0 flex-col" data-testid="main">
           {route === "editor" && <EditorPage />}
           {route === "run" && <RunPage />}
+          {route === "live" && <LivePage />}
           {route === "label" && <LabelPage />}
           {route === "deployments" && <DeploymentsPage />}
           {route === "events" && <EventsPage />}

@@ -37,7 +37,7 @@ class RunStats:
     error: str | None = None
 
     def summary(self) -> dict[str, float | int | str | None]:
-        latencies = sorted(self.tick_ms)
+        latencies = sorted(self.tick_ms.copy())  # copy is atomic; another thread may append
         return {
             "frames": self.frames,
             "ticks": self.ticks,
@@ -144,8 +144,12 @@ class LiveRunner:
 
     def stop(self, timeout: float = 5.0) -> RunStats:
         """Stop both threads. The acquisition thread closes the source itself, so a
-        source is never closed while a read is in progress."""
+        source is never closed while a read is in progress. A source that can wait (a
+        camera reconnecting) is interrupted so the thread ends promptly."""
         self._stop.set()
+        interrupt = getattr(self.source, "interrupt", None)
+        if callable(interrupt):
+            interrupt()
         for thread in self._threads:
             thread.join(timeout)
             if thread.is_alive():
@@ -175,8 +179,12 @@ class LiveRunner:
             log.exception("acquisition failed")
             self.stats.error = f"{type(exc).__name__}: {exc}"
         finally:
-            self.source.close()
-            self._source_done.set()
+            try:
+                self.source.close()
+            except Exception:
+                log.exception("closing the source failed")
+            finally:
+                self._source_done.set()  # always: the live manager restarts on it
 
     def _tick_loop(self) -> None:
         next_wake = time.monotonic() + self.stride_s

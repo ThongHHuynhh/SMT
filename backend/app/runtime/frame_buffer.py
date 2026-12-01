@@ -49,6 +49,11 @@ class FrameBuffer:
         with self._lock:
             return self._frames[-1].ts if self._frames else None
 
+    def latest(self) -> Frame | None:
+        """The newest frame (read-only image), e.g. for a live view."""
+        with self._lock:
+            return self._frames[-1] if self._frames else None
+
     def __len__(self) -> int:
         with self._lock:
             return len(self._frames)

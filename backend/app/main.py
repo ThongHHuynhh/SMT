@@ -10,14 +10,16 @@ from fastapi.staticfiles import StaticFiles
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app import __version__
 from app.api.library_routes import router as library_router
+from app.api.live_routes import router as live_router
 from app.api.routes import router
-from app.core.settings import Settings, get_settings
+from app.core.settings import Role, Settings, get_settings
 from app.library.annotations import LabelStore, ProcedureStore
 from app.library.graphs import GraphLibrary
 from app.library.videos import VideoLibrary
 from app.platform.deployments import DeploymentStore
 from app.platform.registry import default_registry
 from app.runtime.jobs import RunManager
+from app.runtime.live import LiveManager
 from app.storage.db import make_engine, upgrade_database
 from app.storage.events import EventStore
 
@@ -33,18 +35,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     videos = VideoLibrary(data / "videos", max_bytes=settings.max_upload_mb * 1024**2)
     runs = RunManager(data / "runs", videos=videos, registry=default_registry, events=events,
                       station_id=settings.station_id, prototypes_dir=data / "prototypes")
+    deployments = DeploymentStore(settings.deployments_dir, default_registry,
+                                  station_id=settings.station_id)
+    # Live monitoring belongs to the edge; a cloud-only server has none.
+    live = None if settings.role is Role.CLOUD else LiveManager(
+        data / "live", deployments=deployments, registry=default_registry, events=events,
+        videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         runs.start()
+        if live is not None:
+            live.open()
         yield
+        if live is not None:
+            live.close()
         runs.stop()
 
     api = FastAPI(title="Visual Intelligence", version=__version__, lifespan=lifespan)
     api.state.registry = default_registry
     api.state.events = events
-    api.state.deployments = DeploymentStore(settings.deployments_dir, default_registry,
-                                            station_id=settings.station_id)
+    api.state.deployments = deployments
+    api.state.live = live
     api.state.videos = videos
     api.state.procedures = ProcedureStore(data / "procedures")
     api.state.labels = LabelStore(data / "labels")
@@ -52,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.runs = runs
     api.include_router(router)
     api.include_router(library_router)
+    api.include_router(live_router)
 
     @api.get("/health")
     def health() -> dict[str, str]:

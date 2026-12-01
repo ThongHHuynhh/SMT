@@ -142,3 +142,13 @@ export function zoneOccupancy(ticks: Tick[], end: number): Map<string, [number, 
 export function occupiedAt(spans: [number, number][] | undefined, t: number): boolean {
   return Boolean(spans?.some(([a, b]) => a <= t && t < b));
 }
+
+/** Occupancy from the server's list of open stays (Live page): each stay never ends. */
+export function staysOccupancy(stays: { node: string; zone_id: string; since: number }[]): Map<string, [number, number][]> {
+  const spans = new Map<string, [number, number][]>();
+  for (const s of stays) {
+    const key = `${s.node}/${s.zone_id}`;
+    spans.set(key, [...(spans.get(key) ?? []), [s.since, Number.POSITIVE_INFINITY]]);
+  }
+  return spans;
+}

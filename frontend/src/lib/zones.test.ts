@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Graph, JSONSchema, Tick } from "../api";
 import { schemaToFields } from "./schemaForm";
-import { insidePolygon, nextZoneId, occupiedAt, parseZones, polygonProblem, zoneOccupancy, zoneProblems, zonesFromGraph, type Corner } from "./zones";
+import { insidePolygon, nextZoneId, occupiedAt, parseZones, polygonProblem, staysOccupancy, zoneOccupancy, zoneProblems, zonesFromGraph, type Corner } from "./zones";
 
 const SQUARE: Corner[] = [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]];
 
@@ -60,5 +60,14 @@ describe("zone shapes", () => {
     expect(polygonProblem([[0.1, 0.1], [0.5, 0.5], [0.5, 0.1], [0.1, 0.5]])).toBe("the shape has no area"); // halves cancel
     expect(polygonProblem([[0.1, 0.1], [0.7, 0.6], [0.7, 0.1], [0.1, 0.3]])).toBe("edges cross");
     expect(zoneProblems([{ id: "z", polygon: [[0.1, 0.1], [0.7, 0.6], [0.7, 0.1], [0.1, 0.3]] }])).toEqual(["z: edges cross"]);
+  });
+});
+
+describe("open stays", () => {
+  it("come from the server and never end", () => {
+    const spans = staysOccupancy([{ node: "z", zone_id: "spot", since: 5 }, { node: "z", zone_id: "spot", since: 7 }]);
+    expect(spans.get("z/spot")).toEqual([[5, Infinity], [7, Infinity]]);
+    expect(occupiedAt(spans.get("z/spot"), 1e9)).toBe(true);
+    expect(occupiedAt(spans.get("z/spot"), 4)).toBe(false);
   });
 });

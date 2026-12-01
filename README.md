@@ -69,6 +69,17 @@ Swap the model by replacing the model node (for example `model.color_motion_base
 then teach again: prototypes only match the window, crop and model they were taught with.
 `uv run vi model-bench --video clip.mp4` measures a model's load time, latency and GPU memory.
 
+## Live monitoring
+
+1. Deploy a graph (Editor → Deploy), e.g. `desk-station`.
+2. Open **Live**, set the source: `0` for the first USB camera, an `rtsp://` or `http(s)://`
+   stream, or `video:<id>` to play an uploaded video as if it were a camera.
+3. Press **Start**. Events are stored; counts, zones and the skeleton show over the camera.
+
+Turn on **Auto** to start monitoring whenever the server starts (an edge PC after a reboot).
+A new deployment restarts the live run by itself. Live monitoring runs on `VI_ROLE=edge` or
+`all`, not on a cloud-only server.
+
 ## Hand and body tracking
 
 Needs the pose extra once: `uv sync --extra ml --extra pose` (`ml` gives RTMW the GPU).

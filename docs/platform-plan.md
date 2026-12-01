@@ -204,9 +204,12 @@ Source of truth for totals is the event table, never node state: a restart loses
 - [x] Verify: 28 unit tests on plain events (late, repeated, restart, skipped source); Codex: 4 high + 9 medium + 1 low fixed, re-check 3 medium fixed; desk video through the API: placements 20 → 14 with min_gap_s 1 s (both hands for one placement), 19 cycle times, logic nodes under 0.1 ms per tick; editor filter widget walked in the browser (field height fixed, bad pattern marked, validate message), count lane on the Run page
 - [ ] Not done: count accuracy needs a desk video with a known number of placements
 
-### F6. Live camera and edge runtime
-- [ ] Depends: G3
-- [ ] Change: camera source (USB and RTSP) with reconnect and `camera_disconnected` events; run the deployed graph with `LiveRunner`; Live page (video, overlay, counters); local outbox table; state snapshot for crash recovery
+### F6. Live camera and edge runtime (built 2026-12-01, part)
+- [x] Files: `backend/app/runtime/sources.py` (CameraSource), `backend/app/runtime/live.py` (LiveManager), `backend/app/api/live_routes.py`, `frontend/src/pages/LivePage.tsx`
+- [x] Change: camera source for a USB index, rtsp:// or http(s):// stream, or `video:<id>` (a library video played as a camera; raw file paths refused); wall-clock times, never backwards; reconnect with 1 s to 10 s waits; camera_disconnected and camera_reconnected events. Live manager runs the active deployment in deployed mode (events stored), restarts itself on a new deployment (checked every 2 s, also catches CLI deploys), keeps the last 600 ticks, can start with the server (`autostart`). API `/v1/live` (status, config, start, stop, ticks, frame.jpg, MJPEG stream). Live page: camera view with zones and skeleton, counts, recent events, status. Not on a cloud-only server
+- [x] Unattended: camera opens and reads in its own thread with 5 s stream timeouts; frame times on a steady clock; buffer capped; frames keep one size; failed starts, dead camera threads and new deployments restart it; failing nodes shown; a stuck run is parked and blocks the next start. The Live page fetches frames one at a time (no open stream delays shutdown) and resets on a new run
+- [x] Verify: 17 live tests (paced file camera, missing camera, reconnect events, backwards clock, size change, retry until deployed, dead camera thread, stop speed, stale ticks); browser: layout identical stopped / running / failing / stopped; soak on the desk graph (RTMW): see Measured in HANDOFF. Codex: 4 high + 9 medium, re-checks 1 high + 7 medium, all fixed
+- [ ] Not done: local outbox (with F8 sync), engine state snapshot (counts come from stored events, so a restart loses none; timer and idle state restart empty), more than one camera per station
 - [ ] Verify: live (file-as-camera gives the same events as an offline run; unplug and replug recovers), perf (8 h soak with flat memory, frame drops and tick lag recorded)
 
 ### G4. Metrics

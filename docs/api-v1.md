@@ -75,6 +75,11 @@ points, hands: 21 points; left/right are the person's own sides).
 | POST | `/deployments` | `{graph, note}` | 201 new / 200 unchanged / 422 issues | live |
 | POST | `/deployments/rollback` | `{revision?: number}` | 201 / 404 | live |
 | GET | `/events` | `limit, category (repeatable: any of), subject, track_id, zone_id, action, camera_id, station_id`; text filters are case-sensitive with `*` (any run) and `?` (one character); `[`, `]`, `\` refused (422) | event rows, newest first, with `subject`, `track_id`, `zone_id` | G1 |
+| GET | `/live` | – | `{running, revision, started_at, error, camera, stats, last_seq, config}` | F6 |
+| PUT | `/live/config` | `{source, max_side=960, stride_s=0.5, autostart=false}`; source = camera index, `rtsp://`, `http(s)://` or `video:<id>` | status; restarts a running live run | F6 |
+| POST | `/live/start`, `/live/stop` | – | status; start is 409 when nothing is deployed | F6 |
+| GET | `/live/ticks` | `after` (seq), `limit` | `{ticks: [{seq, ts, nodes, outputs}], last_seq}` | F6 |
+| GET | `/live/frame.jpg`, `/live/stream` | – | latest frame (404 before the first); MJPEG stream | F6 |
 | GET | `/videos` | | `Video[]` newest first | A2 |
 | POST | `/videos` | multipart `file` | `Video` (201) | A2 |
 | GET | `/videos/{id}/file` | supports `Range` | video bytes (for `<video>`) | A2 |
