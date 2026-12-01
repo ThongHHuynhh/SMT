@@ -25,7 +25,7 @@ from app.platform.registry import default_registry
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.runner import OfflineRunner
 from app.runtime.sources import SourceError, VideoFileSource
-from app.storage.db import make_engine, upgrade_database
+from app.storage.db import downgrade_database, make_engine, upgrade_database
 from app.storage.events import EventStore
 
 
@@ -105,6 +105,17 @@ def cmd_history(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_db_downgrade(args: argparse.Namespace, settings: Settings) -> int:
+    if not args.yes:
+        print(json.dumps({"error": "stop the server and every vi run first (they would fail "
+                                   "on the old table), then repeat with --yes"}), file=sys.stderr)
+        return 2
+    downgrade_database(make_engine(args.database or settings.resolved_database_url),
+                       args.revision)
+    _print({"database": "downgraded", "revision": args.revision})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vi", description="Visual intelligence platform")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -137,6 +148,15 @@ def build_parser() -> argparse.ArgumentParser:
     rollback.set_defaults(func=cmd_rollback)
 
     sub.add_parser("history", help="list revisions").set_defaults(func=cmd_history)
+
+    downgrade = sub.add_parser(
+        "db-downgrade", help="undo schema migrations before going back to an older release; "
+                             "an older release does not start on a newer schema")
+    downgrade.add_argument("revision", help='e.g. "0001"')
+    downgrade.add_argument("--database", default=None, help="SQLAlchemy URL (default: settings)")
+    downgrade.add_argument("--yes", action="store_true",
+                           help="confirm the server and every vi run are stopped")
+    downgrade.set_defaults(func=cmd_db_downgrade)
     add_learning_commands(sub)
     return parser
 

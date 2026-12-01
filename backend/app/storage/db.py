@@ -59,3 +59,19 @@ def upgrade_database(engine: Engine, revision: str = "head") -> None:
                                {"key": _MIGRATION_LOCK_ID})
         config.attributes["connection"] = connection
         command.upgrade(config, revision)
+
+
+def downgrade_database(engine: Engine, revision: str) -> None:
+    """Undo migrations down to ``revision`` (e.g. "0001"), to go back to an older release.
+
+    The current release upgrades again on its next start, so run the older release
+    afterwards. Columns removed by a downgrade lose their data.
+    """
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS_DIR))
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_xact_lock(:key)"),
+                               {"key": _MIGRATION_LOCK_ID})
+        config.attributes["connection"] = connection
+        command.downgrade(config, revision)

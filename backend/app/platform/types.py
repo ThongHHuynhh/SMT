@@ -4,6 +4,7 @@ A wire connects two ports only when their types match (``any`` matches all).
 The port type names are part of the graph JSON contract: never rename one.
 """
 
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -175,7 +176,7 @@ class ActionScores:
 
 
 class EventCategory(StrEnum):
-    """Event kinds from spec section 14, plus the F1 motion event."""
+    """Event kinds from spec section 14, plus motion, zone, idle and duration events."""
 
     CYCLE_STARTED = "cycle_started"
     ACTION_STARTED = "action_started"
@@ -192,6 +193,12 @@ class EventCategory(StrEnum):
     RULE_TRIGGERED = "rule_triggered"
     MOTION_STARTED = "motion_started"
     MOTION_STOPPED = "motion_stopped"
+    ZONE_ENTERED = "zone_entered"
+    ZONE_EXITED = "zone_exited"
+    ZONE_DWELL = "zone_dwell"  # stayed in a zone longer than a set time
+    IDLE_STARTED = "idle_started"
+    IDLE_ENDED = "idle_ended"
+    DURATION_MEASURED = "duration_measured"  # seconds between two events, in evidence
 
 
 class VerificationStatus(StrEnum):
@@ -222,3 +229,30 @@ class Event:
     model_version: str | None = None
     clip_path: str | None = None
     evidence: dict[str, Any] = field(default_factory=dict)
+    # Domain-neutral "who/what and where", so the same logic and metrics work in a
+    # factory, a shop or a public space. subject: kind of thing ("person", "hand:right",
+    # "object:cart"); track_id: which one of them, stable while tracked; zone_id: where.
+    subject: str | None = None
+    track_id: str | None = None
+    zone_id: str | None = None
+
+    def __post_init__(self) -> None:
+        for name, limit in FILTER_TEXT_LIMITS.items():
+            check_filter_text(name, getattr(self, name), limit)
+
+
+# Event text fields that filters match, with their database column sizes.
+FILTER_TEXT_LIMITS = {"subject": 128, "track_id": 64, "zone_id": 64, "observed_action": 256,
+                      "camera_id": 64}
+
+
+def check_filter_text(name: str, value: str | None, limit: int) -> None:
+    """Refuse text the database cannot store or compare like Python does: too long for its
+    column, or with control characters, surrogates or unassigned code points (SQLite GLOB
+    stops at NUL and treats some code points as equal)."""
+    if value is None:
+        return
+    if len(value) > limit:
+        raise ValueError(f"{name} is longer than {limit} characters")
+    if any(unicodedata.category(ch) in ("Cc", "Cs", "Cn") for ch in value):
+        raise ValueError(f"{name} holds a control or unassigned character")

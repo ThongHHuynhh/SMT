@@ -94,7 +94,8 @@ Summarizer = Callable[[Any], Any]
 
 def _event(e: Event) -> dict[str, Any]:
     return {"category": e.category.value, "ts": round(e.ts, 3), "score": e.score,
-            "observed_action": e.observed_action, "expected_action": e.expected_action}
+            "observed_action": e.observed_action, "expected_action": e.expected_action,
+            "subject": e.subject, "track_id": e.track_id, "zone_id": e.zone_id}
 
 
 def _points(points: Any) -> list[list[float]] | None:

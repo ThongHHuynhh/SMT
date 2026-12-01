@@ -51,7 +51,7 @@ type Tick = { ts: number;                                       // seconds from 
 
 Output summaries in `Tick.outputs` (by port type):
 `clip` → `{frames, t_start, t_end, width, height}`; `signal` → `{value, score}`;
-`events` → `[{category, ts, score, observed_action, expected_action}]`;
+`events` → `[{category, ts, score, observed_action, expected_action, subject, track_id, zone_id}]`;
 `embedding` → `{dim, encoder}`; `action_scores` → `{label, unknown, top: [{step_id, score}]}`;
 `pose` → `{model, frames: [{ts, people: [{body, left_hand, right_hand}]}]}` where each part is
 `null` or a list of `[x, y, confidence]` (x, y as shares of the camera frame; body: COCO 17
@@ -72,7 +72,7 @@ points, hands: 21 points; left/right are the person's own sides).
 | GET | `/deployments/{revision}` | | Deployment | live |
 | POST | `/deployments` | `{graph, note}` | 201 new / 200 unchanged / 422 issues | live |
 | POST | `/deployments/rollback` | `{revision?: number}` | 201 / 404 | live |
-| GET | `/events` | `limit, category, station_id` | event rows, newest first | live |
+| GET | `/events` | `limit, category (repeatable: any of), subject, track_id, zone_id, action, camera_id, station_id`; text filters are case-sensitive with `*` (any run) and `?` (one character); `[`, `]`, `\` refused (422) | event rows, newest first, with `subject`, `track_id`, `zone_id` | G1 |
 | GET | `/videos` | | `Video[]` newest first | A2 |
 | POST | `/videos` | multipart `file` | `Video` (201) | A2 |
 | GET | `/videos/{id}/file` | supports `Range` | video bytes (for `<video>`) | A2 |

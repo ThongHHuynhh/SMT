@@ -3,11 +3,13 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.platform.deployments import DeploymentNotFound, DeploymentStore
+from app.platform.filters import EventFilter
 from app.platform.graph import GraphError, compile_graph, parse_graph
 from app.platform.registry import Registry
+from app.platform.types import EventCategory
 from app.storage.events import EventStore
 
 router = APIRouter(prefix="/v1")
@@ -105,6 +107,16 @@ def rollback(request: Request, body: RollbackRequest) -> dict[str, Any]:
 
 @router.get("/events")
 def events(request: Request, limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-           category: str | None = None, station_id: str | None = None
+           category: Annotated[list[EventCategory] | None, Query()] = None,
+           subject: str | None = None, track_id: str | None = None,
+           zone_id: str | None = None, action: str | None = None,
+           camera_id: str | None = None, station_id: str | None = None
            ) -> list[dict[str, Any]]:
-    return _events(request).recent(limit=limit, category=category, station_id=station_id)
+    """Newest first. ``category`` may repeat (any of them); text filters take * and ?."""
+    try:
+        where = EventFilter(categories=category or [], subject=subject or None,
+                            track_id=track_id or None, zone_id=zone_id or None,
+                            action=action or None, camera_id=camera_id or None)
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from exc
+    return _events(request).recent(limit=limit, where=where, station_id=station_id)

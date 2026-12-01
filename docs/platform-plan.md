@@ -13,6 +13,9 @@ training data, give the same output for the same input, and every event can be t
 Learning stays in perception (detector nodes). To make setup as easy as a trained model, an LLM drafts
 the graph from a plain-language goal and a person reviews it before deploy (G6); the deployed rules run
 without the LLM.
+Decisions taken (2026-12-01, later): the platform is not factory-only. The same detectors, events, logic
+and metrics must serve shops and public spaces (section 2c). Events are domain-neutral: subject (what),
+track_id (which one), zone_id (where); factory fields (recipe, cycle, product) stay optional.
 
 ## 1. What to copy from EyeQ and what to change
 
@@ -90,6 +93,24 @@ What the user gives per detector (all one-shot or prompt, never per-product trai
 Labels are only needed for steps (demo videos) and for measuring accuracy (true count per hour or
 true step times on test videos). Production logs can be the reference for counts.
 
+## 2c. Other domains: shops and public spaces (later, after M1)
+
+| Need | Built from | New pieces |
+|---|---|---|
+| Visitors, occupancy, queue length, waiting time | person detector + tracker → zones and lines → counter, timer → metrics (unique track_ids, concurrent tracks) | Person tracking node (track_id), line-crossing in G2, "distinct" and "concurrent" aggregations in G4 |
+| Restricted area, after-hours entry, loitering | zones + dwell + time-of-day rule | Time window in rules (G3) |
+| Theft-related *actions*: item concealed, item not scanned at self-checkout, unpaid goods leaving through the exit | few-shot action recognition (F3 pattern), objects (G5), zones, rules chaining events of one track_id | Per-track event sequences in the process engine (F5) |
+
+Limits for these uses (apply before any retail or public deployment):
+- Detect actions and events, never "suspicious-looking" people: no appearance, clothing, age, gender,
+  ethnicity or emotion inputs to any alert.
+- No face recognition or identification. Tracks are anonymous and expire; faces are blurred in stored
+  evidence clips.
+- Every theft or security alert goes to a person for review (event `review_status`) before anyone acts;
+  the system never accuses, blocks or reports on its own. Measure false alerts per day and per track.
+- Legal check per country before deployment (data protection law; EU AI Act limits on biometric
+  identification and person risk scoring in public spaces), signage, retention limits.
+
 ## 3. Engine design
 
 | Task | Current state / problem | Recommended state / solution | Next step |
@@ -163,11 +184,12 @@ Needs no video labels. F2 and the F3 gate run in parallel; F5 follows once steps
 
 Source of truth for totals is the event table, never node state: a restart loses no counts.
 
-### G1. Generic events
-- [ ] Files: `backend/app/platform/types.py`, `backend/app/platform/filters.py` (new), `backend/app/storage/events.py`, new Alembic migration, `backend/app/api/routes.py`, `frontend/src/components/EventFilterField.tsx` (new)
-- [ ] Change: `Event.subject` and `Event.zone_id` (nullable); categories `zone_entered`, `zone_exited`, `zone_dwell`, `idle_started`, `idle_ended`, `duration_measured`; `EventFilter` (category list, subject glob, zone_id, step id) with `matches(event)`; `/v1/events` filters by it; editor form widget for filter params
-- [ ] Compatibility: new columns nullable, old rows read as null, migration has a downgrade
-- [ ] Verify: unit (filter matching, migration up and down on a copy of a real DB), API test, editor widget test
+### G1. Generic events (built 2026-12-01)
+- [x] Files: `backend/app/platform/types.py`, `backend/app/platform/filters.py`, `backend/app/storage/events.py`, migration `0002`, `backend/app/api/routes.py`, `backend/app/cli.py` (`vi db-downgrade`), Events page
+- [x] Change: `Event.subject`, `Event.track_id`, `Event.zone_id` (nullable); zone, idle and duration categories; `EventFilter` (categories, subject, track_id, zone_id, action, camera_id; `*` and `?` patterns) with `matches(event)` and the same meaning in SQL; `/v1/events` filters by it; Events page subject and zone filters
+- [x] Compatibility: new columns nullable, old rows read as null. An older release does not start on schema 0002 (its migration list lacks it): to go back, stop the server, run `vi db-downgrade 0001 --yes` with this release, then start the older one. Event text that the DB cannot compare like Python (control or unassigned characters, longer than the column) is refused when the event is created
+- [x] Verify: stored vs in-graph filtering agree on 16 filters; PostgreSQL LIKE form checked on SQLite with case-sensitive LIKE; migration up, down, up on a file DB; API and browser checks
+- [ ] Moved to G3: editor widget for filter params (until then the editor shows the filter as JSON)
 
 ### G2. Zones
 - [ ] Depends: G1, P1

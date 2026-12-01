@@ -5,6 +5,7 @@ from sqlalchemy import inspect
 
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app.platform.deployments import DeploymentNotFound, DeploymentStore
+from app.platform.filters import EventFilter
 from app.platform.graph import GraphError, parse_graph
 from app.platform.registry import Registry, Stage, default_registry
 from app.platform.types import Event, EventCategory
@@ -59,7 +60,8 @@ def test_recent_filters_by_category(store):
                  Event(EventCategory.MOTION_STOPPED, 2.0, "cam0")],
                 station_id="s1", deployment_revision=None)
 
-    assert [r["category"] for r in store.recent(category="motion_stopped")] == ["motion_stopped"]
+    stopped = EventFilter(categories=[EventCategory.MOTION_STOPPED])
+    assert [r["category"] for r in store.recent(where=stopped)] == ["motion_stopped"]
 
 
 def test_deploy_creates_revisions_and_same_graph_is_a_noop(deployments):

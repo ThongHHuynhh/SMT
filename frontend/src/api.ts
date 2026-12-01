@@ -93,6 +93,15 @@ export type EventRow = {
   model_version: string | null;
   clip_path: string | null;
   evidence: Record<string, unknown>;
+  subject: string | null; // what: "person", "hand:right", "object:cart"
+  track_id: string | null; // which one, stable while tracked
+  zone_id: string | null; // where
+};
+
+/** Text fields take * (any run) and ? (one character); case-sensitive. */
+export type EventQuery = {
+  limit?: number; categories?: string[]; subject?: string; track_id?: string; zone_id?: string;
+  action?: string; camera_id?: string; station_id?: string;
 };
 
 export type Video = {
@@ -229,11 +238,14 @@ export const api = {
   deploy: (graph: Graph, note: string) => request<Deployment>("POST", "/deployments", { graph, note }),
   rollback: async (revision?: number) => (await request<Deployment>("POST", "/deployments/rollback", revision === undefined ? {} : { revision })).data,
 
-  events: (q: { limit?: number; category?: string; station_id?: string }) => {
+  events: (q: EventQuery) => {
     const params = new URLSearchParams();
     if (q.limit) params.set("limit", String(q.limit));
-    if (q.category) params.set("category", q.category);
-    if (q.station_id) params.set("station_id", q.station_id);
+    for (const c of q.categories ?? []) params.append("category", c);
+    for (const key of ["subject", "track_id", "zone_id", "action", "camera_id", "station_id"] as const) {
+      const v = q[key];
+      if (v) params.set(key, v); // sent as typed; "" means no filter
+    }
     const qs = params.toString();
     return get<EventRow[]>(`/events${qs ? `?${qs}` : ""}`);
   },
