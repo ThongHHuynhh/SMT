@@ -420,3 +420,12 @@ def test_waiting_pictures_go_out_oldest_trigger_first_and_overflow_drops_the_new
     queued = [c.trigger.ts for c in ctx.state.ready]
     assert out["crops"].items[0].trigger.ts == 0.8  # promised ones kept, in turn
     assert len(queued) == 31 and queued[0] == 0.85 and queued[-1] == pytest.approx(1.29)
+
+
+def test_run_timeline_events_carry_the_question_and_answer():
+    yes, failed = check([answer("Yes."), answer("", error="no reply within 60 s")], {})
+    summary = summarize(yes)
+    assert (summary["question"], summary["answer"], summary["verification"]) == (
+        "q?", "Yes.", "verified")
+    assert summarize(failed)["error"] == "no reply within 60 s"
+    assert "question" not in summarize(zone_event(1.0))  # other events unchanged

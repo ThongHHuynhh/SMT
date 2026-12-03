@@ -51,7 +51,8 @@ type Tick = { ts: number;                                       // seconds from 
 
 Output summaries in `Tick.outputs` (by port type):
 `clip` → `{frames, t_start, t_end, width, height}`; `signal` → `{value, score}`;
-`events` → `[{category, ts, score, observed_action, expected_action, subject, track_id, zone_id}]`;
+`events` → `[{category, ts, score, observed_action, expected_action, subject, track_id, zone_id}]`
+(state checks also carry `verification`, `question`, `answer`, `error`);
 `embedding` → `{dim, encoder}`; `action_scores` → `{label, unknown, top: [{step_id, score}]}`;
 `points` → `{frames, points, subjects, tracks}` (counts and the subjects and track ids seen);
 `count` → `{value, groups, window_s}`;

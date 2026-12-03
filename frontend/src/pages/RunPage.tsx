@@ -63,7 +63,8 @@ function laneSpec(lane: Lane, duration: number): LaneSpec {
             const x = timeToX(e.ts, duration, w);
             return (
               <g key={i}>
-                <title>{`${e.category} @ ${e.ts.toFixed(2)}s${e.score !== null ? ` · score ${e.score.toFixed(3)}` : ""}`}</title>
+                <title>{`${e.category} @ ${e.ts.toFixed(2)}s${e.score !== null ? ` · score ${e.score.toFixed(3)}` : ""}${e.detail ? `
+${e.detail}` : ""}`}</title>
                 <path d={`M${x} ${h / 2 - 6} L${x + 6} ${h / 2} L${x} ${h / 2 + 6} L${x - 6} ${h / 2} Z`} fill={labelColor(e.category)} stroke="var(--panel)" />
               </g>
             );

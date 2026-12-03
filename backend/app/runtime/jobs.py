@@ -110,9 +110,16 @@ Summarizer = Callable[[Any], Any]
 
 
 def _event(e: Event) -> dict[str, Any]:
-    return {"category": e.category.value, "ts": round(e.ts, 3), "score": e.score,
-            "observed_action": e.observed_action, "expected_action": e.expected_action,
-            "subject": e.subject, "track_id": e.track_id, "zone_id": e.zone_id}
+    out = {"category": e.category.value, "ts": round(e.ts, 3), "score": e.score,
+           "observed_action": e.observed_action, "expected_action": e.expected_action,
+           "subject": e.subject, "track_id": e.track_id, "zone_id": e.zone_id}
+    question = e.evidence.get("question")
+    if isinstance(question, str):  # a state check: what was asked and answered, for the timeline
+        error = e.evidence.get("error")
+        out.update({"verification": e.verification.value, "question": question[:500],
+                    "answer": None if error else str(e.evidence.get("answer", ""))[:500],
+                    "error": None if error is None else str(error)[:500]})
+    return out
 
 
 def _points(points: Any) -> list[list[float]] | None:

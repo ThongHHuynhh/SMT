@@ -203,3 +203,12 @@ describe("segments", () => {
     expect(moveEdge(segs, 1, "start", -3, 10)[1]!.start_s).toBe(0);
   });
 });
+
+describe("state check tooltip", () => {
+  it("shows the question and the answer, or why there is none", async () => {
+    const { checkDetail } = await import("./timeline");
+    expect(checkDetail({ question: "Open?", answer: "no", verification: "deviation" })).toBe("Open?\n→ no · deviation");
+    expect(checkDetail({ question: "Open?", error: "timed out" })).toBe("Open?\n→ failed: timed out");
+    expect(checkDetail({ category: "zone_entered" })).toBeUndefined();
+  });
+});

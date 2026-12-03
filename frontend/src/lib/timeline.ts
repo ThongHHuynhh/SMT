@@ -31,7 +31,7 @@ export function formatTime(t: number): string {
 }
 
 export type SignalLane = { kind: "signal"; key: string; points: { ts: number; score: number; value: boolean }[]; max: number };
-export type EventLane = { kind: "events"; key: string; events: { ts: number; category: string; score: number | null }[] };
+export type EventLane = { kind: "events"; key: string; events: { ts: number; category: string; score: number | null; detail?: string }[] };
 export type ActionLane = { kind: "actions"; key: string; segments: { start: number; end: number; label: string; unknown: boolean }[] };
 export type CountLane = { kind: "count"; key: string; points: { ts: number; value: number }[]; max: number };
 export type Lane = SignalLane | EventLane | ActionLane | CountLane;
@@ -67,7 +67,7 @@ export function lanesFromTicks(ticks: Tick[], stride: number, portType: (node: s
           if (!lane) lanes.set(key, (lane = { kind: "events", key, events: [] }));
           for (const e of value) {
             if (isObj(e) && typeof e.category === "string") {
-              lane.events.push({ ts: typeof e.ts === "number" ? e.ts : tick.ts, category: e.category, score: typeof e.score === "number" ? e.score : null });
+              lane.events.push({ ts: typeof e.ts === "number" ? e.ts : tick.ts, category: e.category, score: typeof e.score === "number" ? e.score : null, detail: checkDetail(e) });
             }
           }
         } else if (type === "count" && isObj(value) && typeof value.value === "number") {
@@ -100,4 +100,12 @@ export function labelColor(label: string, unknown = false): string {
   let h = 7;
   for (const ch of label) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return `hsl(${h % 360} 60% 52%)`;
+}
+
+/** A state check's question and answer (or failure) for the event tooltip. */
+export function checkDetail(e: Record<string, unknown>): string | undefined {
+  if (typeof e.question !== "string") return undefined;
+  const reply = typeof e.error === "string" ? `failed: ${e.error}` : `${String(e.answer ?? "")} · ${String(e.verification ?? "")}`;
+  return `${e.question}
+→ ${reply}`;
 }
