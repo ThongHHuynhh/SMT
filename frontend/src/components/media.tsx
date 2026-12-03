@@ -1,5 +1,6 @@
 // Video player slot and a time-aligned timeline with lanes and a playhead.
 import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { boxFrameAt, drawBoxes, labelColors, type BoxTrack } from "../lib/boxes";
 import { containRect, drawPose, frameAt, type PoseTrack } from "../lib/pose";
 import { labelColor } from "../lib/timeline";
 import { occupiedAt, type ZoneDef } from "../lib/zones";
@@ -88,7 +89,9 @@ export function useNaturalSize(media: MediaRef): { w: number; h: number } {
 }
 
 /** Skeletons of the tracked frame nearest to `time`, drawn over the video picture. */
-export function PoseOverlay({ videoRef, tracks, time }: { videoRef: MediaRef; tracks: PoseTrack[]; time: number }) {
+export function PoseOverlay({ videoRef, tracks, time, boxes = [] }: {
+  videoRef: MediaRef; tracks: PoseTrack[]; time: number; boxes?: BoxTrack[];
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const videoSize = useNaturalSize(videoRef);
@@ -113,7 +116,12 @@ export function PoseOverlay({ videoRef, tracks, time }: { videoRef: MediaRef; tr
       const frame = frameAt(track.frames, time, track.gap * 1.5);
       if (frame) drawPose(ctx, frame, rect, dpr);
     }
-  }, [tracks, time, size, videoSize]);
+    const colors = labelColors(boxes);
+    for (const track of boxes) {
+      const frame = boxFrameAt(track, time);
+      if (frame) drawBoxes(ctx, frame, rect, dpr, colors);
+    }
+  }, [tracks, boxes, time, size, videoSize]);
   return <canvas ref={canvas} className="pointer-events-none absolute inset-0 h-full w-full" data-testid="pose-overlay" />;
 }
 

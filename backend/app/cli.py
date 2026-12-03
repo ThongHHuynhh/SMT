@@ -8,6 +8,7 @@ from typing import Any
 
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app.cli_assist import add_assist_commands
+from app.cli_detect import add_detect_commands
 from app.cli_learning import add_learning_commands
 from app.core.settings import Settings, get_settings
 from app.learning.prototypes import PrototypeError, check_prototypes
@@ -171,6 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
                            help="confirm the server and every vi run are stopped")
     downgrade.set_defaults(func=cmd_db_downgrade)
     add_learning_commands(sub)
+    add_detect_commands(sub)
     add_assist_commands(sub)
     return parser
 

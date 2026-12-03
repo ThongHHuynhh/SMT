@@ -31,6 +31,7 @@ from app.platform.types import (
     ActionScores,
     Clip,
     Count,
+    Detections,
     Embedding,
     Event,
     Points,
@@ -85,15 +86,17 @@ class RunError(ValueError):
 
 
 MAX_TICKS = 20_000  # per run; keeps the timeline small enough to hold and serve
-# Pose keypoints are kept for every tracked frame (for the overlay): 30 min at 10 fps.
+# Pose keypoints and object boxes are kept for every frame looked at (for the overlay):
+# 30 min at 10 fps.
 MAX_POSE_FRAMES = 18_000
+_OVERLAY_PORTS = (PortType.POSE, PortType.DETECTIONS)
 
 
 def pose_frames(compiled: CompiledGraph, duration_s: float, video_fps: float) -> int:
-    """Most frames the graph's pose nodes can track over the video."""
+    """Most frames the graph's pose and detector nodes can look at over the video."""
     total = 0
     for node in compiled.nodes:
-        if any(port.type == PortType.POSE for port in node.spec.outputs):
+        if any(port.type in _OVERLAY_PORTS for port in node.spec.outputs):
             fps = getattr(node.params, "fps", None)
             total += math.ceil(duration_s * (min(fps, video_fps) if fps else video_fps))
     return total
@@ -126,6 +129,19 @@ def _poses(p: Poses) -> dict[str, Any]:
         for f in p.frames]}
 
 
+def _box(value: float) -> float:
+    return round(float(value), 4) if math.isfinite(value) else 0.0
+
+
+def _detections(d: Detections) -> dict[str, Any]:
+    """Every frame looked at with its boxes, so the UI can draw them over the video."""
+    return {"model": d.model_id, "frames": [
+        {"ts": round(f.ts, 3), "boxes": [
+            {"label": b.label, "score": None if b.score is None else round(b.score, 3),
+             "box": [_box(v) for v in b.box]} for b in f.boxes]}
+        for f in d.frames]}
+
+
 # Payload type -> JSON summary for the timeline. Nodes with new payload types add entries.
 SUMMARIZERS: dict[type, Summarizer] = {
     Clip: lambda c: {"frames": len(c), "t_start": round(c.t_start, 3), "t_end": round(c.t_end, 3),
@@ -134,6 +150,7 @@ SUMMARIZERS: dict[type, Summarizer] = {
     Event: _event,
     Embedding: lambda e: {"dim": int(e.vector.shape[0]), "encoder": e.encoder_id},
     Poses: _poses,
+    Detections: _detections,
     Count: lambda c: {"value": c.value, "groups": c.groups, "window_s": c.window_s},
     Points: lambda p: {"frames": len(p.frames), "points": sum(len(f.points) for f in p.frames),
                        "subjects": sorted({pt.subject for f in p.frames for pt in f.points}),
@@ -211,8 +228,8 @@ class RunManager:
             raise RunError(f"{video.duration_s:.0f}s at stride {request.stride_s}s is more than "
                            f"{MAX_TICKS} ticks; raise stride_s")
         if pose_frames(compiled, video.duration_s, video.fps) > MAX_POSE_FRAMES:
-            raise RunError(f"{video.duration_s:.0f}s of pose tracking is more than "
-                           f"{MAX_POSE_FRAMES} frames; lower the pose node's fps")
+            raise RunError(f"{video.duration_s:.0f}s of pose tracking and object finding is "
+                           f"more than {MAX_POSE_FRAMES} frames; lower the nodes' fps")
         run = Run(id=uuid.uuid4().hex[:12], status=RunStatus.QUEUED,
                   created_at=datetime.now(UTC), **request.model_dump())
         self._save(run)

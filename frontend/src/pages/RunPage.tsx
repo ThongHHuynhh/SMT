@@ -5,6 +5,7 @@ import { useCatalog } from "../catalog";
 import { PoseOverlay, Timeline, useVideoTime, VideoSlot, ZonesOverlay, type LaneSpec } from "../components/media";
 import { Button, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
+import { boxTracks, fpsGaps } from "../lib/boxes";
 import { COLORS, handRuns, poseTracks, type PoseTrack } from "../lib/pose";
 import { labelColor, lanesFromTicks, timeToX, type Lane } from "../lib/timeline";
 import { zoneOccupancy, zonesFromGraph } from "../lib/zones";
@@ -282,7 +283,8 @@ export function RunPage() {
   const zones = useMemo(() => (run ? zonesFromGraph(run.graph) : []), [run]);
   // A zone still occupied at the last processed tick is shown up to that tick, not beyond.
   const occupancy = useMemo(() => zoneOccupancy(run?.ticks ?? [], run?.ticks?.at(-1)?.ts ?? 0), [run]);
-  const hasOverlay = tracks.length > 0 || zones.length > 0;
+  const boxes = useMemo(() => (run?.ticks ? boxTracks(run.ticks, portType, fpsGaps(run.graph, byType)) : []), [run, portType, byType]);
+  const hasOverlay = tracks.length > 0 || zones.length > 0 || boxes.length > 0;
 
   const lanes = useMemo<LaneSpec[]>(() => {
     const out: LaneSpec[] = [];
@@ -347,14 +349,14 @@ export function RunPage() {
             overlay={showOverlay && hasOverlay ? (
               <>
                 {zones.length > 0 && <ZonesOverlay videoRef={videoRef} zones={zones} occupancy={occupancy} time={time} />}
-                {tracks.length > 0 && <PoseOverlay videoRef={videoRef} tracks={tracks} time={time} />}
+                {(tracks.length > 0 || boxes.length > 0) && <PoseOverlay videoRef={videoRef} tracks={tracks} boxes={boxes} time={time} />}
               </>
             ) : null} />
           <div className="flex h-7 shrink-0 items-center gap-3" data-testid="run-progress">
             <div className="h-2 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
               <div className={`h-full transition-[width] ${run?.status === "failed" ? "bg-danger" : "bg-accent"}`} style={{ width: `${progress * 100}%` }} />
             </div>
-            <span className={hasOverlay ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw zones, hands and body over the video" /></span>
+            <span className={hasOverlay ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw zones, hands, body and objects over the video" /></span>
             <span className={`w-64 truncate text-xs ${run?.status === "failed" ? "text-danger" : "text-muted"}`} title={run?.summary ? JSON.stringify(run.summary, null, 1) : runText}>{runText || "No run"}</span>
           </div>
           <Timeline duration={duration} time={time} onSeek={seek} lanes={lanes} empty={run ? "No drawable outputs" : "Start or pick a run"} />

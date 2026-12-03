@@ -131,6 +131,26 @@ detector, GPU; lightweight, balanced or performance). Model files download on fi
 Run the example graph `pose-rtmw` or `pose-mediapipe` on a video in the Run page: the
 skeleton is drawn over the video (Pose toggle) and a lane shows hands seen per frame.
 
+## Find objects by name
+
+Needs the ml extra once: `uv sync --extra ml`.
+
+The Find objects node (`inference.detect`) returns boxes for the object names typed in
+Prompts (e.g. `glasses`, `glasses case`), from the model in its Model setting: OWLv2 base
+(default), Grounding DINO tiny or Florence-2 base. Weights download on first use from Hugging
+Face at pinned revisions. Points from objects (`select.detection_points`) turns boxes into
+tracked points with subject `object:<name>`, so the zone, counter and timer nodes work on
+objects as they do on hands. Example graph `desk-objects` counts glasses put in the spot; the
+Run page draws the boxes over the video.
+
+Compare the detectors on your own frames:
+
+```
+uv run vi bench-detect template --video <file or video id> --prompts glasses "glasses case" --out labels.csv
+# fill the present column with 1 or 0 (frames are saved next to the CSV)
+uv run vi bench-detect run --labels labels.csv --out report.json
+```
+
 ## Settings
 
 Environment variables, or a `.env` file in the working folder.

@@ -5,6 +5,7 @@ import { useCatalog } from "../catalog";
 import { PoseOverlay, ZonesOverlay } from "../components/media";
 import { Button, Empty, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
+import { boxTracks, fpsGaps } from "../lib/boxes";
 import { poseTracks } from "../lib/pose";
 import { staysOccupancy, zonesFromGraph } from "../lib/zones";
 
@@ -161,10 +162,16 @@ export function LivePage() {
   const typeOfNode = useMemo(() => new Map(deployment?.graph.nodes.map((n) => [n.id, n.type]) ?? []), [deployment]);
   const portType = useCallback((node: string, port: string) => byType.get(typeOfNode.get(node) ?? "")?.outputs.find((p) => p.name === port)?.type ?? null, [byType, typeOfNode]);
   const tracks = useMemo(() => poseTracks(ticks.slice(-4), portType), [ticks, portType]);
+  // Boxes come at the detector's own rate (down to one per 5 s): use the last 12 s of ticks.
+  const boxes = useMemo(() => {
+    const since = (ticks.at(-1)?.ts ?? 0) - 12;
+    return boxTracks(ticks.filter((t) => t.ts >= since), portType, fpsGaps(deployment?.graph, byType));
+  }, [ticks, portType, deployment, byType]);
   const zones = useMemo(() => (deployment ? zonesFromGraph(deployment.graph) : []), [deployment]);
   const occupancy = useMemo(() => staysOccupancy(stays), [stays]);
   const counts = useMemo(() => latestCounts(ticks, (n, p) => portType(n, p) === "count"), [ticks, portType]);
-  const poseTime = tracks[0]?.frames.at(-1)?.ts ?? 0;
+  // Overlay clock: the newest frame of any pose or box track (each track holds its own frames).
+  const poseTime = Math.max(0, ...[...tracks, ...boxes].map((t) => t.frames.at(-1)?.ts ?? 0));
   const lastTs = ticks.at(-1)?.ts ?? 0; // open stays started at or before the newest tick
   const camera = status?.camera;
   const failing = Object.entries(status?.failing_nodes ?? {});
@@ -227,12 +234,12 @@ export function LivePage() {
             {running && frameUrl && showOverlay && (
               <>
                 {zones.length > 0 && <ZonesOverlay videoRef={imgRef} zones={zones} occupancy={occupancy} time={lastTs} />}
-                {tracks.length > 0 && <PoseOverlay videoRef={imgRef} tracks={tracks} time={poseTime} />}
+                {(tracks.length > 0 || boxes.length > 0) && <PoseOverlay videoRef={imgRef} tracks={tracks} boxes={boxes} time={poseTime} />}
               </>
             )}
           </div>
           <div className="flex h-7 shrink-0 items-center gap-3">
-            <span className={zones.length || tracks.length ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw zones, hands and body over the camera" /></span>
+            <span className={zones.length || tracks.length || boxes.length ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw zones, hands, body and objects over the camera" /></span>
           </div>
           <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-line bg-panel" data-testid="live-events">
             <div className="flex h-8 shrink-0 items-center border-b border-line px-3 text-xs font-medium">Recent events</div>

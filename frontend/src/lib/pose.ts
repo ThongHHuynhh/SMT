@@ -44,7 +44,7 @@ export function poseTracks(ticks: Tick[], portType: (node: string, port: string)
 }
 
 /** The frame nearest to `t`, or null when none is within `maxGap` seconds. */
-export function frameAt(frames: PoseFrame[], t: number, maxGap: number): PoseFrame | null {
+export function frameAt<F extends { ts: number }>(frames: F[], t: number, maxGap: number): F | null {
   let lo = 0;
   let hi = frames.length - 1;
   while (lo < hi) {
@@ -52,7 +52,7 @@ export function frameAt(frames: PoseFrame[], t: number, maxGap: number): PoseFra
     if (frames[mid]!.ts < t) lo = mid + 1;
     else hi = mid;
   }
-  let best: PoseFrame | null = null;
+  let best: F | null = null;
   for (const i of [lo - 1, lo]) {
     const f = frames[i];
     if (f && Math.abs(f.ts - t) <= maxGap && (!best || Math.abs(f.ts - t) < Math.abs(best.ts - t))) best = f;
@@ -61,7 +61,7 @@ export function frameAt(frames: PoseFrame[], t: number, maxGap: number): PoseFra
 }
 
 /** Typical gap between tracked frames; frames further than ~1.5 gaps from the playhead are stale. */
-export function trackGap(frames: PoseFrame[]): number {
+export function trackGap(frames: { ts: number }[]): number {
   const gaps: number[] = [];
   for (let i = 1; i < frames.length; i++) gaps.push(frames[i]!.ts - frames[i - 1]!.ts);
   gaps.sort((a, b) => a - b);

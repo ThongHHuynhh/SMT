@@ -19,7 +19,8 @@ from app.platform.registry import default_registry
 from app.platform.types import Clip
 
 REPO = Path(__file__).resolve().parents[3]
-BLOCKS = {"inference.pose": "pose", "inference.video_embed": "video_embed"}
+BLOCKS = {"inference.pose": "pose", "inference.video_embed": "video_embed",
+          "inference.detect": "detect"}
 DEPRECATED = ["model.rtmw", "model.mediapipe_pose", "model.vjepa2", "model.color_motion_baseline"]
 
 

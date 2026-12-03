@@ -22,6 +22,7 @@ class PortType(StrEnum):
     POSE = "pose"
     POINTS = "points"
     COUNT = "count"
+    DETECTIONS = "detections"
     ANY = "any"
 
 
@@ -34,6 +35,7 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
     PortType.POSE: "Body and hand keypoints of each person, for sampled frames of one clip.",
     PortType.POINTS: "Named, tracked points (e.g. a person's left hand) for sampled frames.",
     PortType.COUNT: "A running count of matching events, optionally per zone, subject or track.",
+    PortType.DETECTIONS: "Boxes of named objects (label, score, box) for sampled frames.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -181,6 +183,36 @@ class Points:
 
     camera_id: str
     frames: tuple[PointFrame, ...]
+
+
+Box = tuple[float, float, float, float]  # x0, y0, x1, y1 as shares of the camera frame
+
+
+@dataclass(frozen=True, slots=True)
+class Detection:
+    """One object found in one frame. ``score`` is None for models that give none."""
+
+    label: str  # the prompt it matched, e.g. "glasses"
+    score: float | None
+    box: Box
+
+
+@dataclass(frozen=True, slots=True)
+class DetectionFrame:
+    ts: float
+    boxes: tuple[Detection, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Detections:
+    """Boxes for the frames a detector sampled from one clip, oldest first.
+
+    Empty ``frames`` means no new frame was due this tick.
+    """
+
+    camera_id: str
+    model_id: str
+    frames: tuple[DetectionFrame, ...]
 
 
 @dataclass(frozen=True, slots=True)
