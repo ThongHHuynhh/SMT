@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "name": "Desk station, objects + state check (G5c)",
+  "nodes": [
+    {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 1.0, "sample_fps": null, "min_coverage": 0.5}, "position": {"x": 0, "y": 0}},
+    {"id": "detect", "type": "inference.detect", "params": {"model": "owlv2", "prompts": ["glasses"], "fps": 2, "device": "auto"}, "position": {"x": 240, "y": 0}},
+    {"id": "points", "type": "select.detection_points", "params": {"labels": ["glasses"], "anchor": "centre"}, "position": {"x": 480, "y": 0}},
+    {"id": "zones", "type": "logic.zones", "params": {"zones": [{"id": "spot", "polygon": [[0.45, 0.62], [0.72, 0.62], [0.72, 0.97], [0.45, 0.97]]}], "subject": "object:glasses"}, "position": {"x": 720, "y": 0}},
+    {"id": "placements", "type": "logic.counter", "params": {"where": {"categories": ["zone_entered"], "zone_id": "spot"}, "min_gap_s": 1.0, "name": "glasses_placed"}, "position": {"x": 960, "y": -120}},
+    {"id": "cycle", "type": "logic.timer", "params": {"start": {"categories": ["zone_entered"], "zone_id": "spot"}, "end": {"categories": ["zone_entered"], "zone_id": "spot"}, "pair": "any", "max_s": 600, "name": "cycle"}, "position": {"x": 960, "y": 120}},
+    {"id": "picture", "type": "select.event_crops", "params": {"where": {"categories": ["zone_entered"], "zone_id": "spot"}, "delay_s": 1.0, "x": 0.3, "y": 0.45, "width": 0.6, "height": 0.55}, "position": {"x": 960, "y": 280}},
+    {"id": "ask", "type": "inference.ask_image", "params": {"model": "qwen3-vl-2b", "question": "Are there glasses lying on the desk? Answer with one word: yes or no."}, "position": {"x": 1200, "y": 280}},
+    {"id": "check", "type": "logic.answer_events", "params": {"expected": "yes", "name": "glasses_on_desk"}, "position": {"x": 1440, "y": 280}},
+    {"id": "all", "type": "logic.merge_events", "position": {"x": 1680, "y": 0}},
+    {"id": "store", "type": "result.event_store", "position": {"x": 1920, "y": 0}}
+  ],
+  "edges": [
+    {"source": "window", "source_port": "clip", "target": "detect", "target_port": "clip"},
+    {"source": "detect", "source_port": "detections", "target": "points", "target_port": "detections"},
+    {"source": "points", "source_port": "points", "target": "zones", "target_port": "points"},
+    {"source": "zones", "source_port": "events", "target": "placements", "target_port": "events"},
+    {"source": "zones", "source_port": "events", "target": "cycle", "target_port": "events"},
+    {"source": "zones", "source_port": "events", "target": "all", "target_port": "a"},
+    {"source": "cycle", "source_port": "events", "target": "all", "target_port": "b"},
+    {"source": "placements", "source_port": "events", "target": "all", "target_port": "c"},
+    {"source": "all", "source_port": "events", "target": "store", "target_port": "events"},
+    {"source": "zones", "source_port": "events", "target": "picture", "target_port": "events"},
+    {"source": "window", "source_port": "clip", "target": "picture", "target_port": "clip"},
+    {"source": "picture", "source_port": "crops", "target": "ask", "target_port": "crops"},
+    {"source": "ask", "source_port": "answers", "target": "check", "target_port": "answers"},
+    {"source": "check", "source_port": "events", "target": "all", "target_port": "d"}
+  ]
+}

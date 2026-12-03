@@ -96,7 +96,7 @@ export function EventsPage() {
                 <td className="truncate px-2" title={[e.observed_action && `observed ${e.observed_action}`, e.expected_action && `expected ${e.expected_action}`].filter(Boolean).join(" · ")}>
                   {e.observed_action || e.expected_action ? `${e.observed_action ?? "–"} / ${e.expected_action ?? "–"}` : "–"}
                 </td>
-                <td className="truncate px-2">{e.verification}</td>
+                <td className="truncate px-2" title={answerTip(e.evidence)}>{verificationText(e.verification, e.evidence)}</td>
               </tr>
             ))}
           </tbody>
@@ -105,4 +105,18 @@ export function EventsPage() {
       <StatusLine text={status.text} tone={status.tone} />
     </>
   );
+}
+
+/** A state check shows what the answer was read as; its question and answer are the tooltip. */
+function verificationText(verification: string, evidence: Record<string, unknown>): string {
+  const readAs = evidence.read_as;
+  if (readAs === undefined || readAs === null || typeof readAs === "object") return verification;
+  return verification === "not_applicable" ? String(readAs) : `${String(readAs)} · ${verification}`;
+}
+
+function answerTip(evidence: Record<string, unknown>): string | undefined {
+  if (typeof evidence.question !== "string") return undefined;
+  const reply = typeof evidence.error === "string" ? `failed: ${evidence.error}` : String(evidence.answer ?? "");
+  return `${evidence.question}
+→ ${reply}`;
 }

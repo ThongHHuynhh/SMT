@@ -29,8 +29,10 @@ from app.platform.graph import CompiledGraph, GraphSpec, compile_graph
 from app.platform.registry import Registry
 from app.platform.types import (
     ActionScores,
+    Answer,
     Clip,
     Count,
+    Crops,
     Detections,
     Embedding,
     Event,
@@ -142,6 +144,13 @@ def _detections(d: Detections) -> dict[str, Any]:
         for f in d.frames]}
 
 
+def _answer(a: Answer) -> dict[str, Any]:
+    return {"question": a.question, "text": a.text[:500], "error": a.error,
+            "model": a.model_id, "trigger_ts": round(a.trigger.ts, 3),
+            "frame_ts": round(a.frame_ts, 3),
+            "latency_s": None if a.latency_s is None else round(a.latency_s, 3)}
+
+
 # Payload type -> JSON summary for the timeline. Nodes with new payload types add entries.
 SUMMARIZERS: dict[type, Summarizer] = {
     Clip: lambda c: {"frames": len(c), "t_start": round(c.t_start, 3), "t_end": round(c.t_end, 3),
@@ -151,6 +160,12 @@ SUMMARIZERS: dict[type, Summarizer] = {
     Embedding: lambda e: {"dim": int(e.vector.shape[0]), "encoder": e.encoder_id},
     Poses: _poses,
     Detections: _detections,
+    Crops: lambda c: {"items": [{"trigger": i.trigger.category.value,
+                                 "trigger_ts": round(i.trigger.ts, 3),
+                                 "frame_ts": round(i.frame_ts, 3),
+                                 "width": int(i.image.shape[1]),
+                                 "height": int(i.image.shape[0])} for i in c.items]},
+    Answer: _answer,
     Count: lambda c: {"value": c.value, "groups": c.groups, "window_s": c.window_s},
     Points: lambda p: {"frames": len(p.frames), "points": sum(len(f.points) for f in p.frames),
                        "subjects": sorted({pt.subject for f in p.frames for pt in f.points}),

@@ -60,13 +60,15 @@ Output summaries in `Tick.outputs` (by port type):
 points, hands: 21 points; left/right are the person's own sides).
 `detections` → `{model, frames: [{ts, boxes: [{label, score, box}]}]}` where `box` is
 `[x0, y0, x1, y1]` as shares of the camera frame and `score` is `null` for models without scores.
+`crops` → `{items: [{trigger, trigger_ts, frame_ts, width, height}]}` (trigger = event category);
+`answers` → `[{question, text, error, model, trigger_ts, frame_ts, latency_s}]`.
 
 ## Endpoints
 
 | Method | Path | Body / query | Returns | Status |
 |---|---|---|---|---|
 | GET | `/nodes` | | `{stages, port_types, nodes: NodeType[]}` | live |
-| GET | `/models` | | `{functions: {pose: Model[], video_embed: Model[], detect: Model[]}}`; Model = id, function, title, licence, source, extra, installed, notes, settings | M0 |
+| GET | `/models` | | `{functions: {pose: Model[], video_embed: Model[], detect: Model[], ask_image: Model[]}}`; Model = id, function, title, licence, source, extra, installed, notes, settings | M0 |
 | POST | `/graphs/validate` | `Graph` | `{valid, issues: Issue[], hash}` | live |
 | GET | `/graphs` | | `{name, title, updated_at}[]` | A2 |
 | GET | `/graphs/{name}` | | `Graph` | A2 |

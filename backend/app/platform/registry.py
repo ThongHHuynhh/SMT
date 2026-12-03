@@ -44,7 +44,7 @@ StateFactory = Callable[[Any], Any]
 FailureHandler = Callable[[NodeContext, dict[str, Any], Any, str], dict[str, Any]]
 
 # Outputs an async node may have: lists, so results of several jobs finished by one tick join.
-ASYNC_OUTPUT_TYPES = frozenset({PortType.EVENTS})
+ASYNC_OUTPUT_TYPES = frozenset({PortType.EVENTS, PortType.ANSWERS})
 
 
 def valid_timeout(value: object) -> bool:

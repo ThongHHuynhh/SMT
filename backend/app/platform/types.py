@@ -23,6 +23,8 @@ class PortType(StrEnum):
     POINTS = "points"
     COUNT = "count"
     DETECTIONS = "detections"
+    CROPS = "crops"
+    ANSWERS = "answers"
     ANY = "any"
 
 
@@ -36,6 +38,8 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
     PortType.POINTS: "Named, tracked points (e.g. a person's left hand) for sampled frames.",
     PortType.COUNT: "A running count of matching events, optionally per zone, subject or track.",
     PortType.DETECTIONS: "Boxes of named objects (label, score, box) for sampled frames.",
+    PortType.CROPS: "Pictures cut from the camera when an event happened, one per event.",
+    PortType.ANSWERS: "Answers of a vision model to a question about pictures, one each.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -216,6 +220,39 @@ class Detections:
 
 
 @dataclass(frozen=True, slots=True)
+class Crop:
+    """A picture of part of the camera frame taken because of ``trigger``.
+
+    ``frame_ts`` is when the picture was taken (the trigger time plus a set delay, or the
+    nearest frame still at hand); ``region`` is the part of the camera frame it shows.
+    """
+
+    trigger: "Event"
+    frame_ts: float
+    image: np.ndarray  # H x W x 3, uint8, BGR
+    region: Region
+
+
+@dataclass(frozen=True, slots=True)
+class Crops:
+    camera_id: str
+    items: tuple[Crop, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """What a vision model said about one crop, or why it said nothing (``error``)."""
+
+    trigger: "Event"
+    frame_ts: float
+    question: str
+    text: str
+    model_id: str
+    latency_s: float | None
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Count:
     """How many matching events so far (or in the last ``window_s`` seconds) at ``ts``."""
 
@@ -272,6 +309,8 @@ class EventCategory(StrEnum):
     IDLE_STARTED = "idle_started"
     IDLE_ENDED = "idle_ended"
     DURATION_MEASURED = "duration_measured"  # seconds between two events, in evidence
+    STATE_CHECKED = "state_checked"  # a vision model answered a yes/no question
+    STATE_CHECK_FAILED = "state_check_failed"  # the question got no answer (error, timeout)
 
 
 class VerificationStatus(StrEnum):

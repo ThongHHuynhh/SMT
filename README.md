@@ -151,6 +151,18 @@ uv run vi bench-detect template --video <file or video id> --prompts glasses "gl
 uv run vi bench-detect run --labels labels.csv --out report.json
 ```
 
+## Ask about a picture
+
+Picture at event (`select.event_crops`) takes a picture when an event happens (e.g. 1 s after
+glasses enter the spot); Ask about picture (`inference.ask_image`) asks a vision model any
+question about it in the background; Check answers (`logic.answer_events`) reads the answer as
+yes/no, a number, one of a list or free text and stores a `state_checked` event. Example graph
+`desk-check`. Models: Qwen3-VL 2B in this process (needs `uv sync --extra ml`, about 4.4 GB GPU
+memory) or Qwen3-VL 2B via Ollama (`ollama pull qwen3-vl:2b`; server address `VI_VLM_URL`).
+
+To count products over a shift, use a counter on the object or zone events and a metric;
+ask the vision model about what one picture shows.
+
 ## Settings
 
 Environment variables, or a `.env` file in the working folder.
@@ -161,6 +173,7 @@ Environment variables, or a `.env` file in the working folder.
 | `VI_DATA_DIR` | `data` | Runtime data: database, deployments |
 | `VI_DATABASE_URL` | SQLite in `VI_DATA_DIR` | SQLAlchemy URL |
 | `VI_STATION_ID` | `station-1` | Station name written on every event |
+| `VI_VLM_URL` | `http://127.0.0.1:11434/v1` | OpenAI-compatible server for the "via Ollama" vision models |
 
 ## Docker
 

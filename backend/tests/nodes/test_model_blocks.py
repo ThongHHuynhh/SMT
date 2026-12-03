@@ -20,7 +20,7 @@ from app.platform.types import Clip
 
 REPO = Path(__file__).resolve().parents[3]
 BLOCKS = {"inference.pose": "pose", "inference.video_embed": "video_embed",
-          "inference.detect": "detect"}
+          "inference.detect": "detect", "inference.ask_image": "ask_image"}
 DEPRECATED = ["model.rtmw", "model.mediapipe_pose", "model.vjepa2", "model.color_motion_baseline"]
 
 

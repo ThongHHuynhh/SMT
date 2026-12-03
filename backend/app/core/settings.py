@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # Downloaded model weights; default <data_dir>/models. Process-wide like the
     # Hugging Face cache: model loaders read it from get_settings() (VI_MODEL_DIR).
     model_dir: Path | None = None
+    # OpenAI-compatible server for vision models that run outside this process (the
+    # "via Ollama" choices of Ask about picture). Set by the operator, never by a graph,
+    # so a graph cannot send camera pictures elsewhere (VI_VLM_URL).
+    vlm_url: str = "http://127.0.0.1:11434/v1"
 
     @property
     def models_dir(self) -> Path:

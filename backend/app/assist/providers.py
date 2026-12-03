@@ -13,6 +13,7 @@ Errors are ``ProviderError`` with a message fit for the UI. A key is removed fro
 error and reply text before it leaves the provider. Replies are size-limited.
 """
 
+import base64
 import contextlib
 import json
 import os
@@ -49,6 +50,7 @@ CODEX_OFF = ("shell_tool", "code_mode_host", "apps", "plugins", "browser_use",
 class Message:
     role: Role
     content: str
+    images: tuple[bytes, ...] = ()  # JPEG pictures; only the OpenAI-compatible providers send them
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +82,10 @@ class OpenAICompatible:
         self.timeout_s = timeout_s
         self.transport = transport
 
-    def complete(self, system: str, messages: list[Message]) -> Completion:
+    def complete(self, system: str, messages: list[Message], *, json_mode: bool = True,
+                 max_tokens: int | None = None) -> Completion:
+        """``json_mode`` asks for a JSON reply (graph drafts); off for plain answers.
+        Messages with ``images`` send them as base64 JPEG data URLs."""
         title = TITLES[self.name]
         if not self.model:
             raise ProviderError(f"{title}: set a model name first")
@@ -88,15 +93,18 @@ class OpenAICompatible:
             raise ProviderError(f"{title}: no API key (save one, or set OPENAI_API_KEY)")
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": [{"role": "system", "content": system},
-                         *({"role": m.role, "content": m.content} for m in messages)],
-            "response_format": {"type": "json_object"},
+            "messages": [*([{"role": "system", "content": system}] if system else []),
+                         *({"role": m.role, "content": _content(m)} for m in messages)],
         }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         started = time.monotonic()
         with httpx.Client(timeout=self.timeout_s, transport=self.transport) as client:
             status, raw = self._post(client, body, headers)
-            if status == 400 and b"response_format" in raw:
+            if status == 400 and b"response_format" in raw and "response_format" in body:
                 body.pop("response_format")  # some local servers lack JSON mode
                 status, raw = self._post(client, body, headers)
         if status in (401, 403):
@@ -160,6 +168,7 @@ class AnthropicProvider:
     def complete(self, system: str, messages: list[Message]) -> Completion:
         if not self.model:
             raise ProviderError("Claude API: set a model name first")
+        no_images("Claude API", messages)
         started = time.monotonic()
         # The reply size is bounded by MAX_TOKENS on Anthropic's own endpoint.
         try:
@@ -208,8 +217,24 @@ class AnthropicProvider:
                                       messages=payload)
 
 
+def _content(message: Message) -> str | list[dict[str, Any]]:
+    if not message.images:
+        return message.content
+    return [{"type": "text", "text": message.content},
+            *({"type": "image_url",
+               "image_url": {"url": "data:image/jpeg;base64,"
+                                    + base64.b64encode(image).decode("ascii")}}
+              for image in message.images)]
+
+
+def no_images(title: str, messages: list[Message]) -> None:
+    if any(m.images for m in messages):
+        raise ProviderError(f"{title}: pictures are only sent to OpenAI-compatible servers")
+
+
 def flatten(system: str, messages: list[Message]) -> str:
     """One prompt for single-shot CLIs: instructions, then the conversation so far."""
+    no_images("this provider", messages)
     parts = [system]
     for message in messages:
         label = "Your earlier reply" if message.role == "assistant" else "Request"

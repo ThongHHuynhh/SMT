@@ -1,0 +1,400 @@
+"""Yes/no state checks with a vision model, set up by a question (G5c).
+
+``select.event_crops`` takes a picture when a chosen event happens (optionally a moment
+later, and only part of the frame). ``inference.ask_image`` is the function block that
+asks a vision model a question about each picture; it runs on a background worker, so a
+slow answer never holds up the tick. ``logic.answer_events`` turns each answer into a
+``state_checked`` event (yes, no or unsure against the expected answer) stamped at the
+trigger time, or ``state_check_failed`` when no answer came.
+"""
+
+import logging
+import math
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import cv2
+import numpy as np
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.core.settings import get_settings
+from app.models.cache import cached
+from app.models.catalog import ModelEntry, default_catalog
+from app.models.vlm import OLLAMA_QWEN3_VL_2B, ServerVision, TransformersQwen, VisionModel
+from app.nodes.logic import FILTER_WIDGET, SafeName
+from app.platform.context import NodeContext, NodeSkip
+from app.platform.filters import EventFilter
+from app.platform.registry import AsyncPolicy, Port, Stage, node
+from app.platform.types import (
+    Answer,
+    Clip,
+    Crop,
+    Crops,
+    Event,
+    EventCategory,
+    PortType,
+    Region,
+    VerificationStatus,
+)
+
+log = logging.getLogger(__name__)
+
+MAX_WAITING = 32  # triggers waiting for their delayed frame, per node
+MAX_SEEN = 1024  # trigger ids remembered so a repeated event takes no second picture
+
+
+# --- pictures at events -----------------------------------------------------------------
+
+
+class EventCropsParams(BaseModel):
+    where: EventFilter = Field(default=EventFilter(), json_schema_extra=FILTER_WIDGET,
+                               description="Events that take a picture.")
+    delay_s: float = Field(default=0.5, ge=0, le=10,
+                           description="Seconds after the event to take the picture.")
+    x: float = Field(default=0.0, ge=0, lt=1, description="Left edge, share of width.")
+    y: float = Field(default=0.0, ge=0, lt=1, description="Top edge, share of height.")
+    width: float = Field(default=1.0, gt=0, le=1, description="Share of width.")
+    height: float = Field(default=1.0, gt=0, le=1, description="Share of height.")
+    max_side: int = Field(default=768, ge=64, le=1536,
+                          description="Longest side of the picture in pixels.")
+
+    @model_validator(mode="after")
+    def _inside_frame(self) -> "EventCropsParams":
+        if self.x + self.width > 1 + 1e-9 or self.y + self.height > 1 + 1e-9:
+            raise ValueError("region must lie inside the frame")
+        return self
+
+
+@dataclass(slots=True)
+class EventCropsState:
+    waiting: list[Event] = field(default_factory=list)
+    last_end: float | None = None
+    seen: dict[str, None] = field(default_factory=dict)  # recent trigger ids, oldest first
+    ready: list[Crop] = field(default_factory=list)  # taken, waiting for their turn to go out
+
+
+def cut(clip: Clip, index: int, region: Region, max_side: int) -> tuple[np.ndarray, Region]:
+    """The part of frame ``index`` showing ``region`` of the camera frame, scaled down to
+    ``max_side``; also returns the region actually shown (cut to what the clip holds)."""
+    cx, cy, cw, ch = clip.region
+    x0, y0 = max(region[0], cx), max(region[1], cy)
+    x1, y1 = min(region[0] + region[2], cx + cw), min(region[1] + region[3], cy + ch)
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError("the picture region is outside the part of the frame this clip shows")
+    frame = clip.frames[index]
+    h, w = frame.shape[:2]
+    px0 = min(max(round((x0 - cx) / cw * w), 0), w - 1)
+    py0 = min(max(round((y0 - cy) / ch * h), 0), h - 1)
+    px1 = min(max(round((x1 - cx) / cw * w), px0 + 1), w)
+    py1 = min(max(round((y1 - cy) / ch * h), py0 + 1), h)
+    image = frame[py0:py1, px0:px1]
+    scale = min(1.0, max_side / max(image.shape[:2]))
+    if scale < 1.0:
+        image = cv2.resize(image, (max(1, round(image.shape[1] * scale)),
+                                   max(1, round(image.shape[0] * scale))),
+                           interpolation=cv2.INTER_AREA)
+    shown = (cx + px0 / w * cw, cy + py0 / h * ch, (px1 - px0) / w * cw, (py1 - py0) / h * ch)
+    # An own copy: a view would keep the whole clip alive while the picture waits for the model.
+    return np.array(image, order="C", copy=True), shown
+
+
+@node("select.event_crops", stage=Stage.PREPROCESS, title="Picture at event",
+      params=EventCropsParams, state=lambda params: EventCropsState(),
+      inputs=(Port("events", PortType.EVENTS, required=False,
+                   description="Events that may take a picture."),
+              Port("clip", PortType.CLIP)),
+      outputs=(Port("crops", PortType.CROPS, description=(
+          "One picture per matching event, at most one per tick (others wait their turn), "
+          "so each gets the model's full timeout."),),))
+def event_crops(ctx: NodeContext, inputs: dict, params: EventCropsParams) -> dict:
+    """A picture of the camera (or part of it) when a matching event happens.
+
+    The picture is the first frame at or after the event time plus ``delay_s``; the event
+    waits for later ticks until that frame arrives. When that frame has already left the
+    buffer, the oldest frame at hand is used and its time is kept with the picture. Pictures
+    go out one per tick, oldest trigger first; up to 32 wait their turn, past that the
+    newest are dropped with a warning in the log.
+    """
+    state: EventCropsState = ctx.state
+    clip: Clip = inputs["clip"]
+    if state.last_end is not None and clip.t_end < state.last_end:
+        state.waiting = []  # the source restarted (a looping file, a reconnected camera)
+        state.seen = {}
+        state.ready = []
+    state.last_end = clip.t_end
+    for event in inputs.get("events") or []:
+        if params.where.matches(event) and event.event_id not in state.seen:
+            state.seen[event.event_id] = None  # the same event twice takes one picture
+            state.waiting.append(event)
+    while len(state.seen) > MAX_SEEN:
+        del state.seen[next(iter(state.seen))]
+    if len(state.waiting) > MAX_WAITING:  # the newest go, as for pictures below
+        state.waiting.sort(key=lambda e: e.ts)
+        log.warning("%s: %d events dropped, more than %d were waiting for a picture",
+                    ctx.node_id, len(state.waiting) - MAX_WAITING, MAX_WAITING)
+        state.waiting = state.waiting[:MAX_WAITING]
+    due = [e for e in state.waiting if e.ts + params.delay_s <= clip.t_end]
+    state.waiting = [e for e in state.waiting if e.ts + params.delay_s > clip.t_end]
+    region = (params.x, params.y, params.width, params.height)
+    for event in sorted(due, key=lambda e: e.ts):  # taken now, while the frame is at hand
+        index = int(np.searchsorted(clip.timestamps, event.ts + params.delay_s, side="left"))
+        index = min(index, len(clip) - 1)
+        image, shown = cut(clip, index, region, params.max_side)
+        state.ready.append(Crop(event, float(clip.timestamps[index]), image, shown))
+    state.ready.sort(key=lambda c: c.trigger.ts)  # oldest trigger first, also a late one
+    if len(state.ready) > MAX_WAITING:  # the newest go: the oldest were promised first
+        log.warning("%s: %d pictures dropped, more than %d were waiting to be asked about",
+                    ctx.node_id, len(state.ready) - MAX_WAITING, MAX_WAITING)
+        state.ready = state.ready[:MAX_WAITING]
+    if not state.ready:
+        raise NodeSkip("no picture due")
+    return {"crops": Crops(clip.camera_id, (state.ready.pop(0),))}
+
+
+# --- the vision model block --------------------------------------------------------------
+
+
+class AskImageParams(BaseModel):
+    model: str = default_catalog.model_field(
+        "ask_image", "qwen3-vl-2b", "Vision model that answers the question about each picture.")
+    question: str = Field(
+        default="Are there glasses lying on the desk? Answer with one word: yes or no.",
+        min_length=1, max_length=500,
+        description="Asked about every picture. For a yes/no check, ask for one word.")
+    timeout_s: float = Field(default=60.0, gt=0, le=600, description=(
+        "Give up on a picture after this many seconds (the first one also loads the model). "
+        "Picture at event sends one picture per tick, so each gets this time."))
+    device: Literal["auto", "cuda", "cpu"] = Field(
+        default="auto", description="In-process models only; auto uses the GPU if present.")
+
+    @field_validator("model")
+    @classmethod
+    def _known_model(cls, value: str) -> str:
+        return default_catalog.check("ask_image", value)
+
+    @field_validator("question")
+    @classmethod
+    def _printable(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value or not value.isprintable():
+            raise ValueError("the question must be printable text")
+        return value
+
+
+def _in_process(params: AskImageParams) -> VisionModel:
+    return cached(("vlm", "qwen3-vl-2b", params.device),
+                  lambda: TransformersQwen(device=params.device))
+
+
+def _server(params: AskImageParams) -> VisionModel:
+    return ServerVision(base_url=get_settings().vlm_url, model=OLLAMA_QWEN3_VL_2B)
+
+
+_ASK_MODELS: tuple[tuple[str, str, Callable[[AskImageParams], VisionModel], str, str,
+                         str, tuple[str, ...], str], ...] = (
+    ("qwen3-vl-2b", "Qwen3-VL 2B, in process (Alibaba Qwen)", _in_process, "Apache-2.0",
+     "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct (pinned revision)", "ml",
+     ("torch", "transformers"), "about 4.4 GB GPU memory while loaded"),
+    ("qwen3-vl-2b-ollama", "Qwen3-VL 2B via Ollama (Alibaba Qwen)", _server,
+     "Apache-2.0 (model), MIT (Ollama)",
+     "https://ollama.com/library/qwen3-vl, tag qwen3-vl:2b, at VI_VLM_URL", "", (),
+     "needs Ollama running with `ollama pull qwen3-vl:2b`; loads on demand"),
+)
+for _id, _title, _build, _licence, _source, _extra, _requires, _notes in _ASK_MODELS:
+    default_catalog.register(ModelEntry(
+        id=_id, function="ask_image", title=_title, build=_build, licence=_licence,
+        source=_source, extra=_extra, requires=_requires, notes=_notes,
+        settings=("question", "timeout_s", "device")))
+
+
+def _failed(ctx: NodeContext, inputs: dict, params: AskImageParams, reason: str) -> dict:
+    crops: Crops | None = inputs.get("crops")
+    return {"answers": [Answer(c.trigger, c.frame_ts, params.question, "", params.model, None,
+                               reason) for c in (crops.items if crops else ())]}
+
+
+@node("inference.ask_image", stage=Stage.INFERENCE, title="Ask about picture",
+      params=AskImageParams, inputs=(Port("crops", PortType.CROPS),),
+      outputs=(Port("answers", PortType.ANSWERS,
+                    description="The model's answer per picture, or why there is none."),),
+      asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0, on_failure=_failed))
+def ask_image(ctx: NodeContext, inputs: dict, params: AskImageParams) -> dict:
+    """Asks the chosen vision model the question about each picture, in the background.
+
+    Answers come out in order a few seconds later; a crash, a timeout or a full queue gives
+    an answer with the reason instead. Every model gives the same output, so changing Model
+    keeps wires and settings.
+    """
+    crops: Crops = inputs["crops"]
+    model = default_catalog.get("ask_image", params.model).build(params)
+    answers = []
+    for crop in crops.items:
+        try:  # one failing picture does not lose the answers of the others
+            reply = model.ask(crop.image, params.question, params.timeout_s)
+        except Exception as exc:  # noqa: BLE001 - reported in the answer, never silent
+            log.warning("%s: no answer for the picture at %.2f s: %s", ctx.node_id,
+                        crop.frame_ts, exc)
+            answers.append(Answer(crop.trigger, crop.frame_ts, params.question, "",
+                                  params.model, None, f"{type(exc).__name__}: {exc}"[:500]))
+            continue
+        answers.append(Answer(crop.trigger, crop.frame_ts, params.question, reply.text,
+                              reply.model_id, reply.latency_s))
+    return {"answers": answers}
+
+
+# --- answers to events -------------------------------------------------------------------
+
+YES, NO = frozenset({"yes", "true"}), frozenset({"no", "false"})
+NUMBER_WORDS = {w: i for i, w in enumerate(
+    ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+     "eleven", "twelve"))}
+AnswerKind = Literal["yes_no", "number", "choice", "text"]
+
+
+def yes_no(text: str) -> Literal["yes", "no", "unsure"]:
+    """The answer's first word read as yes or no; anything else is unsure."""
+    words = re.findall(r"[a-z]+", text.lower())
+    if words and words[0] in YES:
+        return "yes"
+    if words and words[0] in NO:
+        return "no"
+    return "unsure"
+
+
+NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|-?\.\d+")
+
+
+def number_in(text: str) -> float | None:
+    """The first number in the answer, in digits ("3", "2.5", "1,000", ".5") or a word up to
+    twelve. A number written another way ("1,5") or too large is None (unsure)."""
+    for token in re.findall(r"[-+]?[\w.,/]*\d[\w.,/]*|[a-z]+", text.lower()):
+        token = token.rstrip(".,")
+        if token in NUMBER_WORDS:
+            return float(NUMBER_WORDS[token])
+        if any(ch.isdigit() for ch in token):  # "1e3", "1/2", "3x" are not read as 1 or 3
+            if not NUMBER.fullmatch(token) or len(token) > 30:
+                return None
+            value = float(token.replace(",", ""))
+            return value if math.isfinite(value) else None
+    return None
+
+
+def choice_in(text: str, choices: list[str]) -> str | None:
+    """The one choice named in the answer (whole words, any case); None for none or several.
+    A choice found only inside a longer one ("blue" in "light blue") does not count."""
+    lowered = text.lower()
+    spans = [(m.start(), m.end(), c) for c in choices
+             for m in re.finditer(rf"(?<![a-z0-9]){re.escape(c.lower())}(?![a-z0-9])", lowered)]
+    named = {c for a, b, c in spans
+             if not any(a2 <= a and b <= b2 and (a2, b2) != (a, b) for a2, b2, _ in spans)}
+    return named.pop() if len(named) == 1 else None
+
+
+class AnswerEventsParams(BaseModel):
+    kind: AnswerKind = Field(default="yes_no", description=(
+        "How to read the answer: yes/no, a number (e.g. how many are in the picture), one of "
+        "Choices, or free text kept as is."))
+    expected: Literal["yes", "no"] = Field(default="yes", description="yes/no: the answer "
+                                                                      "that means all is well.")
+    choices: list[str] = Field(default_factory=list, max_length=16,
+                               description="choice: the answers to look for, e.g. red, blue.")
+    good_choices: list[str] = Field(default_factory=list, max_length=16, description=(
+        "choice: answers that mean all is well. Empty: no check, the choice is recorded."))
+    min_value: float | None = Field(default=None, allow_inf_nan=False,
+                                    description="number: lowest good value.")
+    max_value: float | None = Field(default=None, allow_inf_nan=False,
+                                    description="number: highest good value.")
+    name: SafeName = Field(default="check", description="Action name in its events.")
+
+    @field_validator("choices", "good_choices")
+    @classmethod
+    def _clean(cls, value: list[str]) -> list[str]:
+        cleaned = [" ".join(v.split()) for v in value]
+        if any(not v or len(v) > 60 or not v.isprintable() for v in cleaned):
+            raise ValueError("each choice is 1-60 printable characters")
+        if len({v.lower() for v in cleaned}) != len(cleaned):
+            raise ValueError("choices must be different")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "AnswerEventsParams":
+        if self.kind == "choice" and not self.choices:
+            raise ValueError("kind choice needs at least one choice")
+        lowered = {c.lower() for c in self.choices}
+        if any(c.lower() not in lowered for c in self.good_choices):
+            raise ValueError("good choices must be among the choices")
+        if (self.min_value is not None and self.max_value is not None
+                and self.min_value > self.max_value):
+            raise ValueError("min_value is above max_value")
+        return self
+
+
+def read_answer(text: str, params: AnswerEventsParams
+                ) -> tuple[str | float | None, VerificationStatus, dict[str, Any]]:
+    """(what the answer was read as, verification, extra evidence)."""
+    if params.kind == "yes_no":
+        answer = yes_no(text)
+        if answer == "unsure":
+            return None, VerificationStatus.UNKNOWN, {"expected": params.expected}
+        ok = answer == params.expected
+        return answer, (VerificationStatus.VERIFIED if ok else VerificationStatus.DEVIATION), {
+            "expected": params.expected}
+    if params.kind == "number":
+        number = number_in(text)
+        bounds = {"min_value": params.min_value, "max_value": params.max_value}
+        if number is None:
+            return None, VerificationStatus.UNKNOWN, bounds
+        if params.min_value is None and params.max_value is None:
+            return number, VerificationStatus.NOT_APPLICABLE, {"number": number}
+        ok = ((params.min_value is None or number >= params.min_value)
+              and (params.max_value is None or number <= params.max_value))
+        return number, (VerificationStatus.VERIFIED if ok else VerificationStatus.DEVIATION), {
+            "number": number, **bounds}
+    if params.kind == "choice":
+        choice = choice_in(text, params.choices)
+        if choice is None:
+            return None, VerificationStatus.UNKNOWN, {}
+        if not params.good_choices:
+            return choice, VerificationStatus.NOT_APPLICABLE, {}
+        ok = choice.lower() in {c.lower() for c in params.good_choices}
+        return choice, (VerificationStatus.VERIFIED if ok else VerificationStatus.DEVIATION), {
+            "good_choices": params.good_choices}
+    return text[:500], VerificationStatus.NOT_APPLICABLE, {}
+
+
+@node("logic.answer_events", stage=Stage.LOGIC, title="Check answers",
+      params=AnswerEventsParams, inputs=(Port("answers", PortType.ANSWERS),),
+      outputs=(Port("events", PortType.EVENTS,
+                    description="state_checked per answer; state_check_failed when none."),))
+def answer_events(ctx: NodeContext, inputs: dict, params: AnswerEventsParams) -> dict:
+    """Turns answers into events at the time of the event that took the picture.
+
+    Reads each answer as yes/no, a number, one of a list or free text (Kind). With a check
+    set (expected answer, good range, good choices) ``state_checked`` is verified or a
+    deviation; an answer that cannot be read is unknown. A number is kept in the evidence
+    as ``number``, so a metric can sum or average it. The question, answer, model and
+    timing are in the event's evidence.
+    """
+    events = []
+    for a in inputs.get("answers") or []:
+        t = a.trigger
+        evidence: dict[str, Any] = {"question": a.question, "model": a.model_id,
+                                    "frame_ts": round(a.frame_ts, 3),
+                                    "trigger_event_id": t.event_id,
+                                    "trigger_category": t.category.value}
+        if a.error is not None:
+            category, verification = EventCategory.STATE_CHECK_FAILED, VerificationStatus.UNKNOWN
+            evidence["error"] = a.error[:500]
+        else:
+            read_as, verification, extra = read_answer(a.text, params)
+            category = EventCategory.STATE_CHECKED
+            evidence.update({"answer": a.text[:500], "kind": params.kind, "read_as": read_as,
+                             "latency_s": None if a.latency_s is None
+                             else round(a.latency_s, 3), **extra})
+        events.append(Event(category, t.ts, t.camera_id, verification=verification,
+                            observed_action=params.name, model_version=a.model_id[:64],
+                            evidence=evidence, subject=t.subject, track_id=t.track_id,
+                            zone_id=t.zone_id))
+    return {"events": events}
