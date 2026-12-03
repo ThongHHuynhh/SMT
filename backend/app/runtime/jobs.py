@@ -30,6 +30,7 @@ from app.platform.registry import Registry
 from app.platform.types import (
     ActionScores,
     Answer,
+    BoxEmbeddings,
     Clip,
     Count,
     Crops,
@@ -98,7 +99,8 @@ def pose_frames(compiled: CompiledGraph, duration_s: float, video_fps: float) ->
     """Most frames the graph's pose and detector nodes can look at over the video."""
     total = 0
     for node in compiled.nodes:
-        if any(port.type in _OVERLAY_PORTS for port in node.spec.outputs):
+        reads_frames = any(port.type == PortType.CLIP for port in node.spec.inputs)
+        if reads_frames and any(port.type in _OVERLAY_PORTS for port in node.spec.outputs):
             fps = getattr(node.params, "fps", None)
             total += math.ceil(duration_s * (min(fps, video_fps) if fps else video_fps))
     return total
@@ -166,6 +168,10 @@ SUMMARIZERS: dict[type, Summarizer] = {
                                  "width": int(i.image.shape[1]),
                                  "height": int(i.image.shape[0])} for i in c.items]},
     Answer: _answer,
+    BoxEmbeddings: lambda b: {"model": b.model_id, "frames": len(b.frames),
+                              "boxes": sum(len(f.items) for f in b.frames),
+                              "dim": next((int(i.vector.shape[0]) for f in b.frames
+                                           for i in f.items if i.vector is not None), 0)},
     Count: lambda c: {"value": c.value, "groups": c.groups, "window_s": c.window_s},
     Points: lambda p: {"frames": len(p.frames), "points": sum(len(f.points) for f in p.frames),
                        "subjects": sorted({pt.subject for f in p.frames for pt in f.points}),
@@ -199,9 +205,10 @@ def tick_record(result: TickResult) -> dict[str, Any]:
 
 class RunManager:
     def __init__(self, root: Path, *, videos: VideoLibrary, registry: Registry,
-                 events: EventStore, station_id: str, prototypes_dir: Path | None = None) -> None:
+                 events: EventStore, station_id: str, prototypes_dir: Path | None = None,
+                 examples_dir: Path | None = None) -> None:
         self.root = root
-        self.prototypes_dir = prototypes_dir
+        self.prototypes_dir, self.examples_dir = prototypes_dir, examples_dir
         self.root.mkdir(parents=True, exist_ok=True)
         self.videos, self.registry, self.events = videos, registry, events
         self.station_id = station_id
@@ -302,7 +309,8 @@ class RunManager:
                                  max_frames=10_000)
             mode = ExecutionMode.DEPLOYED if run.store_events else ExecutionMode.PREVIEW
             services = Services(station_id=self.station_id, frames={camera_id: buffer},
-                                events=self.events, prototypes_dir=self.prototypes_dir)
+                                events=self.events, prototypes_dir=self.prototypes_dir,
+                                examples_dir=self.examples_dir)
             engine = Engine(compiled, services, mode)
 
             def on_tick(result: TickResult) -> None:

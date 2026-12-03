@@ -9,6 +9,7 @@ from typing import Any
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app.cli_assist import add_assist_commands
 from app.cli_detect import add_detect_commands
+from app.cli_examples import add_example_commands
 from app.cli_learning import add_learning_commands
 from app.core.settings import Settings, get_settings
 from app.learning.prototypes import PrototypeError, check_prototypes
@@ -77,7 +78,8 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
                          max_frames=args.buffer_frames)
     mode = ExecutionMode.PREVIEW if args.preview else ExecutionMode.DEPLOYED
     services = Services(station_id=settings.station_id, frames={args.camera: buffer},
-                        events=store, prototypes_dir=settings.data_dir / "prototypes")
+                        events=store, prototypes_dir=settings.data_dir / "prototypes",
+                        examples_dir=settings.data_dir / "examples")
     runner_engine = Engine(compiled, services, mode)
 
     def on_tick(result: TickResult) -> None:
@@ -173,6 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
     downgrade.set_defaults(func=cmd_db_downgrade)
     add_learning_commands(sub)
     add_detect_commands(sub)
+    add_example_commands(sub)
     add_assist_commands(sub)
     return parser
 

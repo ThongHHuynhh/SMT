@@ -5,7 +5,7 @@ import { useCatalog } from "../catalog";
 import { PoseOverlay, ZonesOverlay } from "../components/media";
 import { Button, Empty, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
-import { boxTracks, fpsGaps } from "../lib/boxes";
+import { boxTracks, fpsGaps, lastBoxTracks } from "../lib/boxes";
 import { poseTracks } from "../lib/pose";
 import { staysOccupancy, zonesFromGraph } from "../lib/zones";
 
@@ -165,7 +165,7 @@ export function LivePage() {
   // Boxes come at the detector's own rate (down to one per 5 s): use the last 12 s of ticks.
   const boxes = useMemo(() => {
     const since = (ticks.at(-1)?.ts ?? 0) - 12;
-    return boxTracks(ticks.filter((t) => t.ts >= since), portType, fpsGaps(deployment?.graph, byType));
+    return lastBoxTracks(boxTracks(ticks.filter((t) => t.ts >= since), portType, fpsGaps(deployment?.graph, byType)), deployment?.graph);
   }, [ticks, portType, deployment, byType]);
   const zones = useMemo(() => (deployment ? zonesFromGraph(deployment.graph) : []), [deployment]);
   const occupancy = useMemo(() => staysOccupancy(stays), [stays]);

@@ -44,13 +44,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     events = EventStore(engine)
     videos = VideoLibrary(data / "videos", max_bytes=settings.max_upload_mb * 1024**2)
     runs = RunManager(data / "runs", videos=videos, registry=default_registry, events=events,
-                      station_id=settings.station_id, prototypes_dir=data / "prototypes")
+                      station_id=settings.station_id, prototypes_dir=data / "prototypes",
+                      examples_dir=data / "examples")
     deployments = DeploymentStore(settings.deployments_dir, default_registry,
                                   station_id=settings.station_id)
     # Live monitoring belongs to the edge; a cloud-only server has none.
     live = None if settings.role is Role.CLOUD else LiveManager(
         data / "live", deployments=deployments, registry=default_registry, events=events,
-        videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes")
+        videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes",
+        examples_dir=data / "examples")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

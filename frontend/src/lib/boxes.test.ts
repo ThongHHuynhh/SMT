@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Tick } from "../api";
-import { boxFrameAt, boxTracks, fpsGaps, labelColors } from "./boxes";
+import { boxFrameAt, boxTracks, fpsGaps, labelColors, lastBoxTracks } from "./boxes";
 
 const tick = (ts: number, frames: unknown[]): Tick =>
   ({ ts, outputs: { detect: { detections: { model: "owlv2@x", frames } } }, runs: {} }) as unknown as Tick;
@@ -41,5 +41,31 @@ describe("object boxes", () => {
     const byType = new Map([["inference.detect", { params_schema: { properties: { fps: { default: 2 } } } }]]) as never;
     expect(fpsGaps(graph, byType)("detect")).toBe(0.5);
     expect(fpsGaps(graph, byType)("other")).toBe(0);
+  });
+  it("draws only the renamed boxes when a detector feeds Match examples", () => {
+    const t = { ts: 1, runs: {}, outputs: {
+      detect: { detections: { model: "owlv2", frames: [{ ts: 1, boxes: [{ label: "glasses", score: 0.6, box: [0, 0, 0.1, 0.1] }] }] } },
+      match: { detections: { model: "dino", frames: [{ ts: 1, boxes: [{ label: "my-glasses", score: 0.8, box: [0, 0, 0.1, 0.1] }] }] } },
+    } } as unknown as Tick;
+    const types = (_n: string, p: string) => (p === "detections" ? "detections" : null);
+    const edges = [{ source: "detect", source_port: "detections", target: "features", target_port: "detections" },
+      { source: "features", source_port: "vectors", target: "match", target_port: "vectors" }];
+    const graph = { schema_version: 1 as const, name: "g", nodes: [], edges };
+    expect(lastBoxTracks(boxTracks([t], types), graph).map((x) => x.node)).toEqual(["match"]);
+    expect(lastBoxTracks(boxTracks([t], types), { ...graph, edges: [] }).map((x) => x.node)).toEqual(["detect", "match"]);
+  });
+  it("gives renamed boxes the detector's sampling rate", () => {
+    const graph = { schema_version: 1 as const, name: "g", nodes: [
+      { id: "window", type: "input.window", params: {} },
+      { id: "detect", type: "inference.detect", params: { fps: 0.2 } },
+      { id: "features", type: "inference.image_embed", params: {} },
+      { id: "match", type: "logic.match_examples", params: {} }],
+    edges: [{ source: "window", source_port: "clip", target: "detect", target_port: "clip" },
+      { source: "detect", source_port: "detections", target: "features", target_port: "detections" },
+      { source: "window", source_port: "clip", target: "features", target_port: "clip" },
+      { source: "features", source_port: "vectors", target: "match", target_port: "vectors" }] };
+    const gaps = fpsGaps(graph, new Map());
+    expect(gaps("match")).toBe(5);
+    expect(gaps("window")).toBe(0);
   });
 });

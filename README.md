@@ -163,6 +163,21 @@ memory) or Qwen3-VL 2B via Ollama (`ollama pull qwen3-vl:2b`; server address `VI
 To count products over a shift, use a counter on the object or zone events and a metric;
 ask the vision model about what one picture shows.
 
+## This exact item
+
+Box features (`inference.image_embed`, DINOv2) gives each detector box a feature vector;
+Match examples (`logic.match_examples`) renames each box after the most similar item of an
+example set, e.g. `model-a` / `model-b` for two kinds of glasses, or `unknown`. Add a few
+cropped pictures per item:
+
+```
+uv run vi examples add --set glasses --label model-a --image a1.jpg a2.jpg
+uv run vi examples add --set glasses --label model-b --video <file or video id> --ts 12.5 --box 0.4 0.6 0.6 0.8
+uv run vi examples list
+```
+
+Example graph `desk-match` (needs a set `desk` with labels `my-glasses` and `my-phone`).
+
 ## Settings
 
 Environment variables, or a `.env` file in the working folder.

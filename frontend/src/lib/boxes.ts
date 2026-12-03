@@ -44,14 +44,49 @@ export function boxTracks(ticks: Tick[], portType: (node: string, port: string) 
   return [...tracks.values()];
 }
 
-/** Seconds between samples of each node from its `fps` setting (or the setting's default). */
+/** Only the last box output of each chain: a detector whose boxes are renamed downstream
+ * (Match examples) would otherwise draw the same object twice with overlapping labels. */
+export function lastBoxTracks(tracks: BoxTrack[], graph: Graph | undefined): BoxTrack[] {
+  if (!graph) return tracks;
+  const next = new Map<string, string[]>();
+  for (const e of graph.edges) next.set(e.source, [...(next.get(e.source) ?? []), e.target]);
+  const boxNodes = new Set(tracks.map((t) => t.node));
+  const feedsAnother = (start: string): boolean => {
+    const seen = new Set<string>([start]);
+    const todo = [...(next.get(start) ?? [])];
+    while (todo.length) {
+      const n = todo.pop()!;
+      if (seen.has(n)) continue;
+      seen.add(n);
+      if (boxNodes.has(n)) return true;
+      todo.push(...(next.get(n) ?? []));
+    }
+    return false;
+  };
+  return tracks.filter((t) => !feedsAnother(t.node));
+}
+
+/** Seconds between samples of each node from its `fps` setting (or the setting's default);
+ * a node without one (Match examples) takes the slowest rate of the nodes feeding it. */
 export function fpsGaps(graph: Graph | undefined, byType: Map<string, NodeType>): (node: string) => number {
-  const gaps = new Map<string, number>();
+  const own = new Map<string, number>();
   for (const n of graph?.nodes ?? []) {
     const fps = Number(n.params.fps ?? byType.get(n.type)?.params_schema.properties?.fps?.default);
-    if (Number.isFinite(fps) && fps > 0) gaps.set(n.id, 1 / fps);
+    if (Number.isFinite(fps) && fps > 0) own.set(n.id, 1 / fps);
   }
-  return (node) => gaps.get(node) ?? 0;
+  const feeders = new Map<string, string[]>();
+  for (const e of graph?.edges ?? []) feeders.set(e.target, [...(feeders.get(e.target) ?? []), e.source]);
+  const memo = new Map<string, number>();
+  const gap = (node: string, seen: Set<string>): number => {
+    const known = own.get(node) ?? memo.get(node);
+    if (known !== undefined) return known;
+    if (seen.has(node)) return 0;
+    seen.add(node);
+    const value = Math.max(0, ...(feeders.get(node) ?? []).map((f) => gap(f, seen)));
+    memo.set(node, value);
+    return value;
+  };
+  return (node) => gap(node, new Set());
 }
 
 /** Colour of each object name across all tracks, in order of first sight. */

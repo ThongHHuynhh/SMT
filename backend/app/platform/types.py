@@ -25,6 +25,7 @@ class PortType(StrEnum):
     DETECTIONS = "detections"
     CROPS = "crops"
     ANSWERS = "answers"
+    BOX_EMBEDDINGS = "box_embeddings"
     ANY = "any"
 
 
@@ -40,6 +41,7 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
     PortType.DETECTIONS: "Boxes of named objects (label, score, box) for sampled frames.",
     PortType.CROPS: "Pictures cut from the camera when an event happened, one per event.",
     PortType.ANSWERS: "Answers of a vision model to a question about pictures, one each.",
+    PortType.BOX_EMBEDDINGS: "Detector boxes, each with a feature vector of its picture.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -217,6 +219,30 @@ class Detections:
     camera_id: str
     model_id: str
     frames: tuple[DetectionFrame, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BoxEmbedding:
+    detection: Detection
+    vector: np.ndarray | None  # D float32 of length 1; None when the box was too small
+
+
+@dataclass(frozen=True, slots=True)
+class BoxEmbeddingFrame:
+    ts: float
+    items: tuple[BoxEmbedding, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BoxEmbeddings:
+    """Boxes of the frames a detector looked at, each with a feature vector. Vectors of
+    different models do not compare."""
+
+    camera_id: str
+    model: str  # catalogue id, e.g. dinov2-small
+    device: str  # as set on the node, so a matcher loads the same copy
+    model_id: str  # model files and revision
+    frames: tuple[BoxEmbeddingFrame, ...]
 
 
 @dataclass(frozen=True, slots=True)

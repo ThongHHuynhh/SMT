@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "Desk station, this exact item (G5d)",
+  "nodes": [
+    {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 1.0, "sample_fps": null, "min_coverage": 0.5}, "position": {"x": 0, "y": 0}},
+    {"id": "detect", "type": "inference.detect", "params": {"model": "owlv2", "prompts": ["glasses", "phone"], "fps": 2, "device": "auto"}, "position": {"x": 240, "y": 0}},
+    {"id": "features", "type": "inference.image_embed", "params": {"model": "dinov2-small"}, "position": {"x": 480, "y": 0}},
+    {"id": "match", "type": "logic.match_examples", "params": {"example_set": "desk", "min_similarity": 0.6, "labels": ["glasses", "phone"]}, "position": {"x": 720, "y": 0}},
+    {"id": "points", "type": "select.detection_points", "params": {"labels": ["my-glasses"], "anchor": "centre"}, "position": {"x": 960, "y": 0}},
+    {"id": "zones", "type": "logic.zones", "params": {"zones": [{"id": "spot", "polygon": [[0.45, 0.62], [0.72, 0.62], [0.72, 0.97], [0.45, 0.97]]}], "subject": "object:my-glasses"}, "position": {"x": 1200, "y": 0}},
+    {"id": "placements", "type": "logic.counter", "params": {"where": {"categories": ["zone_entered"], "zone_id": "spot"}, "min_gap_s": 1.0, "name": "glasses_placed"}, "position": {"x": 1440, "y": -120}},
+    {"id": "cycle", "type": "logic.timer", "params": {"start": {"categories": ["zone_entered"], "zone_id": "spot"}, "end": {"categories": ["zone_entered"], "zone_id": "spot"}, "pair": "any", "max_s": 600, "name": "cycle"}, "position": {"x": 1440, "y": 120}},
+    {"id": "all", "type": "logic.merge_events", "position": {"x": 1680, "y": 0}},
+    {"id": "store", "type": "result.event_store", "position": {"x": 1920, "y": 0}}
+  ],
+  "edges": [
+    {"source": "window", "source_port": "clip", "target": "detect", "target_port": "clip"},
+    {"source": "detect", "source_port": "detections", "target": "features", "target_port": "detections"},
+    {"source": "window", "source_port": "clip", "target": "features", "target_port": "clip"},
+    {"source": "features", "source_port": "vectors", "target": "match", "target_port": "vectors"},
+    {"source": "match", "source_port": "detections", "target": "points", "target_port": "detections"},
+    {"source": "points", "source_port": "points", "target": "zones", "target_port": "points"},
+    {"source": "zones", "source_port": "events", "target": "placements", "target_port": "events"},
+    {"source": "zones", "source_port": "events", "target": "cycle", "target_port": "events"},
+    {"source": "zones", "source_port": "events", "target": "all", "target_port": "a"},
+    {"source": "cycle", "source_port": "events", "target": "all", "target_port": "b"},
+    {"source": "placements", "source_port": "events", "target": "all", "target_port": "c"},
+    {"source": "all", "source_port": "events", "target": "store", "target_port": "events"}
+  ]
+}

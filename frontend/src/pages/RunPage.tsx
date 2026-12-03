@@ -5,7 +5,7 @@ import { useCatalog } from "../catalog";
 import { PoseOverlay, Timeline, useVideoTime, VideoSlot, ZonesOverlay, type LaneSpec } from "../components/media";
 import { Button, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
-import { boxTracks, fpsGaps } from "../lib/boxes";
+import { boxTracks, fpsGaps, lastBoxTracks } from "../lib/boxes";
 import { COLORS, handRuns, poseTracks, type PoseTrack } from "../lib/pose";
 import { labelColor, lanesFromTicks, timeToX, type Lane } from "../lib/timeline";
 import { zoneOccupancy, zonesFromGraph } from "../lib/zones";
@@ -283,7 +283,7 @@ export function RunPage() {
   const zones = useMemo(() => (run ? zonesFromGraph(run.graph) : []), [run]);
   // A zone still occupied at the last processed tick is shown up to that tick, not beyond.
   const occupancy = useMemo(() => zoneOccupancy(run?.ticks ?? [], run?.ticks?.at(-1)?.ts ?? 0), [run]);
-  const boxes = useMemo(() => (run?.ticks ? boxTracks(run.ticks, portType, fpsGaps(run.graph, byType)) : []), [run, portType, byType]);
+  const boxes = useMemo(() => (run?.ticks ? lastBoxTracks(boxTracks(run.ticks, portType, fpsGaps(run.graph, byType)), run.graph) : []), [run, portType, byType]);
   const hasOverlay = tracks.length > 0 || zones.length > 0 || boxes.length > 0;
 
   const lanes = useMemo<LaneSpec[]>(() => {

@@ -37,6 +37,7 @@ class Services:
     frames: dict[str, FrameReader] = field(default_factory=dict)
     events: EventWriter | None = None
     prototypes_dir: Path | None = None  # where taught prototype sets live
+    examples_dir: Path | None = None  # example picture sets (Match examples)
 
 
 @dataclass(slots=True)
