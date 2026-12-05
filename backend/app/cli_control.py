@@ -5,11 +5,15 @@ On the cloud machine:   vi devices add station-1 --name "Line 1 PC"   (prints a 
                         vi deploy graph.json --station station-1      (the station's edge pulls it)
 On the edge PC:         vi edge enroll https://cloud.example.com ABCD-EFGH-JKMN
                         vi edge status
+On a GPU machine:       vi worker   (runs teach, benchmark and draft jobs from the queue)
 """
 
 import argparse
 import json
+import logging
+import signal
 import sys
+import threading
 from typing import Any
 
 from app.control.devices import DeviceNotFound, DeviceStore
@@ -77,7 +81,54 @@ def cmd_edge_status(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
+    from app.learning.jobs import LearningJobs, run_worker
+    from app.learning.service import Library
+    from app.library.graphs import GraphLibrary
+    from app.platform.registry import default_registry
+    from app.storage.queue import open_job_queue
+
+    if settings.queue_backend == "memory":
+        print(json.dumps({"error": "vi worker needs VI_QUEUE_BACKEND=sqs and VI_SQS_QUEUE_URL "
+                                   "(the server's queue)"}), file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    data = settings.data_dir
+    jobs = LearningJobs(data / "learning", registry=default_registry, library=Library.at(data),
+                        load_graph=GraphLibrary(data / "graphs").get, mode="worker",
+                        job_queue=open_job_queue(settings))
+    stop = threading.Event()
+
+    def on_term(*_: Any) -> None:
+        raise KeyboardInterrupt  # handled below, like Ctrl+C
+
+    signal.signal(signal.SIGTERM, on_term)
+    # Jobs run on their own thread; this thread only waits, so a signal never lands in the
+    # middle of job code holding a lock.
+    runner = threading.Thread(target=run_worker, args=(jobs, stop),
+                              kwargs={"visibility_s": args.visibility}, name="vi-worker")
+    runner.start()
+    print(f"worker: taking jobs from {settings.sqs_queue_url}; Ctrl+C stops", file=sys.stderr)
+    try:
+        while runner.is_alive():
+            runner.join(0.5)
+    except KeyboardInterrupt:
+        print("worker: stopping; a running job goes back to the queue", file=sys.stderr)
+        stop.set()
+        jobs.stop()
+        runner.join()
+        return 0
+    print(json.dumps({"error": "the worker stopped unexpectedly; see the log"}), file=sys.stderr)
+    return 1
+
+
 def add_control_commands(sub: Any) -> None:
+    worker = sub.add_parser("worker", help="GPU machine: run teach, benchmark and draft jobs "
+                                           "from the job queue (shares the server's data folder)")
+    worker.add_argument("--visibility", type=float, default=900.0,
+                        help="seconds a job stays hidden from other workers between heartbeats")
+    worker.set_defaults(func=cmd_worker)
+
     devices = sub.add_parser("devices", help="cloud: edge PCs enrolled per station")
     actions = devices.add_subparsers(dest="action", required=True)
     add = actions.add_parser("add", help="add a device and print its one-time enrollment code")

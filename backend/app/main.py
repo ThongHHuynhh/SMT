@@ -41,6 +41,7 @@ from app.runtime.jobs import RunManager
 from app.runtime.live import LiveManager
 from app.storage.db import make_engine, upgrade_database
 from app.storage.events import EventStore
+from app.storage.queue import open_job_queue
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,9 +60,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     labels = LabelStore(data / "labels")
     procedures = ProcedureStore(data / "procedures")
     graphs = GraphLibrary(data / "graphs", seed_dir=REPO_ROOT / "configs" / "graphs")
+    if settings.teach_worker == "queue" and settings.queue_backend == "memory":
+        raise RuntimeError("VI_TEACH_WORKER=queue needs VI_QUEUE_BACKEND=sqs: a vi worker in "
+                           "another process cannot see this process's in-memory queue")
     learning = LearningJobs(data / "learning", registry=default_registry,
                             library=Library(videos, labels, data / "prototypes", procedures),
-                            load_graph=graphs.get, gpu_lock=gpu_lock)
+                            load_graph=graphs.get, gpu_lock=gpu_lock,
+                            mode="remote" if settings.teach_worker == "queue" else "local",
+                            job_queue=open_job_queue(settings)
+                            if settings.teach_worker == "queue" else None)
     deployments = DeploymentStore(settings.deployments_dir, default_registry,
                                   station_id=settings.station_id)
     # Live monitoring belongs to the edge; a cloud-only server has none.
@@ -72,7 +79,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The edge's link to the cloud: idle until `vi edge enroll` has run.
     sync = None if settings.role is Role.CLOUD else EdgeSync(
         data / "edge", deployments=deployments, events=events, registry=default_registry,
-        station_id=settings.station_id, interval_s=settings.sync_s)
+        station_id=settings.station_id, interval_s=settings.sync_s,
+        prototypes_dir=data / "prototypes",
+        on_sets_changed=live.reload if live is not None else None)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

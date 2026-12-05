@@ -12,6 +12,8 @@ new one, never old labels with new vectors. ``vectors.npy`` is also written,
 after the index, for releases before 2026-12-05 that read only that file.
 """
 
+import base64
+import hashlib
 import io
 import json
 import re
@@ -116,6 +118,53 @@ class PrototypeSet:
                    pipeline_hash=str(index.get("pipeline_hash", "")),
                    created_at=datetime.fromisoformat(index["created_at"]),
                    sources=list(index.get("sources", [])))
+
+
+def _npy(vectors: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    np.save(buffer, vectors.astype(np.float32), allow_pickle=False)
+    return buffer.getvalue()
+
+
+def set_version(prototypes: PrototypeSet) -> str:
+    """Same on the cloud and on an edge for the same taught set: its vectors, labels,
+    pipeline and teaching time."""
+    digest = hashlib.sha256(_npy(prototypes.vectors))
+    digest.update(json.dumps([prototypes.labels, prototypes.pipeline_hash,
+                              prototypes.encoder_id, prototypes.created_at.isoformat()],
+                             sort_keys=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def to_bundle(prototypes: PrototypeSet) -> dict[str, Any]:
+    """A taught set as one JSON object, to send to an edge."""
+    return {"name": prototypes.name, "encoder_id": prototypes.encoder_id,
+            "procedure_id": prototypes.procedure_id, "labels": prototypes.labels,
+            "pipeline_hash": prototypes.pipeline_hash,
+            "created_at": prototypes.created_at.isoformat(), "sources": prototypes.sources,
+            "vectors_npy": base64.b64encode(_npy(prototypes.vectors)).decode("ascii"),
+            "version": set_version(prototypes)}
+
+
+def from_bundle(bundle: dict[str, Any]) -> PrototypeSet:
+    """The set a bundle holds; PrototypeError when it is damaged or its version is wrong."""
+    try:
+        vectors = np.load(io.BytesIO(base64.b64decode(bundle["vectors_npy"], validate=True)),
+                          allow_pickle=False)
+        prototypes = PrototypeSet(
+            name=str(bundle["name"]), encoder_id=str(bundle["encoder_id"]),
+            procedure_id=str(bundle["procedure_id"]), labels=[str(x) for x in bundle["labels"]],
+            vectors=vectors.astype(np.float32), pipeline_hash=str(bundle["pipeline_hash"]),
+            created_at=datetime.fromisoformat(str(bundle["created_at"])),
+            sources=list(bundle.get("sources") or []))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PrototypeError(f"damaged prototype set bundle: {exc}") from exc
+    if (vectors.ndim != 2 or len(vectors) != len(prototypes.labels)
+            or not is_safe_name(prototypes.name)):
+        raise PrototypeError("damaged prototype set bundle: bad name or shape")
+    if set_version(prototypes) != bundle.get("version"):
+        raise PrototypeError("prototype set bundle does not match its version")
+    return prototypes
 
 
 def _vectors_name(folder: Path) -> str | None:

@@ -235,6 +235,13 @@ class LiveManager:
         self._runner, self._source, self._engine = None, None, None
         log.info("live stopped")
 
+    def reload(self, reason: str) -> None:
+        """Restart a running monitor so it reads files that changed under it (a taught set
+        updated from the cloud). Does nothing when monitoring is stopped."""
+        with self._lock:
+            if self.running:
+                self._restart(reason)
+
     def _restart(self, reason: str) -> None:
         log.info("live restarting: %s", reason)
         self._stop_runner()

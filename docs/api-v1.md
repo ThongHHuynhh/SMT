@@ -125,6 +125,7 @@ points, hands: 21 points; left/right are the person's own sides).
 | POST | `/edge/enroll` | `{code, station_id}` | `{device_id, station_id, name, token}`; 403 for an unknown, used or expired code or another station | S5 |
 | GET | `/edge/whoami` | Bearer token | `{device_id, station_id, name}`; 401 unknown or revoked | S5 |
 | GET | `/edge/deployment` | Bearer token, `?after=<revision>` | the station's active `Deployment` with header `X-Content-SHA256`; 204 when none or unchanged | S5 |
+| GET | `/edge/prototypes/{name}` | Bearer token, `?have=<version>` | the taught set as one JSON bundle with header `X-Content-SHA256`; 204 when `have` is its version; 404 when the station's active deployment does not use it | S6 |
 | POST | `/edge/events` | Bearer token, `{events: [event rows, at most 1000]}` | `{received, inserted, rejected: [{event_id, error}]}`; known ids are skipped; filed under the device's station | S5 |
 | GET | `/sync` | | edge: `{enrolled, cloud_url, device_id, station_id, cloud_revision, local_revision, pending, pushed, rejected, last_pull_at, last_push_at, error, warning}`; edge and all roles | S5 |
 | POST | `/sync/now` | | starts a sync round now (202) | S5 |

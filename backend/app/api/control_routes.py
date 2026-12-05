@@ -7,6 +7,7 @@ until user accounts exist. Edge endpoints need ``Authorization: Bearer <device t
 """
 
 import hashlib
+import json
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -16,6 +17,8 @@ from sqlalchemy.exc import DataError, IntegrityError
 from app.control.devices import Device, DeviceNotFound, DeviceStore, EnrollError
 from app.control.stations import StationDeployments
 from app.core.names import is_safe_name
+from app.learning.prototypes import PrototypeError, PrototypeSet, set_version, to_bundle
+from app.learning.service import prototype_names
 from app.platform.deployments import DeploymentNotFound, DeploymentStore
 from app.platform.graph import GraphError, parse_graph
 from app.storage.events import EventIn, EventStore
@@ -170,6 +173,28 @@ def edge_deployment(request: Request, found: DeviceDep, after: int | None = None
         return Response(status_code=204)
     body = active.model_dump_json().encode("utf-8")
     # The edge checks what it received against this before it deploys.
+    return Response(body, media_type="application/json",
+                    headers={"X-Content-SHA256": hashlib.sha256(body).hexdigest()})
+
+
+@router.get("/edge/prototypes/{name}", responses={204: {"description": "Edge has it."}})
+def edge_prototypes(request: Request, found: DeviceDep, name: str,
+                    have: str | None = None) -> Any:
+    """A taught set the station's active deployment uses, as one JSON bundle (with header
+    X-Content-SHA256); 204 when ``have`` is already its version. Sets the station's graph
+    does not use are not served."""
+    stations = _stations(request)
+    active = stations.store(found.station_id).active() if stations.has(found.station_id) \
+        else None
+    if active is None or name not in prototype_names(active.graph):
+        raise HTTPException(404, detail=f"the station's deployment does not use set {name!r}")
+    try:
+        prototypes = PrototypeSet.load(request.app.state.learning.library.prototypes_dir, name)
+    except (PrototypeError, OSError, ValueError, KeyError) as exc:
+        raise HTTPException(404, detail=f"taught set {name!r} cannot be read: {exc}") from exc
+    if have is not None and have == set_version(prototypes):
+        return Response(status_code=204)
+    body = json.dumps(to_bundle(prototypes)).encode("utf-8")
     return Response(body, media_type="application/json",
                     headers={"X-Content-SHA256": hashlib.sha256(body).hexdigest()})
 

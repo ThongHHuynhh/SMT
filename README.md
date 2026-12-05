@@ -116,6 +116,10 @@ and receives events. Only the edge calls out (https).
 
 The cloud API has no login yet: keep it behind a VPN or an authenticating proxy.
 A lost or stolen edge: `vi devices revoke <device-id>`.
+The edge also downloads the taught sets its deployment uses; Live restarts when one changes.
+
+Teach on a GPU machine: set `VI_TEACH_WORKER=queue` and the SQS settings on the server, share
+its data folder with the GPU machine (e.g. EFS), and run `uv run vi worker` there.
 
 ## Metrics
 
@@ -221,6 +225,7 @@ Environment variables, or a `.env` file in the working folder.
 | `VI_QUEUE_BACKEND` | `memory` | Job queue: `memory` (this process) or `sqs` |
 | `VI_SQS_QUEUE_URL` | empty | Queue URL for `sqs` |
 | `VI_AWS_REGION`, `VI_AWS_ENDPOINT_URL` | empty | AWS region; endpoint of a stand-in (moto, LocalStack) instead of AWS |
+| `VI_TEACH_WORKER` | `local` | `local`: the server runs teach jobs; `queue`: `vi worker` runs them (needs `sqs`) |
 | `VI_SYNC_S` | `10` | Edge: seconds between deployment pulls and event pushes (once enrolled) |
 
 ## Docker
