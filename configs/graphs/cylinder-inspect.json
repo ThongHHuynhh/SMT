@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "name": "Cylinder box inspection (steps + recipe + lid check)",
+  "nodes": [
+    {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 2.0, "sample_fps": 8}, "position": {"x": 0, "y": 0}},
+    {"id": "roi", "type": "preprocess.roi_crop", "params": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}, "position": {"x": 240, "y": 0}},
+    {"id": "model", "type": "inference.video_embed", "params": {"model": "vjepa2-vitl", "precision": "fp16", "frames": 16}, "position": {"x": 480, "y": 0}},
+    {"id": "match", "type": "inference.match_action", "params": {"prototypes": "", "method": "knn", "k": 3, "unknown_threshold": 0.5}, "position": {"x": 720, "y": 0}},
+    {"id": "steps", "type": "logic.action_events", "params": {"confirm_ticks": 2}, "position": {"x": 960, "y": 0}},
+    {"id": "recipe", "type": "logic.process", "params": {"name": "cylinder", "timeout_s": 120, "steps": [
+      {"id": "pick_up"}, {"id": "move_to_station"}, {"id": "inspect_lid"}, {"id": "rotate"},
+      {"id": "flip_inspect_bottom"}, {"id": "move_to_next_station"}]}, "position": {"x": 1200, "y": -140}},
+    {"id": "picture", "type": "select.event_crops", "params": {"where": {"categories": ["action_started"], "action": "inspect_lid"}, "delay_s": 0.5}, "position": {"x": 1200, "y": 140}},
+    {"id": "ask", "type": "inference.ask_image", "params": {"model": "qwen3-vl-2b", "question": "Is the lid on the cylinder box? Answer with one word: yes or no."}, "position": {"x": 1440, "y": 140}},
+    {"id": "lid", "type": "logic.answer_events", "params": {"expected": "yes", "name": "lid_on"}, "position": {"x": 1680, "y": 140}},
+    {"id": "all", "type": "logic.merge_events", "position": {"x": 1920, "y": 0}},
+    {"id": "store", "type": "result.event_store", "position": {"x": 2160, "y": 0}}
+  ],
+  "edges": [
+    {"source": "window", "source_port": "clip", "target": "roi", "target_port": "clip"},
+    {"source": "roi", "source_port": "clip", "target": "model", "target_port": "clip"},
+    {"source": "model", "source_port": "embedding", "target": "match", "target_port": "embedding"},
+    {"source": "match", "source_port": "scores", "target": "steps", "target_port": "scores"},
+    {"source": "steps", "source_port": "events", "target": "recipe", "target_port": "events"},
+    {"source": "steps", "source_port": "events", "target": "picture", "target_port": "events"},
+    {"source": "window", "source_port": "clip", "target": "picture", "target_port": "clip"},
+    {"source": "picture", "source_port": "crops", "target": "ask", "target_port": "crops"},
+    {"source": "ask", "source_port": "answers", "target": "lid", "target_port": "answers"},
+    {"source": "steps", "source_port": "events", "target": "all", "target_port": "a"},
+    {"source": "recipe", "source_port": "events", "target": "all", "target_port": "b"},
+    {"source": "lid", "source_port": "events", "target": "all", "target_port": "c"},
+    {"source": "all", "source_port": "events", "target": "store", "target_port": "events"}
+  ]
+}

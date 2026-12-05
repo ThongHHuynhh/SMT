@@ -72,6 +72,14 @@ Swap the model in the Video embedding node's Model setting (for example the colo
 baseline), then teach again: prototypes only match the window, crop and model they were taught with.
 `uv run vi model-bench --video clip.mp4` measures a model's load time, latency and GPU memory.
 
+## Check the step order (process recipe)
+
+Add **Process recipe** after Action events and list the steps in order (Inspector → Steps →
+Fill from procedure, then mark optional steps and allowed repeats). It reports missing,
+out-of-order and repeated steps per product cycle and a `product_completed` per product
+(`verified` or `deviation`). Example graph `cylinder-inspect` adds a lid check at the
+inspect-lid step.
+
 ## Models are a setting, not a node
 
 Each function is one node (a function block) with a Model setting: Hands + body

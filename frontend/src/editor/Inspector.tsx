@@ -1,6 +1,6 @@
 // Param form generated from a node's params_schema.
 import { useEffect, useMemo, useState } from "react";
-import { api, type NodeType, type PrototypeSet } from "../api";
+import { api, type NodeType, type Procedure, type PrototypeSet } from "../api";
 import { Button } from "../components/ui";
 import { checkValue, optionLabel, parseNumberInput, rangeText, schemaToFields, type FormField } from "../lib/schemaForm";
 import { portColor } from "../lib/ports";
@@ -54,6 +54,91 @@ function PrototypesField({ id, value, readOnly, onChange }: { id: string; value:
   );
 }
 
+type RecipeRow = { id: string; optional?: boolean; max_repeats?: number };
+
+function readRecipe(value: unknown): RecipeRow[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((r): r is RecipeRow => typeof r === "object" && r !== null && typeof (r as RecipeRow).id === "string");
+}
+
+/** Text committed on blur or Enter, so typing a step id is one undo step. */
+function CommitInput({ value, label, title, readOnly, onCommit }: { value: string; label: string; title: string; readOnly: boolean; onCommit: (t: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <input className="field h-6 min-w-0 flex-1" value={text} readOnly={readOnly} aria-label={label} title={title}
+      onChange={(e) => setText(e.target.value)} onBlur={() => text.trim() && text.trim() !== value ? onCommit(text.trim()) : setText(value)}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+  );
+}
+
+/** Whole number 1-20, committed on blur or Enter; anything else is marked and not saved. */
+function RepeatInput({ value, label, readOnly, onCommit }: { value: number; label: string; readOnly: boolean; onCommit: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const n = /^\d{1,2}$/.test(text.trim()) ? Number(text.trim()) : NaN;
+  const ok = n >= 1 && n <= 20;
+  return (
+    <input className="field h-6 w-9 shrink-0 tabular-nums" inputMode="numeric" value={text} readOnly={readOnly} aria-label={label} aria-invalid={!ok}
+      title="Starts in a row before it counts as rework (1-20)"
+      onChange={(e) => setText(e.target.value)} onBlur={() => (ok && n !== value ? onCommit(n) : !ok && setText(String(value)))}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+  );
+}
+
+/** Recipe steps in order: id, optional, repeats; filled from a procedure's steps or typed. */
+function RecipeField({ id, value, readOnly, onChange }: { id: string; value: unknown; readOnly: boolean; onChange: (v: unknown) => void }) {
+  const rows = readRecipe(value);
+  const [procedures, setProcedures] = useState<Procedure[] | null>(null);
+  const [adding, setAdding] = useState("");
+  useEffect(() => {
+    let live = true;
+    api.procedures().then((p) => live && setProcedures(p), () => live && setProcedures([]));
+    return () => { live = false; };
+  }, []);
+  const set = (next: RecipeRow[]) => onChange(next.map((r) => ({ id: r.id, ...(r.optional ? { optional: true } : {}), ...(r.max_repeats && r.max_repeats > 1 ? { max_repeats: r.max_repeats } : {}) })));
+  const edit = (i: number, patch: Partial<RecipeRow>) => set(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const move = (i: number, d: number) => {
+    const j = i + d;
+    if (j < 0 || j >= rows.length) return;
+    const next = [...rows];
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    set(next);
+  };
+  return (
+    <div id={id} className="flex flex-col gap-1" data-testid="recipe-field">
+      {!readOnly && (
+        <select className="field w-full" value="" aria-label="Fill from procedure" title="Replace the steps with a procedure's steps, in order"
+          onChange={(e) => { const p = procedures?.find((x) => x.id === e.target.value); if (p) set(p.steps.map((st) => ({ id: st.id }))); }}>
+          <option value="">{procedures === null ? "Loading…" : "Fill from procedure…"}</option>
+          {procedures?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      )}
+      {rows.length === 0 && <div className="text-xs text-muted">No steps</div>}
+      {rows.map((r, i) => (
+        <div key={i} className="flex h-6 items-center gap-1 text-xs" data-testid="recipe-row">
+          <span className="w-4 shrink-0 text-right text-muted tabular-nums">{i + 1}</span>
+          <CommitInput value={r.id} readOnly={readOnly} label={`Step ${i + 1} id`} title="Step id, as on the Label page" onCommit={(t) => edit(i, { id: t })} />
+          <input type="checkbox" className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" checked={Boolean(r.optional)} disabled={readOnly} aria-label={`Step ${i + 1} optional`} title="Optional: may be skipped"
+            onChange={(e) => edit(i, { optional: e.target.checked })} />
+          <RepeatInput value={r.max_repeats ?? 1} readOnly={readOnly} label={`Step ${i + 1} repeats`} onCommit={(n) => edit(i, { max_repeats: n })} />
+          {!readOnly && (
+            <span className="inline-flex shrink-0">
+              <button type="button" className="h-6 w-5 rounded-full text-muted hover:bg-raised hover:text-fg disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} title="Move up" aria-label={`Move step ${i + 1} up`}>↑</button>
+              <button type="button" className="h-6 w-5 rounded-full text-muted hover:bg-raised hover:text-danger" onClick={() => set(rows.filter((_, j) => j !== i))} title="Remove" aria-label={`Remove step ${i + 1}`}>×</button>
+            </span>
+          )}
+        </div>
+      ))}
+      {!readOnly && (
+        <input className="field h-6 w-full text-xs" placeholder="Add step id" value={adding} aria-label="Add step id" title="Enter to add"
+          onChange={(e) => setAdding(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && adding.trim()) { set([...rows, { id: adding.trim() }]); setAdding(""); } }} />
+      )}
+    </div>
+  );
+}
+
 function ParamField({ field, params, onChange, readOnly }: {
   field: FormField; params: Record<string, unknown>; onChange: (key: string, v: unknown) => void; readOnly: boolean;
 }) {
@@ -65,7 +150,9 @@ function ParamField({ field, params, onChange, readOnly }: {
   const tip = [field.description, rangeText(field), field.hasDefault ? `Default: ${show(field.default) || "empty"}` : ""].filter(Boolean).join("\n");
 
   let control;
-  if (field.widget === "prototypes") {
+  if (field.widget === "recipe") {
+    control = <RecipeField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
+  } else if (field.widget === "prototypes") {
     control = <PrototypesField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
   } else if (field.widget === "zones") {
     control = <ZonesField id={id} value={effective} readOnly={readOnly} onChange={(z) => onChange(field.key, z)} />;

@@ -226,10 +226,11 @@ Source of truth for totals is the event table, never node state: a restart loses
 - [x] Verify: 18 metric tests (shift rules, overnight shift, 25-hour day, every measure, clipped share of time, groups, stored events by recorded time, API, bad calendar); browser on a seeded day of events: layout identical across 5 states, tooltip, table, new metric saved. Chart colour validated (dataviz validator, light and dark). Codex: 1 high + 9 medium + 2 low, re-checks 4 medium (calendar clock changes), all fixed
 - [ ] Not done: count error per hour against a real production log (needs the M1 desk recording)
 
-### F5. Process engine
-- [ ] Depends: G3, F3 gate passed
-- [ ] Change: recipe asset (ordered steps, optional steps, allowed repeats); pure cycle manager over step events → `cycle_started`, `product_completed`, `possible_missing_step`, `unexpected_action`; node wrapper
-- [ ] Verify: unit (spec section 18 list), live (procedure A test videos: missing-step recall, deviation precision)
+### F5. Process engine (built 2026-12-05)
+- [x] Files: `backend/app/logic/process.py` (pure `CycleManager`), `backend/app/nodes/process.py` (`logic.process`), Inspector recipe editor, example graph `cylinder-inspect`
+- [x] Change: recipe as node params (ordered steps, optional, `max_repeats`, `timeout_s`, name); cycle manager over `action_started` / `action_completed` → `cycle_started`, `possible_missing_step`, `unexpected_action`, `rework_detected`, `product_completed` (verified / deviation), `process_interrupted`; recipe name and cycle id on every event. Built before the F3 gate on the user's request; checked on label-like event streams and on the toy video
+- [x] Verify: 11 unit tests (order, skip, optional, out of order, unknown, rework, next cycle, timeout both ways, mid-recipe start, tick order, params, node reset) + end-to-end on a taught toy video
+- [ ] Verify live: procedure A test videos (missing-step recall, deviation precision) once labelled
 
 ### M0. Function blocks (built 2026-12-01)
 - [x] Files: `backend/app/models/catalog.py` (new), `backend/app/nodes/pose.py`, `backend/app/nodes/models.py`, `backend/app/api/routes.py` (`GET /v1/models`), `backend/app/cli.py` (`vi models`), Inspector model names (`frontend/src/lib/schemaForm.ts`, `x-option-labels`), example graphs

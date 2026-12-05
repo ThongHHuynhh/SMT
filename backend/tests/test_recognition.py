@@ -429,3 +429,28 @@ def test_prototype_saves_swap_atomically_and_old_sets_still_load(tmp_path):
     (folder / "index.json").write_text(json.dumps(index))
     with pytest.raises(ValueError, match="bad vectors file name"):
         PrototypeSet.load(tmp_path, "s")
+
+
+def test_recipe_follows_recognised_steps_on_a_real_video(library):
+    """Teach, then run steps + the process node on the test video: one verified product."""
+    graph = json.loads(json.dumps(GRAPH))
+    graph["nodes"].append({"id": "recipe", "type": "logic.process",
+                           "params": {"name": "toy", "steps": [{"id": "slide"}, {"id": "lift"}]}})
+    graph["edges"].append({"source": "acts", "source_port": "events", "target": "recipe",
+                           "target_port": "events"})
+    with TestClient(create_app(Settings(data_dir=library["data"]))) as client:
+        client.put("/v1/graphs/steps", json=GRAPH)
+        job = client.post("/v1/learning/teach", json={
+            "name": "toy", "graph_name": "steps", "procedure_id": "toy"}).json()
+        assert _wait_job(client, job["id"])["status"] == "done"
+        run = client.post("/v1/runs", json={"video_id": library["ids"]["test3"], "graph": graph,
+                                            "max_side": None}).json()
+        import time
+        deadline = time.monotonic() + 60
+        while (state := client.get(f"/v1/runs/{run['id']}").json())["status"] not in (
+                "done", "failed"):
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+    assert state["status"] == "done", state.get("error")
+    emitted = [e for t in state["ticks"] for e in t["outputs"].get("recipe", {}).get("events", [])]
+    assert [e["category"] for e in emitted] == ["cycle_started", "product_completed"], emitted
