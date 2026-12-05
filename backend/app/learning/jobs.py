@@ -17,7 +17,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 class JobKind(StrEnum):
     TEACH = "teach"
     BENCHMARK = "benchmark"
+    DRAFT = "draft"  # draft step labels for one video with a vision model
 
 
 class JobStatus(StrEnum):
@@ -66,13 +67,22 @@ class BenchmarkRequest(BaseModel):
     max_side: int | None = Field(default=640, ge=64, le=4096)
 
 
+class DraftRequest(BaseModel):
+    video_id: str = Field(min_length=1, max_length=64)
+    procedure_id: SafeName
+    model: Literal["qwen3-vl-2b", "qwen3-vl-2b-ollama"] = "qwen3-vl-2b"
+    every_s: float = Field(default=1.0, ge=0.25, le=10, description="Seconds between frames.")
+    smooth: int = Field(default=3, ge=1, le=15, description="Frames in the majority vote.")
+    min_s: float = Field(default=1.0, ge=0.1, le=60, description="Shortest segment kept.")
+
+
 class Job(BaseModel):
     id: str
     kind: JobKind
     status: JobStatus
     progress: float = 0.0
     request: dict[str, Any]
-    graph: GraphSpec
+    graph: GraphSpec | None = None  # teach and benchmark: the graph copied at queue time
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -90,6 +100,7 @@ class JobError(ValueError):
 
 GraphLoader = Callable[[str], GraphSpec]
 PROGRESS_SAVE_S = 1.0  # progress is written to disk at most this often
+MAX_DRAFT_FRAMES = 3600  # questions to the vision model per draft (an hour at 1 per second)
 
 
 class LearningJobs:
@@ -149,6 +160,28 @@ class LearningJobs:
             raise JobError(str(exc)) from exc
         return self._enqueue(JobKind.BENCHMARK, request.model_dump(mode="json"), graph)
 
+    def submit_draft(self, request: DraftRequest) -> Job:
+        try:
+            video = self.library.videos.get(request.video_id)
+            procedure = self._procedure(request.procedure_id)
+        except LookupError as exc:
+            raise JobError(str(exc)) from exc
+        if not procedure.steps:
+            raise JobError(f"procedure {procedure.id!r} has no steps")
+        if video.duration_s / request.every_s > MAX_DRAFT_FRAMES:
+            raise JobError(f"{video.duration_s:.0f}s at one frame per {request.every_s}s is more "
+                           f"than {MAX_DRAFT_FRAMES} questions; raise every_s")
+        # The procedure is copied at queue time, like the graph of a teach job: edits made
+        # while the job waits or runs do not change its question.
+        return self._enqueue(JobKind.DRAFT, {**request.model_dump(mode="json"),
+                                             "procedure": procedure.model_dump(mode="json")},
+                             None)
+
+    def _procedure(self, procedure_id: str) -> Any:
+        if self.library.procedures is None:
+            raise LookupError("no procedure store")
+        return self.library.procedures.get(procedure_id)
+
     def cancel(self, job_id: str) -> Job:
         with self._lock:
             job = self._load(job_id)
@@ -186,7 +219,7 @@ class LearningJobs:
         compile_graph(graph, self.registry)  # GraphError for the caller
         return graph
 
-    def _enqueue(self, kind: JobKind, request: dict[str, Any], graph: GraphSpec) -> Job:
+    def _enqueue(self, kind: JobKind, request: dict[str, Any], graph: GraphSpec | None) -> Job:
         if self._stopping.is_set():
             raise JobError("server is shutting down")
         job = Job(id=uuid.uuid4().hex[:12], kind=kind, status=JobStatus.QUEUED,
@@ -245,6 +278,9 @@ class LearningJobs:
         if status is JobStatus.CANCELLED and self._stopping.is_set():
             status, error = JobStatus.FAILED, "cancelled: server shutting down"
         with self._lock:
+            if (status is JobStatus.DONE and job.kind is JobKind.DRAFT and self._cancel.is_set()
+                    and not self._stopping.is_set()):  # a finished draft survives shutdown
+                status, result = JobStatus.CANCELLED, None  # stopped after the last frame
             job.status, job.error, job.result = status, error, result
             job.finished_at = datetime.now(UTC)
             if status is JobStatus.DONE:
@@ -252,6 +288,9 @@ class LearningJobs:
             self._save(job)
 
     def _run(self, job: Job, progress: Callable[[float], None]) -> dict[str, Any]:
+        if job.kind is JobKind.DRAFT:
+            return self._draft(job, progress)
+        assert job.graph is not None
         if job.kind is JobKind.TEACH:
             teach = TeachRequest.model_validate(job.request)
             return service.teach(teach.name, job.graph, self.registry, self.library,
@@ -263,6 +302,24 @@ class LearningJobs:
                                  procedure=bench.procedure_id, video_ids=bench.video_ids,
                                  stride_s=bench.stride_s, max_side=bench.max_side,
                                  progress=progress, cancel=self._cancel)
+
+    def _draft(self, job: Job, progress: Callable[[float], None]) -> dict[str, Any]:
+        from app.library.annotations import Procedure
+        from app.models.catalog import default_catalog
+        from app.nodes.ask import AskImageParams
+
+        from .draft import draft_labels
+
+        request = DraftRequest.model_validate(job.request)
+        procedure = Procedure.model_validate(job.request["procedure"])
+        video = self.library.videos.get(request.video_id)
+        model = default_catalog.get("ask_image", request.model).build(
+            AskImageParams(model=request.model))
+        result = draft_labels(self.library.videos.path(request.video_id), video.duration_s,
+                              procedure, model,
+                              every_s=request.every_s, smooth=request.smooth,
+                              min_s=request.min_s, progress=progress, cancel=self._cancel)
+        return {**result, "video_id": request.video_id, "procedure_id": request.procedure_id}
 
     # -- files ---------------------------------------------------------------
 

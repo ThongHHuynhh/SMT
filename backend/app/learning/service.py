@@ -20,7 +20,7 @@ from app.learning.prototypes import (
     build_prototypes,
     check_prototypes,
 )
-from app.library.annotations import Labels, LabelStore, NotFound, Role
+from app.library.annotations import Labels, LabelStore, NotFound, ProcedureStore, Role
 from app.library.videos import VideoLibrary
 from app.platform.context import ExecutionMode, Services
 from app.platform.engine import Engine, TickResult
@@ -44,11 +44,12 @@ class Library:
     videos: VideoLibrary
     labels: LabelStore
     prototypes_dir: Path
+    procedures: ProcedureStore | None = None  # for drafting labels
 
     @classmethod
     def at(cls, data_dir: Path) -> "Library":
         return cls(VideoLibrary(data_dir / "videos"), LabelStore(data_dir / "labels"),
-                   data_dir / "prototypes")
+                   data_dir / "prototypes", ProcedureStore(data_dir / "procedures"))
 
 
 def labelled_videos(library: Library, procedure: str, role: Role,

@@ -62,6 +62,8 @@ Needs the model extra once: `uv sync --extra ml` (PyTorch CUDA 12.8, about 3 GB)
 
 1. Upload videos (Run page) and label steps (Label page, or `/v1/videos` and `/v1/videos/{id}/labels`).
    Mark 1-5 videos `demo` and the rest `test`.
+   **Draft** proposes segments with Qwen3-VL 2B (save the procedure first; give steps a description);
+   correct them, then Save labels.
 2. Teach: **Teach** page → procedure, graph `steps-vjepa2`, set name → Teach
    (or `uv run vi teach my-steps --graph steps-vjepa2 --procedure <procedure-id>`).
 3. Editor: pick the set in the "Match taught steps" node's Prototypes list, Save.

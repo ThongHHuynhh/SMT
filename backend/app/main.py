@@ -52,9 +52,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                       station_id=settings.station_id, prototypes_dir=data / "prototypes",
                       examples_dir=data / "examples", gpu_lock=gpu_lock)
     labels = LabelStore(data / "labels")
+    procedures = ProcedureStore(data / "procedures")
     graphs = GraphLibrary(data / "graphs", seed_dir=REPO_ROOT / "configs" / "graphs")
     learning = LearningJobs(data / "learning", registry=default_registry,
-                            library=Library(videos, labels, data / "prototypes"),
+                            library=Library(videos, labels, data / "prototypes", procedures),
                             load_graph=graphs.get, gpu_lock=gpu_lock)
     deployments = DeploymentStore(settings.deployments_dir, default_registry,
                                   station_id=settings.station_id)
@@ -82,7 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.deployments = deployments
     api.state.live = live
     api.state.videos = videos
-    api.state.procedures = ProcedureStore(data / "procedures")
+    api.state.procedures = procedures
     api.state.labels = labels
     api.state.graphs = graphs
     api.state.runs = runs

@@ -19,6 +19,7 @@ function setsInGraph(nodes: { params: Record<string, unknown> }[]): string[] {
 
 function jobWhat(j: LearningJob): string {
   const r = j.request;
+  if ("video_id" in r) return `labels for ${r.video_id}`;
   return j.kind === "teach" && "name" in r ? `${r.name} ← ${r.graph_name}` : r.graph_name;
 }
 
@@ -26,6 +27,9 @@ function jobResult(j: LearningJob): { text: string; tone: Tone; tip: string } {
   if (j.status === "failed") return { text: j.error ?? "Failed", tone: "danger", tip: j.error ?? "" };
   if (j.status === "cancelled") return { text: "Cancelled", tone: "muted", tip: "" };
   if (j.status !== "done" || !j.result) return { text: "", tone: "muted", tip: "" };
+  if (j.kind === "draft") {
+    return { text: `${j.result.segments?.length ?? 0} segments`, tone: "ok", tip: "Loaded on the Label page" };
+  }
   if (j.kind === "benchmark" && j.result.overall) {
     const o = j.result.overall;
     return { text: `F1 ${pct(o.macro_f1)} · edit ${pct(o.edit)}`, tone: "ok", tip: `${o.videos} test videos` };
@@ -48,8 +52,8 @@ const METRICS: [keyof BenchmarkOverall, string, string][] = [
 
 /** Fixed slot under the jobs table: scores of the selected finished job, or a hint. */
 function JobDetails({ job }: { job: LearningJob | null }) {
-  if (!job || job.status !== "done") {
-    return <div className="flex h-[290px] shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-muted" data-testid="job-details">{job ? job.status : "Select a finished job"}</div>;
+  if (!job || job.status !== "done" || job.kind === "draft") {
+    return <div className="flex h-[290px] shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-muted" data-testid="job-details">{!job ? "Select a finished job" : job.kind === "draft" && job.status === "done" ? "Draft segments are reviewed on the Label page" : job.status}</div>;
   }
   const o = job.result?.overall;
   return (

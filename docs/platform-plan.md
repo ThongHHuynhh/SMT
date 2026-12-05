@@ -170,10 +170,10 @@ Status 2026-12-01. Done = committed with tests and a Codex audit.
 | G3 | Generic logic: counter, timer, idle, rule | Planned | G1 |
 | F6 | Live camera and edge runtime | Planned | G3 |
 | G4 | Metrics: definitions, aggregation API, metrics page | Planned | G3 |
-| F5 | Process engine: recipe, cycles, missing and wrong-order steps | Planned | G3, F3 gate |
+| F5 | Process engine: recipe, cycles, missing and wrong-order steps | Built (local) | G3, F3 gate |
 | M0 | Function blocks: one node per function, Model setting, model catalogue (`vi models`, `/v1/models`) | Built (local) | F3, P1 |
 | G5 | Async nodes, object detector, VLM state check, example match (G5a–G5d) | Confirmed 2026-12-01, next after M0 | M0, licence check |
-| F4 | Teach from a prompt: VLM drafts step labels on demo videos | Planned | F3 gate, G5 |
+| F4 | Teach from a prompt: VLM drafts step labels on demo videos | Built (local), accuracy on real videos not measured | F3 gate, G5 |
 | G6 | Graph from a description: LLM drafts nodes, wires, zones and metrics; person reviews | Built (real-model checks pending) | M1 (G2, G3, G4) |
 | F8 | AWS control plane | Planned | F6 |
 | F9 | Generalization: procedures B and C by config only | Planned | G4, F5, F8, G6 |
@@ -322,6 +322,9 @@ Gotchas:
   train a small closed-set detector. Its licence must be checked the same way.
 
 ### F4. Teach from a prompt
+- [x] Built 2026-12-05: `backend/app/learning/draft.py` (numbered-step question per frame, majority smoothing, segments), draft job in `backend/app/learning/jobs.py`, `POST /v1/learning/draft`, Label page **Draft** button (loads unsaved)
+- [x] Verify so far: 5 tests with a scripted model; real Qwen3-VL 2B on the toy video: 19 of 19 frames right, 6 s
+- [ ] Open: mean boundary error on real demo videos (needs the user's labelled videos); one still frame cannot show motion, so rotate vs flip may need a short clip per question
 - [ ] Depends: F3 gate, G5
 - [ ] Change: VLM drafts step boundaries on demo videos from the step list; user corrects in the Label page; then `vi teach`
 - [ ] Verify: drafted boundaries vs human labels (mean boundary error in seconds), labelling time saved

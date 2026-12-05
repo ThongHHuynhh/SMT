@@ -63,6 +63,9 @@ export function LabelPage() {
   const [newStep, setNewStep] = useState("");
   const [status, setStatus] = useState<{ text: string; tone: Tone }>({ text: "", tone: "muted" });
   const [armed, confirm] = useConfirm();
+  // A draft job and what the page showed when it was asked for (segments and procedure as JSON).
+  const [drafting, setDrafting] = useState<{ job: string; video: string; procedure: string; segments: string } | null>(null);
+  const [posting, setPosting] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const video = videos?.find((v) => v.id === videoId);
@@ -80,6 +83,10 @@ export function LabelPage() {
   videoIdRef.current = videoId;
   const draftIdRef = useRef(draft?.id);
   draftIdRef.current = draft?.id;
+  const procJsonRef = useRef("");
+  procJsonRef.current = JSON.stringify(draft);
+  const segmentsRef = useRef(segments);
+  segmentsRef.current = segments;
 
   useEffect(() => {
     api.videos().then((v) => { setVideos(v); if (v[0]) setVideoId((c) => c || v[0]!.id); }, (e) => { setVideos([]); setStatus({ text: `Videos: ${errorText(e)}`, tone: "danger" }); });
@@ -284,6 +291,67 @@ export function LabelPage() {
     }
   };
 
+  // ---- draft labels (F4): a vision model proposes segments; they load unsaved for review.
+  useEffect(() => {
+    if (!drafting) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      let job;
+      try {
+        job = await api.learningJob(drafting.job);
+      } catch (e) {
+        if (!live) return;
+        setStatus({ text: `Draft: ${errorText(e)}`, tone: "danger" });
+        return setDrafting(null);
+      }
+      if (!live) return;
+      if (job.status === "queued" || job.status === "running") {
+        setStatus({ text: job.status === "queued" ? "Draft queued" : `Drafting ${Math.round(job.progress * 100)}%`, tone: "muted" });
+        timer = setTimeout(() => void poll(), 1000);
+        return;
+      }
+      setDrafting(null);
+      if (job.status !== "done") return setStatus({ text: job.status === "cancelled" ? "Draft stopped" : `Draft failed · ${job.error ?? ""}`, tone: job.status === "cancelled" ? "muted" : "danger" });
+      if (videoIdRef.current !== drafting.video || procJsonRef.current !== drafting.procedure) return setStatus({ text: "Draft ignored: video or procedure changed", tone: "warn" });
+      if (JSON.stringify(segmentsRef.current) !== drafting.segments && !window.confirm("Segments changed while drafting. Replace them with the draft?")) return setStatus({ text: "Draft not loaded", tone: "muted" });
+      const found = sortSegments(job.result?.segments ?? []);
+      setSegments(found);
+      setSelSeg(null);
+      setPendingStart(null);
+      const unreadable = job.result?.unreadable ?? 0;
+      setStatus({ text: `Draft: ${found.length} segments${unreadable ? ` · ${unreadable} of ${job.result?.samples ?? 0} frames unreadable` : ""} · review, then save`, tone: "ok" });
+    };
+    void poll();
+    return () => { live = false; clearTimeout(timer); };
+  }, [drafting]);
+
+  const postingRef = useRef(false);
+  const startDraft = async () => {
+    if (!videoId || !draft || postingRef.current || drafting) return;
+    const req = { video_id: videoId, procedure_id: draft.id };
+    const shown = { video: videoId, procedure: JSON.stringify(draft), segments: JSON.stringify(segments) };
+    postingRef.current = true;
+    setPosting(true);
+    try {
+      const job = await api.draftLabels(req);
+      setDrafting({ job: job.id, ...shown });
+    } catch (e) {
+      setStatus({ text: `Draft: ${errorText(e)}`, tone: "danger" });
+    } finally {
+      postingRef.current = false;
+      setPosting(false);
+    }
+  };
+  const stopDraft = async () => {
+    if (!drafting) return;
+    try {
+      await api.cancelJob(drafting.job);
+    } catch (e) {
+      setStatus({ text: `Draft: ${errorText(e)}`, tone: "danger" });
+    }
+  };
+
   const changeVideo = (id: string) => {
     if (labelsUnsaved && !window.confirm("Discard unsaved labels?")) return;
     setVideoId(id);
@@ -364,6 +432,11 @@ export function LabelPage() {
             <span className={`min-w-0 flex-1 truncate text-xs ${problems.length ? "text-warn" : "text-muted"}`} title={problems.join("\n")}>
               {problems.length ? `${problems.length} problem${problems.length > 1 ? "s" : ""}: ${problems[0]}` : ""}
             </span>
+            <Button className="w-24" disabled={posting || (!drafting && (!videoId || !draft || procDirty || !savedProcJson))}
+              onClick={() => drafting ? void stopDraft() : segments.length ? confirm("draft", () => void startDraft()) : void startDraft()}
+              title={drafting ? "Stop drafting" : procDirty || !savedProcJson ? "Save the procedure first" : "Let a vision model propose segments (replaces the list; nothing is saved)"}>
+              {drafting ? "Stop" : armed === "draft" ? "Replace?" : "Draft"}
+            </Button>
             <Button variant="primary" className="w-28" disabled={!videoId || !draft || procDirty || !savedProcJson || !labelsUnsaved}
               onClick={() => void saveLabels()} title={procDirty || !savedProcJson ? "Save the procedure first" : "Save labels"}>Save labels{labelsUnsaved ? " ●" : ""}</Button>
           </div>

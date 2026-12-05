@@ -1,4 +1,4 @@
-"""HTTP API v1: taught prototype sets, background teach and benchmark jobs."""
+"""HTTP API v1: taught prototype sets, background teach, benchmark and draft-label jobs."""
 
 from typing import Any
 
@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.learning.jobs import (
     BenchmarkRequest,
+    DraftRequest,
     Job,
     JobError,
     JobNotFound,
@@ -49,6 +50,12 @@ def start_teach(request: Request, body: TeachRequest) -> Job:
 def start_benchmark(request: Request, body: BenchmarkRequest) -> Job:
     """Queue scoring a saved graph's step matching on the procedure's test videos."""
     return _submit(_jobs(request).submit_benchmark, body)
+
+
+@router.post("/learning/draft", status_code=202)
+def start_draft(request: Request, body: DraftRequest) -> Job:
+    """Queue drafting step labels for one video with a vision model (never saved by itself)."""
+    return _submit(_jobs(request).submit_draft, body)
 
 
 @router.get("/learning/jobs")

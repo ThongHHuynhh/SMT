@@ -145,11 +145,12 @@ export type BenchmarkOverall = {
   videos: number; cells: number; accuracy: number; macro_f1: number; per_class_f1: Record<string, number>; edit: number;
   "f1@10": number; "f1@25": number; "f1@50": number; unknown_rate: number; missing_rate: number; live_macro_f1: number;
 };
+export type DraftRequest = { video_id: string; procedure_id: string; model?: "qwen3-vl-2b" | "qwen3-vl-2b-ollama"; every_s?: number; smooth?: number; min_s?: number };
 export type LearningJob = {
-  id: string; kind: "teach" | "benchmark"; status: JobStatus; progress: number;
-  request: TeachRequest | LearningRequest; created_at: string; started_at: string | null; finished_at: string | null;
+  id: string; kind: "teach" | "benchmark" | "draft"; status: JobStatus; progress: number;
+  request: TeachRequest | LearningRequest | DraftRequest; created_at: string; started_at: string | null; finished_at: string | null;
   error: string | null;
-  result: (Record<string, unknown> & { overall?: BenchmarkOverall; references?: Record<string, number>; name?: string }) | null;
+  result: (Record<string, unknown> & { overall?: BenchmarkOverall; references?: Record<string, number>; name?: string; segments?: Segment[]; samples?: number; unreadable?: number }) | null;
 };
 
 export type RunStatus = "queued" | "running" | "done" | "failed";
@@ -381,6 +382,9 @@ export const api = {
   teach: async (req: TeachRequest) => (await request<LearningJob>("POST", "/learning/teach", req)).data,
   benchmark: async (req: LearningRequest) => (await request<LearningJob>("POST", "/learning/benchmark", req)).data,
   learningJobs: (signal?: AbortSignal) => get<LearningJob[]>("/learning/jobs", signal),
+  learningJob: (id: string, signal?: AbortSignal) => get<LearningJob>(`/learning/jobs/${enc(id)}`, signal),
+  /** Draft step segments for one video with a vision model; never saved by itself. */
+  draftLabels: async (req: DraftRequest) => (await request<LearningJob>("POST", "/learning/draft", req)).data,
   cancelJob: async (id: string) => (await request<LearningJob>("POST", `/learning/jobs/${enc(id)}/cancel`)).data,
 
   startRun: async (req: RunRequest) => (await request<Run>("POST", "/runs", req)).data,
