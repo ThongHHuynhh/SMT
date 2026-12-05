@@ -341,6 +341,7 @@ Gotchas:
 - [ ] Verify: a fixed set of 20 written goals with hand-built reference graphs: share that compile first time, share that match the reference after review, edits needed per draft, time to a deployed graph vs building by hand
 
 ### F8. AWS control plane
+- [x] F8a built 2026-12-05: `backend/app/storage/blob.py` (local / S3, safe keys), `backend/app/storage/queue.py` (memory / SQS, visibility timeout, at least once), settings `VI_BLOB_BACKEND`, `VI_QUEUE_BACKEND` and the S3/SQS fields; tested against moto, not real AWS
 - [ ] Depends: F6
 - [ ] Change: S3 and RDS adapters, registry API, SQS teach queue + GPU worker, device enrollment, deployment pull, event push, infrastructure as code
 - [ ] Verify: live (teach in AWS, edge pulls the recipe, cut the network for 10 min, events arrive once after reconnect), perf (sync lag and upload volume per hour)

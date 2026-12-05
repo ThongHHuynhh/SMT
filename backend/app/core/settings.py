@@ -3,6 +3,7 @@
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -39,6 +40,17 @@ class Settings(BaseSettings):
     # "via Ollama" choices of Ask about picture). Set by the operator, never by a graph,
     # so a graph cannot send camera pictures elsewhere (VI_VLM_URL).
     vlm_url: str = "http://127.0.0.1:11434/v1"
+    # F8 storage. Blobs: "local" (<data_dir>/blobs) or "s3" (VI_S3_BUCKET, VI_S3_PREFIX).
+    # Job queue: "memory" (in this process) or "sqs" (VI_SQS_QUEUE_URL). AWS needs the aws
+    # extra; credentials come from the usual AWS variables or instance role.
+    # VI_AWS_ENDPOINT_URL points both at a stand-in (moto, LocalStack) instead of AWS.
+    blob_backend: Literal["local", "s3"] = "local"
+    s3_bucket: str = ""
+    s3_prefix: str = ""
+    queue_backend: Literal["memory", "sqs"] = "memory"
+    sqs_queue_url: str = ""
+    aws_region: str = ""
+    aws_endpoint_url: str = ""
 
     @property
     def models_dir(self) -> Path:
@@ -53,6 +65,10 @@ class Settings(BaseSettings):
     @property
     def deployments_dir(self) -> Path:
         return self.data_dir / "deployments"
+
+    @property
+    def blobs_dir(self) -> Path:
+        return self.data_dir / "blobs"
 
 
 @lru_cache

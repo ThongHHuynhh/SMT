@@ -202,6 +202,11 @@ Environment variables, or a `.env` file in the working folder.
 | `VI_DATABASE_URL` | SQLite in `VI_DATA_DIR` | SQLAlchemy URL |
 | `VI_STATION_ID` | `station-1` | Station name written on every event |
 | `VI_VLM_URL` | `http://127.0.0.1:11434/v1` | OpenAI-compatible server for the "via Ollama" vision models |
+| `VI_BLOB_BACKEND` | `local` | `local` (`VI_DATA_DIR/blobs`) or `s3` (needs `uv sync --extra aws`) |
+| `VI_S3_BUCKET`, `VI_S3_PREFIX` | empty | Bucket and key prefix for `s3` |
+| `VI_QUEUE_BACKEND` | `memory` | Job queue: `memory` (this process) or `sqs` |
+| `VI_SQS_QUEUE_URL` | empty | Queue URL for `sqs` |
+| `VI_AWS_REGION`, `VI_AWS_ENDPOINT_URL` | empty | AWS region; endpoint of a stand-in (moto, LocalStack) instead of AWS |
 
 ## Docker
 
