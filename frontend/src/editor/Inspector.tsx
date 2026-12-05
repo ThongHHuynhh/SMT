@@ -1,6 +1,6 @@
 // Param form generated from a node's params_schema.
 import { useEffect, useMemo, useState } from "react";
-import type { NodeType } from "../api";
+import { api, type NodeType, type PrototypeSet } from "../api";
 import { Button } from "../components/ui";
 import { checkValue, optionLabel, parseNumberInput, rangeText, schemaToFields, type FormField } from "../lib/schemaForm";
 import { portColor } from "../lib/ports";
@@ -31,6 +31,29 @@ function ZonesField({ id, value, readOnly, onChange }: { id: string; value: unkn
   );
 }
 
+/** Taught prototype sets to pick from; a name not in the list is kept and marked. */
+function PrototypesField({ id, value, readOnly, onChange }: { id: string; value: unknown; readOnly: boolean; onChange: (v: unknown) => void }) {
+  const [sets, setSets] = useState<PrototypeSet[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.prototypes().then((s) => live && setSets(s), () => live && setSets([]));
+    return () => { live = false; };
+  }, []);
+  const current = typeof value === "string" ? value : "";
+  const known = sets?.some((s) => s.name === current) ?? true;
+  return (
+    <select id={id} className="field w-full" disabled={readOnly} aria-invalid={!known} value={current}
+      title={known ? "Taught sets (Teach page)" : `Set ${current} is not taught`}
+      onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}>
+      <option value="">{sets === null ? "Loading…" : "none"}</option>
+      {current && !known && <option value={current}>{current} (not taught)</option>}
+      {sets?.filter((s) => !s.error).map((s) => (
+        <option key={s.name} value={s.name} title={`${s.procedure_id} · ${s.encoder_id}`}>{s.name} · {s.procedure_id}</option>
+      ))}
+    </select>
+  );
+}
+
 function ParamField({ field, params, onChange, readOnly }: {
   field: FormField; params: Record<string, unknown>; onChange: (key: string, v: unknown) => void; readOnly: boolean;
 }) {
@@ -42,7 +65,9 @@ function ParamField({ field, params, onChange, readOnly }: {
   const tip = [field.description, rangeText(field), field.hasDefault ? `Default: ${show(field.default) || "empty"}` : ""].filter(Boolean).join("\n");
 
   let control;
-  if (field.widget === "zones") {
+  if (field.widget === "prototypes") {
+    control = <PrototypesField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
+  } else if (field.widget === "zones") {
     control = <ZonesField id={id} value={effective} readOnly={readOnly} onChange={(z) => onChange(field.key, z)} />;
   } else if (field.widget === "event_filter") {
     control = <EventFilterField id={id} value={set ? raw : field.default} categories={field.options.map(String)} readOnly={readOnly} onChange={(f) => onChange(field.key, f)} />;

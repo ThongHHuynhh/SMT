@@ -288,3 +288,144 @@ def test_vjepa2_preprocessing_keeps_the_frame_edges():
     middle_row = pixels[0, 0, 0, INPUT_SIZE // 2]
 
     assert float(middle_row[0]) > 1.0 and float(middle_row[-1]) > 1.0
+
+
+def _wait_job(client, job_id, timeout=60.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = client.get(f"/v1/learning/jobs/{job_id}").json()
+        if job["status"] in ("done", "failed", "cancelled"):
+            return job
+        time.sleep(0.1)
+    raise AssertionError(f"job {job_id} did not finish: {job}")
+
+
+def test_teach_and_benchmark_through_the_api(library):
+    with TestClient(create_app(Settings(data_dir=library["data"]))) as client:
+        assert client.put("/v1/graphs/steps", json=GRAPH).status_code == 200
+        assert client.get("/v1/prototypes").json() == []
+
+        job = client.post("/v1/learning/teach", json={
+            "name": "toy", "graph_name": "steps", "procedure_id": "toy"})
+        assert job.status_code == 202, job.text
+        taught = _wait_job(client, job.json()["id"])
+        assert taught["status"] == "done", taught
+        assert taught["progress"] == 1.0
+        assert set(taught["result"]["references"]) == {"slide", "lift", IDLE}
+
+        sets = client.get("/v1/prototypes").json()
+        assert [s["name"] for s in sets] == ["toy"]
+        assert sets[0]["procedure_id"] == "toy" and sets[0]["references"]["slide"] > 0
+        assert {s["video_id"] for s in sets[0]["sources"]} == {
+            library["ids"]["demo1"], library["ids"]["demo2"]}
+
+        job = client.post("/v1/learning/benchmark", json={"graph_name": "steps",
+                                                         "procedure_id": "toy"})
+        assert job.status_code == 202, job.text
+        scored = _wait_job(client, job.json()["id"])
+        assert scored["status"] == "done", scored
+        assert scored["result"]["overall"]["macro_f1"] >= 80
+        listed = client.get("/v1/learning/jobs").json()
+        assert [j["kind"] for j in listed] == ["benchmark", "teach"]
+
+
+def test_learning_jobs_refuse_bad_requests_up_front(library):
+    with TestClient(create_app(Settings(data_dir=library["data"]))) as client:
+        client.put("/v1/graphs/steps", json=GRAPH)
+        no_graph = client.post("/v1/learning/teach", json={
+            "name": "toy", "graph_name": "nope", "procedure_id": "toy"})
+        no_demos = client.post("/v1/learning/teach", json={
+            "name": "toy", "graph_name": "steps", "procedure_id": "other"})
+        bad_name = client.post("/v1/learning/teach", json={
+            "name": "a b", "graph_name": "steps", "procedure_id": "toy"})
+        unset = dict(GRAPH, nodes=[dict(n, params={}) if n["id"] == "match" else n
+                                   for n in GRAPH["nodes"]])
+        client.put("/v1/graphs/unset", json=unset)
+        no_set = client.post("/v1/learning/benchmark", json={"graph_name": "unset",
+                                                            "procedure_id": "toy"})
+        missing = client.get("/v1/learning/jobs/abc123")
+
+    assert no_graph.status_code == 422 and "not found" in no_graph.json()["detail"]
+    assert no_demos.status_code == 422 and "no demo videos" in no_demos.json()["detail"]
+    assert bad_name.status_code == 422
+    assert no_set.status_code == 422 and "prototypes" in no_set.json()["detail"]
+    assert missing.status_code == 404
+
+
+def test_learning_job_cancel_and_restart_marks(library, tmp_path):
+    import threading
+
+    from app.learning.jobs import JobStatus, LearningJobs, TeachRequest
+    from app.learning.service import Library
+    from app.library.graphs import GraphLibrary
+
+    graphs = GraphLibrary(tmp_path / "graphs")
+    graphs.put("steps", parse_graph(GRAPH))
+    lock = threading.Lock()
+    jobs = LearningJobs(tmp_path / "jobs", registry=default_registry,
+                        library=Library.at(library["data"]), load_graph=graphs.get,
+                        gpu_lock=lock)
+    request = TeachRequest(name="toy", graph_name="steps", procedure_id="toy")
+    with lock:  # a run holds the GPU: the jobs stay queued
+        jobs.start()
+        first, second = jobs.submit_teach(request), jobs.submit_teach(request)
+        assert jobs.cancel(second.id).status is JobStatus.CANCELLED
+    import time
+    deadline = time.monotonic() + 60
+    while jobs.get(first.id).status not in (JobStatus.DONE, JobStatus.FAILED):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert jobs.get(first.id).status is JobStatus.DONE
+    assert jobs.get(second.id).status is JobStatus.CANCELLED  # never ran
+    jobs.stop()
+
+    # A job left queued by a crash is failed at the next start.
+    third = jobs.get(first.id).model_copy(update={"id": "crashed1", "status": JobStatus.QUEUED})
+    (tmp_path / "jobs" / "crashed1.json").write_text(third.model_dump_json())
+    again = LearningJobs(tmp_path / "jobs", registry=default_registry,
+                         library=Library.at(library["data"]), load_graph=graphs.get)
+    assert again.get("crashed1").status is JobStatus.FAILED
+
+
+def test_cancel_stops_a_running_teach_without_saving(library, tmp_path):
+    import threading
+
+    from app.learning.service import Cancelled, Library, teach
+
+    cancel = threading.Event()
+    seen: list[float] = []
+
+    def progress(fraction: float) -> None:
+        seen.append(fraction)
+        cancel.set()  # cancel on the first tick
+
+    with pytest.raises(Cancelled):
+        teach("toy", parse_graph(GRAPH), default_registry, Library.at(library["data"]),
+              procedure="toy", progress=progress, cancel=cancel)
+    assert seen and 0 < seen[0] < 1
+    assert not (library["data"] / "prototypes" / "toy").exists()
+
+
+def test_prototype_saves_swap_atomically_and_old_sets_still_load(tmp_path):
+    def make(n: int) -> PrototypeSet:
+        return PrototypeSet(name="s", encoder_id="e", procedure_id="p", labels=["a"] * n,
+                            vectors=np.ones((n, 4), np.float32))
+
+    folder = make(2).save(tmp_path)
+    make(3).save(tmp_path)
+    make(5).save(tmp_path)
+    index = json.loads((folder / "index.json").read_text())
+    versioned = sorted(p.name for p in folder.glob("vectors-*.npy"))
+    assert index["vectors"] in versioned and len(versioned) == 3  # old files kept 10 min
+    assert len(PrototypeSet.load(tmp_path, "s").labels) == 5
+    assert np.load(folder / "vectors.npy").shape == (5, 4)  # for older releases
+
+    # A set written before versioned files (no "vectors" key) still loads.
+    del index["vectors"]
+    (folder / "index.json").write_text(json.dumps(index))
+    assert len(PrototypeSet.load(tmp_path, "s").vectors) == 5
+    index["vectors"] = "../x.npy"
+    (folder / "index.json").write_text(json.dumps(index))
+    with pytest.raises(ValueError, match="bad vectors file name"):
+        PrototypeSet.load(tmp_path, "s")

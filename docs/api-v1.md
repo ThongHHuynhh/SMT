@@ -105,9 +105,18 @@ points, hands: 21 points; left/right are the person's own sides).
 | DELETE | `/procedures/{id}` | | 204 | A2 |
 | GET | `/videos/{id}/labels` | | `Labels` (404 if none) | A2 |
 | PUT | `/videos/{id}/labels` | `Labels` without `updated_at` | `Labels`; 422 on overlap, out of range, unknown step | A2 |
+| GET | `/labels` | | `{video_id, procedure_id, role, segments (count), updated_at}[]` | S1 |
+| GET | `/prototypes` | | taught sets `{name, procedure_id, encoder_id, created_at, references: {step: count}, sources: [{video_id, windows}]}[]`; an unreadable set is `{name, error}` | S1 |
+| POST | `/learning/teach` | `{name, graph_name, procedure_id, video_ids?, stride_s=0.5, max_side=640}` | `Job` (202); 422 when the graph has no embedding node or no demo videos are labelled | S1 |
+| POST | `/learning/benchmark` | `{graph_name, procedure_id, video_ids?, stride_s=0.5, max_side=640}` | `Job` (202); 422 when the graph uses no taught set or no test videos are labelled | S1 |
+| GET | `/learning/jobs`, `/learning/jobs/{id}` | | `Job` = `{id, kind: teach|benchmark, status: queued|running|done|failed|cancelled, progress, request, graph, created_at, started_at, finished_at, error, result}`; newest first | S1 |
+| POST | `/learning/jobs/{id}/cancel` | | `Job`; a running job stops after its current frame and saves nothing | S1 |
 | POST | `/runs` | `{video_id, graph? or graph_name?, stride_s=0.5, max_side=640, store_events=false}` | `Run` (202) | A2 |
 | GET | `/runs` | | `Run[]` without ticks, newest first | A2 |
 | GET | `/runs/{id}` | | `Run` with `ticks` | A2 |
 
 Runs execute one at a time in the background on the source clock (same as `vi run`).
+Teach and benchmark jobs run on their own worker, one at a time, and share one GPU lock with
+runs: a run waits (stays `queued`) while a job works, and the other way round. A job copies
+the saved graph when it is queued. A teach job replaces a set of the same name, like `vi teach`.
 `store_events=false` runs in preview mode: nothing is written to the event database.

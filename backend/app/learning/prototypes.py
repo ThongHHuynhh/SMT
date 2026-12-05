@@ -5,10 +5,20 @@ node) over each demo video, so teach-time and run-time windows, crops and model
 settings are identical. Every window embedding is kept (not just one mean per
 step), so several valid ways of doing a step stay separate.
 
-Stored as ``<dir>/<name>/vectors.npy`` (M x D float32) and ``index.json``.
+Stored as ``<dir>/<name>/index.json`` plus the vectors file it names
+(``vectors-<id>.npy``, M x D float32). Writing a new vectors file and then
+replacing ``index.json`` makes a save atomic: a reader sees the old set or the
+new one, never old labels with new vectors. ``vectors.npy`` is also written,
+after the index, for releases before 2026-12-05 that read only that file.
 """
 
+import io
 import json
+import re
+import threading
+import time
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +39,10 @@ from app.runtime.graph_inputs import window_camera, window_seconds
 from app.runtime.runner import OfflineRunner
 from app.runtime.sources import VideoFileSource
 
+_VECTORS_FILE = re.compile(r"vectors(-[0-9a-f]{1,32})?\.npy")
+# Superseded vectors files are deleted only when this old: a reader holding the old index,
+# or another process saving the same set right now, still finds its file.
+KEEP_OLD_VECTORS_S = 600
 MIN_STEP_COVER = 0.6  # a window is labelled with a step if it covers at least this share of it
 MAX_IDLE_COVER = 0.2  # ... and labelled idle if no step covers more than this share
 
@@ -57,15 +71,27 @@ class PrototypeSet:
             raise PrototypeError(f"invalid prototype set name {self.name!r}")
         folder = root / self.name
         folder.mkdir(parents=True, exist_ok=True)
-        tmp = folder / "vectors.npy.tmp"
-        with tmp.open("wb") as handle:
-            np.save(handle, self.vectors.astype(np.float32), allow_pickle=False)
-        tmp.replace(folder / "vectors.npy")
+        buffer = io.BytesIO()
+        np.save(buffer, self.vectors.astype(np.float32), allow_pickle=False)
+        data = buffer.getvalue()
+        vectors_file = f"vectors-{uuid.uuid4().hex[:16]}.npy"
+        replace_atomic(folder / vectors_file, data)
         index = {"name": self.name, "encoder_id": self.encoder_id,
                  "pipeline_hash": self.pipeline_hash,
                  "procedure_id": self.procedure_id, "labels": self.labels,
-                 "created_at": self.created_at.isoformat(), "sources": self.sources}
-        replace_atomic(folder / "index.json", json.dumps(index, indent=2))
+                 "created_at": self.created_at.isoformat(), "sources": self.sources,
+                 "vectors": vectors_file}
+        replace_atomic(folder / "index.json", json.dumps(index, indent=2))  # the commit point
+        replace_atomic(folder / "vectors.npy", data)  # for older releases
+        current = _vectors_name(folder)  # re-read: another process may have saved meanwhile
+        now = time.time()
+        for old in folder.glob("vectors-*.npy"):
+            try:
+                stale = now - old.stat().st_mtime > KEEP_OLD_VECTORS_S
+            except OSError:
+                continue
+            if old.name not in (vectors_file, current) and stale:
+                old.unlink(missing_ok=True)
         return folder
 
     @classmethod
@@ -73,8 +99,15 @@ class PrototypeSet:
         folder = root / name
         if not is_safe_name(name) or not (folder / "index.json").is_file():
             raise PrototypeError(f"prototype set {name!r} not found in {root}")
-        index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-        vectors = np.load(folder / "vectors.npy", allow_pickle=False)
+        for _ in range(3):  # an index replaced while reading: read the new pair
+            text = (folder / "index.json").read_text(encoding="utf-8")
+            index = json.loads(text)
+            vectors_file = str(index.get("vectors", "vectors.npy"))
+            if not _VECTORS_FILE.fullmatch(vectors_file):
+                raise PrototypeError(f"prototype set {name!r} is damaged: bad vectors file name")
+            vectors = np.load(folder / vectors_file, allow_pickle=False)
+            if (folder / "index.json").read_text(encoding="utf-8") == text:
+                break
         if len(vectors) != len(index["labels"]):
             raise PrototypeError(f"prototype set {name!r} is damaged: label count mismatch")
         return cls(name=index["name"], encoder_id=index["encoder_id"],
@@ -83,6 +116,38 @@ class PrototypeSet:
                    pipeline_hash=str(index.get("pipeline_hash", "")),
                    created_at=datetime.fromisoformat(index["created_at"]),
                    sources=list(index.get("sources", [])))
+
+
+def _vectors_name(folder: Path) -> str | None:
+    """The vectors file the current index names, if any."""
+    try:
+        name = json.loads((folder / "index.json").read_text(encoding="utf-8")).get("vectors")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return name if isinstance(name, str) and _VECTORS_FILE.fullmatch(name) else None
+
+
+def list_prototype_sets(root: Path) -> list[dict[str, Any]]:
+    """Name, procedure, model, references per class and sources of each saved set (index
+    files only, no vectors). Unreadable sets are listed with an error."""
+    rows: list[dict[str, Any]] = []
+    if not root.is_dir():
+        return rows
+    for folder in sorted(p for p in root.iterdir() if p.is_dir() and is_safe_name(p.name)):
+        index_path = folder / "index.json"
+        if not index_path.is_file():
+            continue
+        try:
+            index = json.loads(index_path.read_text(encoding="utf-8"))
+            labels = [str(label) for label in index["labels"]]
+            rows.append({"name": folder.name, "procedure_id": str(index["procedure_id"]),
+                         "encoder_id": str(index["encoder_id"]),
+                         "created_at": str(index["created_at"]),
+                         "references": {c: labels.count(c) for c in sorted(set(labels))},
+                         "sources": list(index.get("sources", []))})
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            rows.append({"name": folder.name, "error": f"unreadable: {exc}"})
+    return rows
 
 
 def upstream_graph(graph: GraphSpec, node_id: str) -> GraphSpec:
@@ -130,8 +195,11 @@ def window_label(segments: list[Segment], start: float, end: float) -> str | Non
 
 
 def embed_video(graph: GraphSpec, registry: Registry, video: Path, *, stride_s: float,
-                max_side: int | None) -> list[Embedding]:
-    """Run ``graph`` over a video and collect the model node's embedding at every tick."""
+                max_side: int | None, on_time: Callable[[float], None] | None = None,
+                cancel: threading.Event | None = None) -> list[Embedding]:
+    """Run ``graph`` over a video and collect the model node's embedding at every tick.
+
+    ``on_time`` gets each tick's time; ``cancel`` stops the replay after the current frame."""
     node_id = embedding_node(graph, registry)
     compiled = compile_graph(upstream_graph(graph, node_id), registry)
     camera = window_camera(compiled)
@@ -146,24 +214,36 @@ def embed_video(graph: GraphSpec, registry: Registry, video: Path, *, stride_s: 
         emb = result.outputs.get(node_id, {}).get("embedding")
         if isinstance(emb, Embedding):
             embeddings.append(emb)
+        if on_time is not None:
+            on_time(result.tick_ts)
 
     OfflineRunner(VideoFileSource(video, camera_id=camera, max_side=max_side), buffer, engine,
-                  stride_s=stride_s, on_tick=on_tick).run()
+                  stride_s=stride_s, on_tick=on_tick, cancel=cancel).run()
     return embeddings
 
 
 def build_prototypes(name: str, graph: GraphSpec, registry: Registry,
                      demos: list[tuple[Path, Labels]], *, stride_s: float = 0.5,
-                     max_side: int | None = 640) -> PrototypeSet:
+                     max_side: int | None = 640,
+                     progress: Callable[[int, int, float], None] | None = None,
+                     cancel: threading.Event | None = None) -> PrototypeSet:
+    """``progress(done, total, video_ts)`` per tick; a set ``cancel`` stops early (the caller
+    must not save the partial set)."""
     if not demos:
         raise PrototypeError("no demo videos: label at least one video with role 'demo'")
     procedures = {labels.procedure_id for _, labels in demos}
     if len(procedures) != 1:
         raise PrototypeError(f"demo videos belong to different procedures: {sorted(procedures)}")
     vectors, labels, sources, encoder_ids = [], [], [], set()
-    for path, video_labels in demos:
+    for done, (path, video_labels) in enumerate(demos):
         kept = 0
-        for emb in embed_video(graph, registry, path, stride_s=stride_s, max_side=max_side):
+
+        def on_time(ts: float, done: int = done) -> None:
+            if progress is not None:
+                progress(done, len(demos), ts)
+
+        for emb in embed_video(graph, registry, path, stride_s=stride_s, max_side=max_side,
+                               on_time=on_time, cancel=cancel):
             label = window_label(video_labels.segments, emb.t_start, emb.t_end)
             encoder_ids.add(emb.encoder_id)
             if label is None:
@@ -172,6 +252,8 @@ def build_prototypes(name: str, graph: GraphSpec, registry: Registry,
             labels.append(label)
             kept += 1
         sources.append({"video_id": video_labels.video_id, "windows": kept})
+        if cancel is not None and cancel.is_set():
+            break
     if len(encoder_ids) != 1:
         raise PrototypeError(f"expected one encoder, got {sorted(encoder_ids) or 'none'}")
     taught = set(labels) - {IDLE}

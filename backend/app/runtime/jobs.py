@@ -213,12 +213,16 @@ def tick_record(result: TickResult) -> dict[str, Any]:
 class RunManager:
     def __init__(self, root: Path, *, videos: VideoLibrary, registry: Registry,
                  events: EventStore, station_id: str, prototypes_dir: Path | None = None,
-                 examples_dir: Path | None = None) -> None:
+                 examples_dir: Path | None = None,
+                 gpu_lock: "threading.Lock | None" = None) -> None:
+        """``gpu_lock`` is held while a run works; teach and benchmark jobs share it, so
+        their models never load on the GPU at the same time as a run's."""
         self.root = root
         self.prototypes_dir, self.examples_dir = prototypes_dir, examples_dir
         self.root.mkdir(parents=True, exist_ok=True)
         self.videos, self.registry, self.events = videos, registry, events
         self.station_id = station_id
+        self.gpu_lock = gpu_lock or threading.Lock()
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.Lock()
         self._active: Run | None = None
@@ -295,7 +299,10 @@ class RunManager:
             if self._stopping.is_set():
                 break
             try:
-                self._execute(self._load(run_id))
+                with self.gpu_lock:  # the run stays queued while a teach job holds the GPU
+                    if self._stopping.is_set():
+                        break
+                    self._execute(self._load(run_id))
             except Exception:  # one broken run (disk full, bad file) must not stop the worker
                 log.exception("run %s could not be executed or saved", run_id)
             finally:

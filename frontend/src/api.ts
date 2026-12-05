@@ -130,6 +130,27 @@ export type Labels = {
   updated_at: string;
 };
 
+export type LabelSummary = { video_id: string; procedure_id: string; role: "demo" | "test"; segments: number; updated_at: string };
+
+/** A taught set; `error` instead of the fields when its files are unreadable. */
+export type PrototypeSet = {
+  name: string; procedure_id?: string; encoder_id?: string; created_at?: string;
+  references?: Record<string, number>; sources?: { video_id: string; windows: number }[]; error?: string;
+};
+export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+export type LearningRequest = { graph_name: string; procedure_id: string; video_ids?: string[] | null; stride_s?: number; max_side?: number | null };
+export type TeachRequest = LearningRequest & { name: string };
+export type BenchmarkOverall = {
+  videos: number; cells: number; accuracy: number; macro_f1: number; per_class_f1: Record<string, number>; edit: number;
+  "f1@10": number; "f1@25": number; "f1@50": number; unknown_rate: number; missing_rate: number; live_macro_f1: number;
+};
+export type LearningJob = {
+  id: string; kind: "teach" | "benchmark"; status: JobStatus; progress: number;
+  request: TeachRequest | LearningRequest; created_at: string; started_at: string | null; finished_at: string | null;
+  error: string | null;
+  result: (Record<string, unknown> & { overall?: BenchmarkOverall; references?: Record<string, number>; name?: string }) | null;
+};
+
 export type RunStatus = "queued" | "running" | "done" | "failed";
 export type NodeTickStatus = { status: "ok" | "skipped" | "failed" | "preview_blocked"; ms: number; message: string };
 export type Tick = {
@@ -353,6 +374,13 @@ export const api = {
   /** Draft a graph for review; never saves or deploys. 502 = the provider failed. */
   assistDraft: async (goal: string, provider: AssistProviderName, signal?: AbortSignal) =>
     (await request<AssistDraft>("POST", "/assist/draft", { goal, provider }, { signal })).data,
+
+  labelSummaries: () => get<LabelSummary[]>("/labels"),
+  prototypes: () => get<PrototypeSet[]>("/prototypes"),
+  teach: async (req: TeachRequest) => (await request<LearningJob>("POST", "/learning/teach", req)).data,
+  benchmark: async (req: LearningRequest) => (await request<LearningJob>("POST", "/learning/benchmark", req)).data,
+  learningJobs: (signal?: AbortSignal) => get<LearningJob[]>("/learning/jobs", signal),
+  cancelJob: async (id: string) => (await request<LearningJob>("POST", `/learning/jobs/${enc(id)}/cancel`)).data,
 
   startRun: async (req: RunRequest) => (await request<Run>("POST", "/runs", req)).data,
   runs: () => get<Run[]>("/runs"),

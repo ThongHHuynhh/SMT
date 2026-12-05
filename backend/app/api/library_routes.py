@@ -114,6 +114,14 @@ def delete_procedure(request: Request, procedure_id: str) -> Response:
     return Response(status_code=204)
 
 
+@router.get("/labels")
+def list_labels(request: Request) -> list[dict[str, Any]]:
+    """Every labelled video: procedure, role and segment count (no segments)."""
+    return [{"video_id": lab.video_id, "procedure_id": lab.procedure_id,
+             "role": lab.role.value, "segments": len(lab.segments),
+             "updated_at": lab.updated_at} for lab in _labels(request).list()]
+
+
 @router.get("/videos/{video_id}/labels")
 def get_labels(request: Request, video_id: str) -> Labels:
     try:

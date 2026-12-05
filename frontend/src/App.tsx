@@ -9,8 +9,9 @@ import { LabelPage } from "./pages/LabelPage";
 import { LivePage } from "./pages/LivePage";
 import { MetricsPage } from "./pages/MetricsPage";
 import { RunPage } from "./pages/RunPage";
+import { TeachPage } from "./pages/TeachPage";
 
-type Route = "editor" | "run" | "live" | "metrics" | "label" | "deployments" | "events";
+type Route = "editor" | "run" | "live" | "metrics" | "label" | "teach" | "deployments" | "events";
 
 const icon = (d: string) => (
   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -24,6 +25,7 @@ const NAV: { route: Route; label: string; tip: string; icon: ReactNode }[] = [
   { route: "live", label: "Live", tip: "Monitor the station camera with the deployed graph", icon: icon("M3 7h12v10H3zM15 10l6-3v10l-6-3") },
   { route: "metrics", label: "Metrics", tip: "Counts, rates and times per hour, shift or day", icon: icon("M5 20V10M12 20V4M19 20v-7") },
   { route: "label", label: "Label", tip: "Mark procedure steps in videos", icon: icon("M4 12h16M8 8v8M16 8v8") },
+  { route: "teach", label: "Teach", tip: "Teach steps from demo videos and score them on test videos", icon: icon("M4 19V9l8-5 8 5v10M9 19v-6h6v6") },
   { route: "deployments", label: "Deploys", tip: "Deployment revisions and rollback", icon: icon("M12 3v12M7 10l5 5 5-5M5 21h14") },
   { route: "events", label: "Events", tip: "Stored events, newest first", icon: icon("M4 6h16M4 12h16M4 18h10") },
 ];
@@ -114,6 +116,7 @@ export function App() {
           {route === "live" && <LivePage />}
           {route === "metrics" && <MetricsPage />}
           {route === "label" && <LabelPage />}
+          {route === "teach" && <TeachPage />}
           {route === "deployments" && <DeploymentsPage />}
           {route === "events" && <EventsPage />}
         </main>

@@ -1,5 +1,6 @@
 """FastAPI entry point: ``uvicorn app.main:create_app --factory``."""
 
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app import __version__
 from app.api.assist_routes import router as assist_router
+from app.api.learning_routes import router as learning_router
 from app.api.library_routes import router as library_router
 from app.api.live_routes import router as live_router
 from app.api.metrics_routes import router as metrics_router
@@ -21,6 +23,8 @@ from app.assist.config import AssistStore
 from app.assist.draft import Drafter
 from app.assist.prompt import system_prompt_with_examples
 from app.core.settings import Role, Settings, get_settings
+from app.learning.jobs import LearningJobs
+from app.learning.service import Library
 from app.library.annotations import LabelStore, ProcedureStore
 from app.library.graphs import GraphLibrary
 from app.library.videos import VideoLibrary
@@ -43,9 +47,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     data = settings.data_dir
     events = EventStore(engine)
     videos = VideoLibrary(data / "videos", max_bytes=settings.max_upload_mb * 1024**2)
+    gpu_lock = threading.Lock()  # one GPU job at a time: a background run or a teach job
     runs = RunManager(data / "runs", videos=videos, registry=default_registry, events=events,
                       station_id=settings.station_id, prototypes_dir=data / "prototypes",
-                      examples_dir=data / "examples")
+                      examples_dir=data / "examples", gpu_lock=gpu_lock)
+    labels = LabelStore(data / "labels")
+    graphs = GraphLibrary(data / "graphs", seed_dir=REPO_ROOT / "configs" / "graphs")
+    learning = LearningJobs(data / "learning", registry=default_registry,
+                            library=Library(videos, labels, data / "prototypes"),
+                            load_graph=graphs.get, gpu_lock=gpu_lock)
     deployments = DeploymentStore(settings.deployments_dir, default_registry,
                                   station_id=settings.station_id)
     # Live monitoring belongs to the edge; a cloud-only server has none.
@@ -57,11 +67,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         runs.start()
+        learning.start()
         if live is not None:
             live.open()
         yield
         if live is not None:
             live.close()
+        learning.stop()
         runs.stop()
 
     api = FastAPI(title="Visual Intelligence", version=__version__, lifespan=lifespan)
@@ -71,9 +83,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.live = live
     api.state.videos = videos
     api.state.procedures = ProcedureStore(data / "procedures")
-    api.state.labels = LabelStore(data / "labels")
-    api.state.graphs = GraphLibrary(data / "graphs", seed_dir=REPO_ROOT / "configs" / "graphs")
+    api.state.labels = labels
+    api.state.graphs = graphs
     api.state.runs = runs
+    api.state.learning = learning
     api.state.metrics = MetricLibrary(data / "metrics", seed_dir=REPO_ROOT / "configs" / "metrics")
     assist = AssistStore(data / "assist")
     api.state.assist = assist
@@ -89,6 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(live_router)
     api.include_router(metrics_router)
     api.include_router(assist_router)
+    api.include_router(learning_router)
     api.add_exception_handler(RequestValidationError, _validation_error)
 
     @api.get("/health")

@@ -22,7 +22,8 @@ from app.platform.types import (
 
 
 class MatchParams(BaseModel):
-    prototypes: str = Field(default="", description="Name of a taught prototype set.")
+    prototypes: str = Field(default="", description="Name of a taught prototype set.",
+                            json_schema_extra={"x-widget": "prototypes"})
     method: Method = Field(default=Method.KNN,
                            description="knn keeps step variations apart; prototype averages them.")
     k: int = Field(default=3, ge=1, le=50, description="References averaged per step (knn).")

@@ -37,7 +37,7 @@ cd frontend && npm ci && npm run build && cd ..
 uv run uvicorn app.main:create_app --factory --app-dir backend --port 8000
 ```
 
-Open `http://localhost:8000`. Pages: Editor, Run, Label, Deploys, Events.
+Open `http://localhost:8000`. Pages: Editor, Run, Live, Metrics, Label, Teach, Deploys, Events.
 For UI development run `npm run dev` in `frontend/` (port 5173, proxies `/v1` to 8000).
 
 ## Try it
@@ -59,11 +59,13 @@ Docs at `/docs`.
 
 Needs the model extra once: `uv sync --extra ml` (PyTorch CUDA 12.8, about 3 GB).
 
-1. Upload videos and label steps (web UI Label page, or `/v1/videos` and `/v1/videos/{id}/labels`).
+1. Upload videos (Run page) and label steps (Label page, or `/v1/videos` and `/v1/videos/{id}/labels`).
    Mark 1-5 videos `demo` and the rest `test`.
-2. Teach: `uv run vi teach my-steps --graph steps-vjepa2 --procedure <procedure-id>`
-3. Set the `prototypes` param of the "Match taught steps" node to `my-steps` (editor or JSON).
-4. Score: `uv run vi benchmark --graph steps-vjepa2 --procedure <procedure-id> --out report.json`
+2. Teach: **Teach** page → procedure, graph `steps-vjepa2`, set name → Teach
+   (or `uv run vi teach my-steps --graph steps-vjepa2 --procedure <procedure-id>`).
+3. Editor: pick the set in the "Match taught steps" node's Prototypes list, Save.
+4. Score: **Teach** page → Benchmark
+   (or `uv run vi benchmark --graph steps-vjepa2 --procedure <procedure-id> --out report.json`).
 
 Swap the model in the Video embedding node's Model setting (for example the colour + motion
 baseline), then teach again: prototypes only match the window, crop and model they were taught with.

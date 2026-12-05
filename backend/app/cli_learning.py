@@ -14,24 +14,11 @@ from typing import Any
 import numpy as np
 
 from app.core.settings import Settings
-from app.learning.benchmark import evaluate_video, summarise
-from app.learning.prototypes import (
-    PrototypeError,
-    PrototypeSet,
-    build_prototypes,
-    check_prototypes,
-)
-from app.library.annotations import Labels, LabelStore, NotFound, Role
+from app.learning import service
+from app.learning.prototypes import PrototypeError
 from app.library.graphs import GraphLibrary, GraphNotFound
-from app.library.videos import VideoLibrary
-from app.platform.context import ExecutionMode, Services
-from app.platform.engine import Engine, TickResult
-from app.platform.graph import GraphSpec, compile_graph, parse_graph
+from app.platform.graph import GraphSpec, parse_graph
 from app.platform.registry import default_registry
-from app.platform.types import ActionScores, PortType
-from app.runtime.frame_buffer import FrameBuffer
-from app.runtime.graph_inputs import window_camera, window_seconds
-from app.runtime.runner import OfflineRunner
 from app.runtime.sources import VideoFileSource
 
 
@@ -45,101 +32,29 @@ def _graph(ref: str, settings: Settings) -> GraphSpec:
         raise PrototypeError(f"graph {ref!r} is neither a .json file nor a saved graph") from exc
 
 
-def _labelled(settings: Settings, procedure: str, role: Role,
-              video_ids: list[str] | None) -> list[tuple[Path, Labels]]:
-    videos = VideoLibrary(settings.data_dir / "videos")
-    store = LabelStore(settings.data_dir / "labels")
-    if video_ids:
-        chosen = []
-        for vid in video_ids:
-            try:
-                lab = store.get(vid)
-            except NotFound as exc:
-                raise PrototypeError(f"video {vid} has no labels") from exc
-            if lab.procedure_id != procedure or lab.role is not role:
-                raise PrototypeError(f"video {vid} is labelled {lab.role.value} for "
-                                     f"{lab.procedure_id!r}, not {role.value} for {procedure!r}")
-            chosen.append(lab)
-    else:
-        chosen = [lab for lab in store.list()
-                  if lab.procedure_id == procedure and lab.role is role]
-    if not chosen:
-        raise PrototypeError(f"no {role.value} videos labelled for procedure {procedure!r}")
-    return [(videos.path(lab.video_id), lab) for lab in chosen]
-
-
 def cmd_teach(args: argparse.Namespace, settings: Settings) -> int:
     graph = _graph(args.graph, settings)
-    demos = _labelled(settings, args.procedure, Role.DEMO, args.videos)
     started = time.perf_counter()
-    prototypes = build_prototypes(args.name, graph, default_registry, demos,
-                                  stride_s=args.stride, max_side=args.max_side)
-    folder = prototypes.save(settings.data_dir / "prototypes")
-    counts = {c: prototypes.labels.count(c) for c in prototypes.classes}
-    print(json.dumps({"saved": str(folder), "encoder": prototypes.encoder_id,
-                      "references": counts, "sources": prototypes.sources,
+    result = service.teach(args.name, graph, default_registry,
+                           service.Library.at(settings.data_dir), procedure=args.procedure,
+                           video_ids=args.videos, stride_s=args.stride, max_side=args.max_side)
+    print(json.dumps({"saved": result["saved"], "encoder": result["encoder"],
+                      "references": result["references"], "sources": result["sources"],
                       "seconds": round(time.perf_counter() - started, 1)}, indent=2))
     return 0
 
 
 def cmd_benchmark(args: argparse.Namespace, settings: Settings) -> int:
     graph = _graph(args.graph, settings)
-    compiled = compile_graph(graph, default_registry)
-    match_nodes = [n.id for n in compiled.nodes
-                   if any(p.type is PortType.ACTION_SCORES for p in n.spec.outputs)]
-    if len(match_nodes) != 1:
-        raise PrototypeError(f"the graph needs exactly one step-matching node; found "
-                             f"{match_nodes or 'none'}")
-    prototypes_dir = settings.data_dir / "prototypes"
-    check_prototypes(graph, default_registry, prototypes_dir)
-    taught_on = {src["video_id"] for name in _prototype_names(graph)
-                 for src in PrototypeSet.load(prototypes_dir, name).sources}
-    tests = _labelled(settings, args.procedure, Role.TEST, args.videos)
-    leaked = taught_on & {labels.video_id for _, labels in tests}
-    if leaked:
-        raise PrototypeError(f"test videos {sorted(leaked)} were used to teach; "
-                             "a benchmark must use videos the model has not seen")
-    window_s, camera = window_seconds(compiled), window_camera(compiled)
-    videos = VideoLibrary(settings.data_dir / "videos")
-    per_video: dict[str, dict[str, Any]] = {}
-    for path, labels in tests:
-        predictions: list[tuple[float, str]] = []
-        latencies: list[float] = []
-        buffer = FrameBuffer(camera, max_seconds=window_s + 1.0, max_frames=10_000)
-        engine = Engine(compiled, Services(frames={camera: buffer},
-                                           prototypes_dir=prototypes_dir),
-                        ExecutionMode.PREVIEW)
-
-        def on_tick(result: TickResult, out=predictions, lat=latencies) -> None:
-            if result.failed:
-                node = result.failed[0]
-                raise PrototypeError(f"node {node} failed: {result.runs[node].message}")
-            scores = result.outputs.get(match_nodes[0], {}).get("scores")
-            if isinstance(scores, ActionScores):
-                out.append((result.tick_ts, scores.label))
-                lat.append(result.duration_ms)
-
-        OfflineRunner(VideoFileSource(path, camera_id=camera, max_side=args.max_side), buffer,
-                      engine, stride_s=args.stride, on_tick=on_tick).run()
-        report = evaluate_video(predictions, labels.segments, window_s=window_s,
-                                stride_s=args.stride,
-                                duration_s=videos.get(labels.video_id).duration_s)
-        report["tick_ms_p50"] = statistics.median(latencies) if latencies else None
-        per_video[labels.video_id] = report
-    result = {"graph": args.graph, "procedure": args.procedure, "window_s": window_s,
-              "stride_s": args.stride, "overall": summarise(per_video),
-              "videos": {vid: {k: v for k, v in r.items()
-                               if k not in ("truth", "pred", "segment_counts")}
-                         for vid, r in per_video.items()}}
+    report = service.benchmark(graph, default_registry, service.Library.at(settings.data_dir),
+                               procedure=args.procedure, video_ids=args.videos,
+                               stride_s=args.stride, max_side=args.max_side)
+    result = {"graph": args.graph, **report}
     text = json.dumps(result, indent=2, default=float)
     if args.out:
         args.out.write_text(text, encoding="utf-8")
     print(text)
     return 0
-
-
-def _prototype_names(graph: GraphSpec) -> list[str]:
-    return [str(n.params["prototypes"]) for n in graph.nodes if n.params.get("prototypes")]
 
 
 def cmd_model_bench(args: argparse.Namespace, settings: Settings) -> int:
