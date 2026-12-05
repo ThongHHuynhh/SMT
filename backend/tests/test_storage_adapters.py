@@ -152,7 +152,7 @@ def test_an_unacked_message_comes_back_after_its_visibility(queue):
     first = queue.receive(visibility_s=1)
     assert first is not None
     time.sleep(1.3)
-    again = queue.receive()
+    again = queue.receive(wait_s=3)
     assert again is not None and again.id == first.id and again.receives == 2
     queue.ack(again)
     assert queue.receive() is None
@@ -163,7 +163,7 @@ def test_release_shows_the_message_again_now(queue):
     m = queue.receive(visibility_s=60)
     assert m is not None
     queue.release(m)
-    again = queue.receive()
+    again = queue.receive(wait_s=3)  # SQS may take a moment to show it again; a worker waits
     assert again is not None and again.id == m.id
 
 

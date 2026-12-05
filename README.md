@@ -103,6 +103,20 @@ Turn on **Auto** to start monitoring whenever the server starts (an edge PC afte
 A new deployment restarts the live run by itself. Live monitoring runs on `VI_ROLE=edge` or
 `all`, not on a cloud-only server.
 
+## Edge and cloud
+
+One edge PC per station runs Live; the cloud (`VI_ROLE=cloud`) holds deployments per station
+and receives events. Only the edge calls out (https).
+
+1. Cloud: `uv run vi devices add station-1 --name "Line 1 PC"` → a one-time code (24 h).
+2. Edge (with `VI_STATION_ID=station-1`): `uv run vi edge enroll https://cloud.example.com <code>`.
+3. Cloud: `uv run vi deploy graph.json --station station-1` (or `POST /v1/stations/station-1/deployments`).
+   The edge deploys it within `VI_SYNC_S` seconds (default 10) and pushes its events.
+4. Check: `uv run vi edge status` on the edge, `uv run vi devices list` on the cloud.
+
+The cloud API has no login yet: keep it behind a VPN or an authenticating proxy.
+A lost or stolen edge: `vi devices revoke <device-id>`.
+
 ## Metrics
 
 The **Metrics** page turns stored events into numbers per hour, shift or day: counts,
@@ -207,6 +221,7 @@ Environment variables, or a `.env` file in the working folder.
 | `VI_QUEUE_BACKEND` | `memory` | Job queue: `memory` (this process) or `sqs` |
 | `VI_SQS_QUEUE_URL` | empty | Queue URL for `sqs` |
 | `VI_AWS_REGION`, `VI_AWS_ENDPOINT_URL` | empty | AWS region; endpoint of a stand-in (moto, LocalStack) instead of AWS |
+| `VI_SYNC_S` | `10` | Edge: seconds between deployment pulls and event pushes (once enrolled) |
 
 ## Docker
 

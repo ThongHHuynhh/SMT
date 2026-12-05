@@ -14,15 +14,20 @@ from fastapi.staticfiles import StaticFiles
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app import __version__
 from app.api.assist_routes import router as assist_router
+from app.api.control_routes import router as control_router
 from app.api.learning_routes import router as learning_router
 from app.api.library_routes import router as library_router
 from app.api.live_routes import router as live_router
 from app.api.metrics_routes import router as metrics_router
 from app.api.routes import router
+from app.api.sync_routes import router as sync_router
 from app.assist.config import AssistStore
 from app.assist.draft import Drafter
 from app.assist.prompt import system_prompt_with_examples
+from app.control.devices import DeviceStore
+from app.control.stations import StationDeployments
 from app.core.settings import Role, Settings, get_settings
+from app.edge.sync import EdgeSync
 from app.learning.jobs import LearningJobs
 from app.learning.service import Library
 from app.library.annotations import LabelStore, ProcedureStore
@@ -64,6 +69,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         data / "live", deployments=deployments, registry=default_registry, events=events,
         videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes",
         examples_dir=data / "examples")
+    # The edge's link to the cloud: idle until `vi edge enroll` has run.
+    sync = None if settings.role is Role.CLOUD else EdgeSync(
+        data / "edge", deployments=deployments, events=events, registry=default_registry,
+        station_id=settings.station_id, interval_s=settings.sync_s)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -71,7 +80,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         learning.start()
         if live is not None:
             live.open()
+        if sync is not None:
+            sync.start()
         yield
+        if sync is not None:
+            sync.stop()
         if live is not None:
             live.close()
         learning.stop()
@@ -82,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.events = events
     api.state.deployments = deployments
     api.state.live = live
+    api.state.sync = sync
     api.state.videos = videos
     api.state.procedures = procedures
     api.state.labels = labels
@@ -104,6 +118,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(metrics_router)
     api.include_router(assist_router)
     api.include_router(learning_router)
+    if sync is not None:
+        api.include_router(sync_router)
+    if settings.role is not Role.EDGE:  # the cloud control plane
+        api.state.devices = DeviceStore(engine)
+        api.state.stations = StationDeployments(data / "stations", default_registry)
+        api.include_router(control_router)
     api.add_exception_handler(RequestValidationError, _validation_error)
 
     @api.get("/health")

@@ -342,6 +342,8 @@ Gotchas:
 
 ### F8. AWS control plane
 - [x] F8a built 2026-12-05: `backend/app/storage/blob.py` (local / S3, safe keys), `backend/app/storage/queue.py` (memory / SQS, visibility timeout, at least once), settings `VI_BLOB_BACKEND`, `VI_QUEUE_BACKEND` and the S3/SQS fields; tested against moto, not real AWS
+- [x] F8b built 2026-12-05: `backend/app/control/` (devices: one-time codes, hashed tokens; deployments per station), `backend/app/api/control_routes.py`, `backend/app/edge/sync.py` (pull with SHA-256 check, push from the `event_outbox` table, once-only by event id), `vi devices`, `vi edge`, `--station`; migration 0003. Tested in one process on SQLite (outage, lost replies, bad rows, revocation)
+- [ ] Open (F8b): UI for devices and stations; user login on the cloud API; Postgres run; cloud registry on disk (needs a persistent volume or a move to the blob store); mTLS
 - [ ] Depends: F6
 - [ ] Change: S3 and RDS adapters, registry API, SQS teach queue + GPU worker, device enrollment, deployment pull, event push, infrastructure as code
 - [ ] Verify: live (teach in AWS, edge pulls the recipe, cut the network for 10 min, events arrive once after reconnect), perf (sync lag and upload volume per hour)

@@ -8,6 +8,7 @@ from typing import Any
 
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app.cli_assist import add_assist_commands
+from app.cli_control import add_control_commands
 from app.cli_detect import add_detect_commands
 from app.cli_examples import add_example_commands
 from app.cli_learning import add_learning_commands
@@ -98,24 +99,30 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     return 1 if stats.ticks_with_failures else 0
 
 
-def _deployments(settings: Settings) -> DeploymentStore:
+def _deployments(settings: Settings, station: str | None = None) -> DeploymentStore:
+    """This machine's own deployments, or with ``station`` the cloud registry's for it."""
+    if station:
+        from app.control.stations import StationDeployments
+
+        return StationDeployments(settings.data_dir / "stations", default_registry).store(station)
     return DeploymentStore(settings.deployments_dir, default_registry,
                            station_id=settings.station_id)
 
 
 def cmd_deploy(args: argparse.Namespace, settings: Settings) -> int:
-    deployment, created = _deployments(settings).deploy(_load_graph(args.graph), note=args.note)
+    deployment, created = _deployments(settings, args.station).deploy(_load_graph(args.graph),
+                                                                      note=args.note)
     _print({**deployment.summary(), "created": created})
     return 0
 
 
 def cmd_rollback(args: argparse.Namespace, settings: Settings) -> int:
-    _print(_deployments(settings).rollback(args.revision).summary())
+    _print(_deployments(settings, args.station).rollback(args.revision).summary())
     return 0
 
 
 def cmd_history(args: argparse.Namespace, settings: Settings) -> int:
-    _print(_deployments(settings).history())
+    _print(_deployments(settings, args.station).history())
     return 0
 
 
@@ -157,13 +164,18 @@ def build_parser() -> argparse.ArgumentParser:
     deploy = sub.add_parser("deploy", help="activate a graph as a new revision")
     deploy.add_argument("graph", type=Path)
     deploy.add_argument("--note", default="")
+    station_help = "cloud: a station's deployments (its edge PC pulls them), not this machine's"
+    deploy.add_argument("--station", default=None, help=station_help)
     deploy.set_defaults(func=cmd_deploy)
 
     rollback = sub.add_parser("rollback", help="redeploy an earlier revision")
     rollback.add_argument("--revision", type=int, default=None)
+    rollback.add_argument("--station", default=None, help=station_help)
     rollback.set_defaults(func=cmd_rollback)
 
-    sub.add_parser("history", help="list revisions").set_defaults(func=cmd_history)
+    history = sub.add_parser("history", help="list revisions")
+    history.add_argument("--station", default=None, help=station_help)
+    history.set_defaults(func=cmd_history)
 
     downgrade = sub.add_parser(
         "db-downgrade", help="undo schema migrations before going back to an older release; "
@@ -177,6 +189,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_detect_commands(sub)
     add_example_commands(sub)
     add_assist_commands(sub)
+    add_control_commands(sub)
     return parser
 
 

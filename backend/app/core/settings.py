@@ -5,6 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,6 +52,8 @@ class Settings(BaseSettings):
     sqs_queue_url: str = ""
     aws_region: str = ""
     aws_endpoint_url: str = ""
+    # Edge: seconds between pulls of the deployment and pushes of events (once enrolled).
+    sync_s: float = Field(default=10.0, ge=1.0, le=3600.0)
 
     @property
     def models_dir(self) -> Path:

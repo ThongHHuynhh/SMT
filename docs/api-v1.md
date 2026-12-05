@@ -115,6 +115,19 @@ points, hands: 21 points; left/right are the person's own sides).
 | POST | `/runs` | `{video_id, graph? or graph_name?, stride_s=0.5, max_side=640, store_events=false}` | `Run` (202) | A2 |
 | GET | `/runs` | | `Run[]` without ticks, newest first | A2 |
 | GET | `/runs/{id}` | | `Run` with `ticks` | A2 |
+| POST | `/devices` | `{station_id, name?}` | device + one-time `code` (201); cloud and all roles | S5 |
+| GET | `/devices` | `?station_id=` | `{device_id, station_id, name, state: waiting|expired|enrolled|revoked, created_at, code_expires_at, enrolled_at, revoked_at, last_seen_at}[]` | S5 |
+| POST | `/devices/{id}/revoke` | | device; its token is refused from now on | S5 |
+| GET | `/stations` | | `{station_id, active_revision, graph_name}[]` | S5 |
+| POST | `/stations/{id}/deployments` | `{graph, note?}` | `Deployment` (201; 200 when equal to the active one) | S5 |
+| GET | `/stations/{id}/deployments` | | `{active_revision, revisions}` | S5 |
+| POST | `/stations/{id}/deployments/rollback` | `{revision?}` | `Deployment` (201) | S5 |
+| POST | `/edge/enroll` | `{code, station_id}` | `{device_id, station_id, name, token}`; 403 for an unknown, used or expired code or another station | S5 |
+| GET | `/edge/whoami` | Bearer token | `{device_id, station_id, name}`; 401 unknown or revoked | S5 |
+| GET | `/edge/deployment` | Bearer token, `?after=<revision>` | the station's active `Deployment` with header `X-Content-SHA256`; 204 when none or unchanged | S5 |
+| POST | `/edge/events` | Bearer token, `{events: [event rows, at most 1000]}` | `{received, inserted, rejected: [{event_id, error}]}`; known ids are skipped; filed under the device's station | S5 |
+| GET | `/sync` | | edge: `{enrolled, cloud_url, device_id, station_id, cloud_revision, local_revision, pending, pushed, rejected, last_pull_at, last_push_at, error, warning}`; edge and all roles | S5 |
+| POST | `/sync/now` | | starts a sync round now (202) | S5 |
 
 Runs execute one at a time in the background on the source clock (same as `vi run`).
 Teach and benchmark jobs run on their own worker, one at a time, and share one GPU lock with
