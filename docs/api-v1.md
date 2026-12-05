@@ -76,7 +76,7 @@ points, hands: 21 points; left/right are the person's own sides).
 | GET | `/graphs/{name}` | | `Graph` | A2 |
 | PUT | `/graphs/{name}` | `Graph` (may be invalid; saved as draft) | `Graph` | A2 |
 | DELETE | `/graphs/{name}` | | 204 | A2 |
-| GET | `/deployments` | | `{active_revision, revisions: Summary[]}` | live |
+| GET | `/deployments` | | `{active_revision, revisions: Summary[]}`; Summary = deployment without `graph`, plus `graph_name` (the graph title) | live |
 | GET | `/deployments/active` | | Deployment (404 if none) | live |
 | GET | `/deployments/{revision}` | | Deployment | live |
 | POST | `/deployments` | `{graph, note}` | 201 new / 200 unchanged / 422 issues | live |

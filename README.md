@@ -37,7 +37,8 @@ cd frontend && npm ci && npm run build && cd ..
 uv run uvicorn app.main:create_app --factory --app-dir backend --port 8000
 ```
 
-Open `http://localhost:8000`. Pages: Editor, Run, Live, Metrics, Label, Teach, Deploys, Events.
+Open `http://localhost:8000`. Tabs: Editor (build graphs), Run (try a graph on a video; writes nothing),
+Steps (Label, Teach), Live (Camera, Deployments), Results (Metrics, Events from the live camera).
 For UI development run `npm run dev` in `frontend/` (port 5173, proxies `/v1` to 8000).
 
 ## Try it

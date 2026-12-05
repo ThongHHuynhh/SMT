@@ -1,6 +1,7 @@
 // App shell: left nav rail, hash routing, light/dark theme.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CatalogProvider } from "./catalog";
+import { TabbedPage, type SubTab } from "./components/subtabs";
 import { unsavedWork } from "./lib/dirty";
 import { DeploymentsPage } from "./pages/DeploymentsPage";
 import { EditorPage } from "./pages/EditorPage";
@@ -11,7 +12,29 @@ import { MetricsPage } from "./pages/MetricsPage";
 import { RunPage } from "./pages/RunPage";
 import { TeachPage } from "./pages/TeachPage";
 
-type Route = "editor" | "run" | "live" | "metrics" | "label" | "teach" | "deployments" | "events";
+type Route = "editor" | "run" | "steps" | "live" | "results";
+
+/** Sub-pages per page; the first is the default. */
+const SUBS: Partial<Record<Route, SubTab[]>> = {
+  steps: [
+    { key: "label", label: "Label", tip: "Mark where each step happens in a video" },
+    { key: "teach", label: "Teach", tip: "Teach the steps from demo videos and score them on test videos" },
+  ],
+  live: [
+    { key: "camera", label: "Camera", tip: "Run the deployed graph on the station camera" },
+    { key: "deployments", label: "Deployments", tip: "Deployed graph revisions and rollback" },
+  ],
+  results: [
+    { key: "metrics", label: "Metrics", tip: "Counts, rates and times per hour, shift or day" },
+    { key: "events", label: "Events", tip: "Every stored event, newest first, with where it came from" },
+  ],
+};
+
+// Old addresses (bookmarks) of pages that became sub-pages.
+const MOVED: Record<string, [Route, string]> = {
+  label: ["steps", "label"], teach: ["steps", "teach"], deployments: ["live", "deployments"],
+  metrics: ["results", "metrics"], events: ["results", "events"],
+};
 
 const icon = (d: string) => (
   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -22,17 +45,21 @@ const icon = (d: string) => (
 const NAV: { route: Route; label: string; tip: string; icon: ReactNode }[] = [
   { route: "editor", label: "Editor", tip: "Build and deploy node graphs", icon: icon("M5 6h4v4H5zM15 14h4v4h-4zM9 8h3a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2") },
   { route: "run", label: "Run", tip: "Run a graph on a video and inspect the timeline", icon: icon("M7 5l12 7-12 7z") },
-  { route: "live", label: "Live", tip: "Monitor the station camera with the deployed graph", icon: icon("M3 7h12v10H3zM15 10l6-3v10l-6-3") },
-  { route: "metrics", label: "Metrics", tip: "Counts, rates and times per hour, shift or day", icon: icon("M5 20V10M12 20V4M19 20v-7") },
-  { route: "label", label: "Label", tip: "Mark procedure steps in videos", icon: icon("M4 12h16M8 8v8M16 8v8") },
-  { route: "teach", label: "Teach", tip: "Teach steps from demo videos and score them on test videos", icon: icon("M4 19V9l8-5 8 5v10M9 19v-6h6v6") },
-  { route: "deployments", label: "Deploys", tip: "Deployment revisions and rollback", icon: icon("M12 3v12M7 10l5 5 5-5M5 21h14") },
-  { route: "events", label: "Events", tip: "Stored events, newest first", icon: icon("M4 6h16M4 12h16M4 18h10") },
+  { route: "steps", label: "Steps", tip: "Label procedure steps in videos and teach them", icon: icon("M4 12h16M8 8v8M16 8v8") },
+  { route: "live", label: "Live", tip: "Station camera with the deployed graph, and deployments", icon: icon("M3 7h12v10H3zM15 10l6-3v10l-6-3") },
+  { route: "results", label: "Results", tip: "Metrics and events stored by the live camera", icon: icon("M5 20V10M12 20V4M19 20v-7") },
 ];
 
-function readRoute(): Route {
-  const r = window.location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
-  return NAV.some((n) => n.route === r) ? (r as Route) : "editor";
+type Place = { route: Route; sub: string };
+const placeKey = (p: Place) => (p.sub ? `${p.route}/${p.sub}` : p.route);
+
+function readPlace(): Place {
+  const [r = "", s = ""] = window.location.hash.replace(/^#\/?/, "").split("?")[0]!.split("/");
+  const moved = Object.hasOwn(MOVED, r) ? MOVED[r] : undefined;
+  const route: Route = moved ? moved[0] : NAV.some((n) => n.route === r) ? (r as Route) : "editor";
+  const subs = Object.hasOwn(SUBS, route) ? SUBS[route] : undefined;
+  const sub = moved ? moved[1] : subs?.some((t) => t.key === s) ? s : subs?.[0]?.key ?? "";
+  return { route, sub };
 }
 
 function initialTheme(): "light" | "dark" {
@@ -46,22 +73,26 @@ function initialTheme(): "light" | "dark" {
 }
 
 export function App() {
-  const [route, setRoute] = useState<Route>(readRoute);
+  const [place, setPlace] = useState<Place>(readPlace);
+  const { route, sub } = place;
   const [theme, setTheme] = useState(initialTheme);
 
   // Leaving a page with unsaved work asks first (nav clicks, back/forward, typed URLs, tab close).
-  const routeRef = useRef(route);
-  routeRef.current = route;
+  const placeRef = useRef(place);
+  placeRef.current = place;
   useEffect(() => {
     const onHash = () => {
-      const next = readRoute();
-      if (next === routeRef.current) return;
-      const unsaved = unsavedWork();
-      if (unsaved && !window.confirm(`Discard unsaved ${unsaved}?`)) {
-        history.replaceState(null, "", `#/${routeRef.current}`);
+      const next = readPlace();
+      if (placeKey(next) === placeKey(placeRef.current)) {
+        history.replaceState(null, "", `#/${placeKey(next)}`); // same page under an old address
         return;
       }
-      setRoute(next);
+      const unsaved = unsavedWork();
+      if (unsaved && !window.confirm(`Discard unsaved ${unsaved}?`)) {
+        history.replaceState(null, "", `#/${placeKey(placeRef.current)}`);
+        return;
+      }
+      setPlace(next);
     };
     const onUnload = (e: BeforeUnloadEvent) => {
       if (unsavedWork()) e.preventDefault();
@@ -73,6 +104,11 @@ export function App() {
       window.removeEventListener("beforeunload", onUnload);
     };
   }, []);
+  // Show the canonical address (old bookmarks such as #/events become #/results/events).
+  useEffect(() => {
+    const want = `#/${placeKey(place)}`;
+    if (window.location.hash !== want) history.replaceState(null, "", want);
+  }, [place]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
@@ -113,12 +149,16 @@ export function App() {
         <main className="flex min-h-0 min-w-0 flex-col" data-testid="main">
           {route === "editor" && <EditorPage />}
           {route === "run" && <RunPage />}
-          {route === "live" && <LivePage />}
-          {route === "metrics" && <MetricsPage />}
-          {route === "label" && <LabelPage />}
-          {route === "teach" && <TeachPage />}
-          {route === "deployments" && <DeploymentsPage />}
-          {route === "events" && <EventsPage />}
+          {SUBS[route] && (
+            <TabbedPage tabs={SUBS[route]!} active={sub} hrefFor={(k) => `#/${route}/${k}`}>
+              {sub === "label" && <LabelPage />}
+              {sub === "teach" && <TeachPage />}
+              {sub === "camera" && <LivePage />}
+              {sub === "deployments" && <DeploymentsPage />}
+              {sub === "metrics" && <MetricsPage />}
+              {sub === "events" && <EventsPage />}
+            </TabbedPage>
+          )}
         </main>
       </div>
     </CatalogProvider>

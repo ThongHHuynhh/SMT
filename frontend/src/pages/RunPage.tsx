@@ -145,7 +145,6 @@ export function RunPage() {
   const [videoId, setVideoId] = useState("");
   const [graphName, setGraphName] = useState("");
   const [stride, setStride] = useState("0.5");
-  const [storeEvents, setStoreEvents] = useState(false);
   const [showOverlay, setShowOverlay] = useState(true);
   const [run, setRun] = useState<Run | null>(null);
   const [labels, setLabels] = useState<Labels | null>(null);
@@ -232,7 +231,7 @@ export function RunPage() {
     startingRef.current = true;
     setStarting(true);
     try {
-      const r = await api.startRun({ video_id: videoId, graph_name: graphName, stride_s: s, store_events: storeEvents });
+      const r = await api.startRun({ video_id: videoId, graph_name: graphName, stride_s: s, store_events: false });  // a test run never feeds Results
       setRun(r);
       setStatus({ text: `Started run ${r.id}`, tone: "muted" });
       void loadRuns();
@@ -301,7 +300,7 @@ export function RunPage() {
 
   const seek = (t: number) => { if (videoRef.current) videoRef.current.currentTime = t; };
   const progress = run ? (run.status === "done" ? 1 : run.progress) : 0;
-  const runText = !run ? "" : run.status === "failed" ? `Failed: ${run.error ?? "unknown error"}` : run.status === "done" ? `Done · ${run.ticks?.length ?? 0} ticks${run.store_events ? "" : " · preview"}` : `${run.status === "queued" ? "Queued" : "Running"} ${Math.round(run.progress * 100)}%`;
+  const runText = !run ? "" : run.status === "failed" ? `Failed: ${run.error ?? "unknown error"}` : run.status === "done" ? `Done · ${run.ticks?.length ?? 0} ticks${run.store_events ? " · stored" : ""}` : `${run.status === "queued" ? "Queued" : "Running"} ${Math.round(run.progress * 100)}%`;
   const graphTitle = (r: Run) => r.graph.name || "graph";
 
   return (
@@ -325,7 +324,6 @@ export function RunPage() {
             <div className="flex items-center gap-2">
               <label htmlFor="stride" className="text-xs text-muted" title="Seconds between ticks (0 < s ≤ 10)">Stride</label>
               <input id="stride" className="field w-16" value={stride} onChange={(e) => setStride(e.target.value)} inputMode="decimal" />
-              <Toggle checked={storeEvents} onChange={setStoreEvents} label="Store" title="Write events to the event database (off = preview)" />
               <Button variant="primary" className="ml-auto w-16" disabled={!videoId || !graphName || runActive || starting} onClick={() => void start()}>Start</Button>
             </div>
           </div>

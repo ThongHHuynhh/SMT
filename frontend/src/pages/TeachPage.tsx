@@ -1,7 +1,8 @@
 // Teach a prototype set from labelled demo videos and score it on test videos.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, type BenchmarkOverall, type GraphListItem, type LabelSummary, type LearningJob, type Procedure, type PrototypeSet } from "../api";
-import { Button, fmtDate, SectionTitle, StatusLine, Toolbar, useConfirm, type Tone } from "../components/ui";
+import { PageBar } from "../components/subtabs";
+import { Button, fmtDate, SectionTitle, StatusLine, useConfirm, type Tone } from "../components/ui";
 import { isSafeName } from "../lib/names";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -200,11 +201,10 @@ export function TeachPage() {
 
   return (
     <>
-      <Toolbar>
-        <span className="font-medium">Teach</span>
+      <PageBar>
         <div className="flex-1" />
         <Button onClick={loadAll} title="Reload">Refresh</Button>
-      </Toolbar>
+      </PageBar>
       <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)]">
         <aside className="flex min-h-0 flex-col border-r border-line bg-panel" data-testid="teach-left">
           <SectionTitle>Procedure</SectionTitle>

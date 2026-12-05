@@ -70,6 +70,7 @@ export type DeploymentSummary = {
   station_id?: string;
   note?: string;
   rollback_of?: number | null;
+  graph_name?: string; // the graph's title
   error?: string; // unreadable revision file
 };
 export type Deployment = DeploymentSummary & { graph: Graph };

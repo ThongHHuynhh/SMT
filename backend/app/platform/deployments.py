@@ -37,7 +37,8 @@ class Deployment(BaseModel):
     graph: GraphSpec
 
     def summary(self) -> dict[str, Any]:
-        return self.model_dump(mode="json", exclude={"graph"})
+        """Everything but the graph, plus the graph's title (``graph_name``)."""
+        return {**self.model_dump(mode="json", exclude={"graph"}), "graph_name": self.graph.name}
 
 
 class DeploymentNotFound(LookupError):

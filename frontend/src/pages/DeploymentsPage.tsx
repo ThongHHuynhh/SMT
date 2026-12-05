@@ -1,7 +1,8 @@
 // Deployment revisions: table, read-only graph view, rollback.
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, type Deployment, type DeploymentHistory } from "../api";
-import { Button, Empty, fmtDate, StatusLine, Toolbar, useConfirm, type Tone } from "../components/ui";
+import { PageBar } from "../components/subtabs";
+import { Button, Empty, fmtDate, StatusLine, useConfirm, type Tone } from "../components/ui";
 import { ReadOnlyGraph } from "../editor/ReadOnlyGraph";
 
 export function DeploymentsPage() {
@@ -47,12 +48,11 @@ export function DeploymentsPage() {
 
   return (
     <>
-      <Toolbar>
-        <span className="font-medium">Deployments</span>
+      <PageBar>
         <span className="text-muted" title="Active revision">{history?.active_revision ? `active r${history.active_revision}` : history ? "Nothing deployed" : ""}</span>
         <div className="flex-1" />
         <Button onClick={() => void load()} title="Reload">Refresh</Button>
-      </Toolbar>
+      </PageBar>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
         <div className="min-h-0 overflow-y-auto border-r border-line bg-panel" data-testid="deploy-table">
           <table className="w-full table-fixed text-xs">
