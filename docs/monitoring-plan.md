@@ -232,12 +232,12 @@ fine-grained steps apart*. Test it before building more on it.
 
 ## W11. All three on one camera
 
-- [ ] Depends: W10, G0
-- [ ] Files: `configs/graphs/station-full.json`, `docs/manual-tests.md`
-- [ ] Change: none to code; one graph with safety + action checks + procedure
-- [ ] Result: one deployment on one edge PC monitors all three
-- [ ] Live: desk video as camera; scripted scenario list with expected events; pass = every expected event, no extra violations
-- [ ] Perf: tick p95 and safety latency with everything loaded on the 6 GB GPU (today: tick p50 245 ms with RTMW alone, Qwen 2B ≈ 4.4 GB, detector ≈ 2× slower with both). Fail if safety event → banner > 1.0 s p95 or dropped ticks > 1 %. Then 8 h soak, memory flat
+- [x] Depends: W10, G0 (G0 still open: the station graph uses zone steps, not taught steps)
+- [x] Files: `configs/graphs/station-full.json`, `docs/manual-tests.md` (T18-T23); Live polls open alerts every 0.5 s while running
+- [x] Change: one graph with safety + count + VLM check + procedure, built from four packs
+- [x] Result: one deployment monitors all three (desk video as camera, 3 min: keep-out alerts with clips, glasses checks 39 yes / 21 no / 3 no answer, 20 products, 1 missed step, repeated steps)
+- [ ] Live: scripted scenario with expected events on the real station: user, T19-T21 (the desk video has no known script)
+- [x] Perf (2026-12-07, desk video, RTMW + Qwen 2B on the 6 GB GPU): tick p50 169 ms, p95 228 ms after warm-up; 0 drops after warm-up (37/322 while models load); GPU 5.0 of 6.1 GB; keep-out event -> alert stored 0.31-0.70 s, -> Live page 0.52 s median, 1.44 s worst of 5 (gate 1.0 s p95: not proven on 5 samples; T19 decides). 8 h soak: user, T22
 
 ## Open questions (user)
 

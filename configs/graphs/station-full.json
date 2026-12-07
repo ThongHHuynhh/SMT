@@ -1,0 +1,567 @@
+{
+ "schema_version": 1,
+ "name": "Station: safety, count, check, procedure",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "ui": {}
+  },
+  {
+   "id": "pose",
+   "type": "inference.pose",
+   "params": {
+    "model": "rtmw-balanced",
+    "fps": 10
+   },
+   "position": {
+    "x": 240.0,
+    "y": 0.0
+   },
+   "ui": {}
+  },
+  {
+   "id": "points",
+   "type": "select.pose_points",
+   "params": {
+    "parts": [
+     "hand"
+    ]
+   },
+   "position": {
+    "x": 480.0,
+    "y": 0.0
+   },
+   "ui": {}
+  },
+  {
+   "id": "keep-out-zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "keep-out",
+      "polygon": [
+       [
+        0.05,
+        0.6
+       ],
+       [
+        0.4,
+        0.6
+       ],
+       [
+        0.4,
+        0.98
+       ],
+       [
+        0.05,
+        0.98
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720.0,
+    "y": 0.0
+   },
+   "ui": {
+    "group": "keep-out"
+   }
+  },
+  {
+   "id": "manager",
+   "type": "result.event_manager",
+   "params": {
+    "rules": [
+     {
+      "name": "keep-out-entered",
+      "when": {
+       "categories": [
+        "zone_entered"
+       ],
+       "zone_id": "keep-out"
+      },
+      "level": "alert",
+      "message": "Hand in {zone} ({subject})",
+      "group_by": "track",
+      "cooldown_s": 10
+     },
+     {
+      "name": "placed-counted",
+      "when": {
+       "categories": [
+        "counted"
+       ],
+       "action": "placed"
+      },
+      "level": "info"
+     },
+     {
+      "name": "glasses-check-failed",
+      "when": {
+       "categories": [
+        "state_checked"
+       ],
+       "action": "glasses-check",
+       "verification": [
+        "deviation"
+       ]
+      },
+      "level": "alert",
+      "message": "{action}: check failed",
+      "group_by": "none",
+      "cooldown_s": 30
+     },
+     {
+      "name": "glasses-check-no-answer",
+      "when": {
+       "categories": [
+        "state_check_failed"
+       ],
+       "action": "glasses-check"
+      },
+      "level": "warn",
+      "message": "{action}: no answer from the vision model",
+      "group_by": "none",
+      "cooldown_s": 60
+     },
+     {
+      "name": "glasses-check-passed",
+      "when": {
+       "categories": [
+        "state_checked"
+       ],
+       "action": "glasses-check"
+      },
+      "level": "info"
+     },
+     {
+      "name": "missed-step",
+      "when": {
+       "categories": [
+        "possible_missing_step"
+       ]
+      },
+      "level": "alert",
+      "message": "Missed {expected}",
+      "group_by": "none",
+      "cooldown_s": 0
+     },
+     {
+      "name": "wrong-order",
+      "when": {
+       "categories": [
+        "unexpected_action"
+       ]
+      },
+      "level": "warn",
+      "message": "Unexpected {action}, expected {expected}",
+      "group_by": "none",
+      "cooldown_s": 0
+     },
+     {
+      "name": "repeated-step",
+      "when": {
+       "categories": [
+        "rework_detected"
+       ]
+      },
+      "level": "warn",
+      "message": "Repeated {action}",
+      "group_by": "action",
+      "cooldown_s": 30
+     },
+     {
+      "name": "interrupted",
+      "when": {
+       "categories": [
+        "process_interrupted"
+       ]
+      },
+      "level": "warn",
+      "message": "Stopped before {expected}",
+      "group_by": "none",
+      "cooldown_s": 0
+     },
+     {
+      "name": "products",
+      "when": {
+       "categories": [
+        "cycle_started",
+        "product_completed"
+       ]
+      },
+      "level": "info"
+     }
+    ]
+   },
+   "position": {
+    "x": -260.0,
+    "y": 0.0
+   },
+   "ui": {}
+  },
+  {
+   "id": "placed-zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "placed",
+      "polygon": [
+       [
+        0.45,
+        0.62
+       ],
+       [
+        0.72,
+        0.62
+       ],
+       [
+        0.72,
+        0.97
+       ],
+       [
+        0.45,
+        0.97
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720.0,
+    "y": 200.0
+   },
+   "ui": {
+    "group": "placed"
+   }
+  },
+  {
+   "id": "placed-count",
+   "type": "logic.counter",
+   "params": {
+    "where": {
+     "categories": [
+      "zone_entered"
+     ],
+     "zone_id": "placed"
+    },
+    "min_gap_s": 1.0,
+    "name": "placed"
+   },
+   "position": {
+    "x": 960.0,
+    "y": 200.0
+   },
+   "ui": {
+    "group": "placed"
+   }
+  },
+  {
+   "id": "glasses-check-zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "glasses-check",
+      "polygon": [
+       [
+        0.45,
+        0.62
+       ],
+       [
+        0.72,
+        0.62
+       ],
+       [
+        0.72,
+        0.97
+       ],
+       [
+        0.45,
+        0.97
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720.0,
+    "y": 400.0
+   },
+   "ui": {
+    "group": "glasses-check"
+   }
+  },
+  {
+   "id": "glasses-check-picture",
+   "type": "select.event_crops",
+   "params": {
+    "where": {
+     "categories": [
+      "zone_exited"
+     ],
+     "zone_id": "glasses-check"
+    },
+    "delay_s": 1.0,
+    "x": 0.3,
+    "y": 0.45,
+    "width": 0.6,
+    "height": 0.55
+   },
+   "position": {
+    "x": 960.0,
+    "y": 400.0
+   },
+   "ui": {
+    "group": "glasses-check"
+   }
+  },
+  {
+   "id": "glasses-check-ask",
+   "type": "inference.ask_image",
+   "params": {
+    "model": "qwen3-vl-2b",
+    "question": "Are there glasses lying on the desk? Answer with one word: yes or no."
+   },
+   "position": {
+    "x": 1200.0,
+    "y": 400.0
+   },
+   "ui": {
+    "group": "glasses-check"
+   }
+  },
+  {
+   "id": "glasses-check-check",
+   "type": "logic.answer_events",
+   "params": {
+    "expected": "yes",
+    "name": "glasses-check"
+   },
+   "position": {
+    "x": 1440.0,
+    "y": 400.0
+   },
+   "ui": {
+    "group": "glasses-check"
+   }
+  },
+  {
+   "id": "desk-steps-zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "desk-steps-a",
+      "polygon": [
+       [
+        0.45,
+        0.62
+       ],
+       [
+        0.72,
+        0.62
+       ],
+       [
+        0.72,
+        0.97
+       ],
+       [
+        0.45,
+        0.97
+       ]
+      ]
+     },
+     {
+      "id": "desk-steps-b",
+      "polygon": [
+       [
+        0.05,
+        0.6
+       ],
+       [
+        0.4,
+        0.6
+       ],
+       [
+        0.4,
+        0.98
+       ],
+       [
+        0.05,
+        0.98
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720.0,
+    "y": 600.0
+   },
+   "ui": {
+    "group": "desk-steps"
+   }
+  },
+  {
+   "id": "desk-steps-steps",
+   "type": "logic.step_events",
+   "params": {
+    "steps": [
+     {
+      "id": "place",
+      "start": {
+       "categories": [
+        "zone_entered"
+       ],
+       "zone_id": "desk-steps-a"
+      },
+      "end": {
+       "categories": [
+        "zone_exited"
+       ],
+       "zone_id": "desk-steps-a"
+      }
+     },
+     {
+      "id": "tray",
+      "start": {
+       "categories": [
+        "zone_entered"
+       ],
+       "zone_id": "desk-steps-b"
+      }
+     }
+    ]
+   },
+   "position": {
+    "x": 960.0,
+    "y": 600.0
+   },
+   "ui": {
+    "group": "desk-steps"
+   }
+  },
+  {
+   "id": "desk-steps-recipe",
+   "type": "logic.process",
+   "params": {
+    "name": "desk-steps",
+    "timeout_s": 120,
+    "steps": [
+     {
+      "id": "place"
+     },
+     {
+      "id": "tray",
+      "optional": false
+     }
+    ]
+   },
+   "position": {
+    "x": 1200.0,
+    "y": 600.0
+   },
+   "ui": {
+    "group": "desk-steps"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "pose",
+   "target_port": "clip"
+  },
+  {
+   "source": "pose",
+   "source_port": "pose",
+   "target": "points",
+   "target_port": "pose"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "keep-out-zones",
+   "target_port": "points"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "placed-zones",
+   "target_port": "points"
+  },
+  {
+   "source": "placed-zones",
+   "source_port": "events",
+   "target": "placed-count",
+   "target_port": "events"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "glasses-check-zones",
+   "target_port": "points"
+  },
+  {
+   "source": "glasses-check-zones",
+   "source_port": "events",
+   "target": "glasses-check-picture",
+   "target_port": "events"
+  },
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "glasses-check-picture",
+   "target_port": "clip"
+  },
+  {
+   "source": "glasses-check-picture",
+   "source_port": "crops",
+   "target": "glasses-check-ask",
+   "target_port": "crops"
+  },
+  {
+   "source": "glasses-check-ask",
+   "source_port": "answers",
+   "target": "glasses-check-check",
+   "target_port": "answers"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "desk-steps-zones",
+   "target_port": "points"
+  },
+  {
+   "source": "desk-steps-zones",
+   "source_port": "events",
+   "target": "desk-steps-steps",
+   "target_port": "events"
+  },
+  {
+   "source": "desk-steps-steps",
+   "source_port": "events",
+   "target": "desk-steps-recipe",
+   "target_port": "events"
+  }
+ ],
+ "ui": {}
+}

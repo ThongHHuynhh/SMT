@@ -14,6 +14,7 @@ import { staysOccupancy, zonesFromGraph } from "../lib/zones";
 const STATUS_MS = 2000;
 const TICKS_MS = 500;
 const FRAME_MS = 200; // about 5 frames a second
+const ALERTS_MS = 500; // while monitoring: safety event to banner within about 1 s
 const KEEP = 240; // ticks kept in the page, about 2 minutes
 
 /** Latest value of every count output, by node id. */
@@ -84,7 +85,7 @@ export function LivePage() {
   soundRef.current = sound;
   const open = useOpenAlerts(useCallback((fresh) => {
     if (soundRef.current && fresh.some((a) => a.level === "alert")) beep();
-  }, []));
+  }, []), status?.running ? ALERTS_MS : STATUS_MS);
   const imgRef = useRef<HTMLImageElement>(null);
   const cursor = useRef<{ runId: string | null; seq: number }>({ runId: null, seq: 0 });
   const actions = useRef(new Latest()); // a status answer older than the last Start/Stop is dropped

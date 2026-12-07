@@ -4,20 +4,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, type Alert } from "../api";
 import { Button } from "./ui";
 
-const POLL_MS = 2000;
 const LIMIT = 100;
 
 export const LEVEL_TEXT: Record<string, string> = { alert: "text-danger", warn: "text-warn" };
 export const LEVEL_DOT: Record<string, string> = { alert: "bg-danger", warn: "bg-warn" };
 
-/** Open warn and alert records, alert level first, then newest; polled every 2 s. */
-export function useOpenAlerts(onNew: (alerts: Alert[]) => void): { alerts: Alert[]; error: string; refresh: () => void } {
+/** Open warn and alert records, alert level first, then newest; polled every ``pollMs``. */
+export function useOpenAlerts(onNew: (alerts: Alert[]) => void, pollMs: number): { alerts: Alert[]; error: string; refresh: () => void } {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [error, setError] = useState("");
   const seen = useRef<Set<string> | null>(null); // null until the first answer: no beep for old alerts
   const notify = useRef(onNew);
   notify.current = onNew;
   const [tick, setTick] = useState(0);
+  const every = useRef(pollMs);
+  every.current = pollMs;
   useEffect(() => {
     const ctrl = new AbortController();
     let timer = 0;
@@ -34,7 +35,7 @@ export function useOpenAlerts(onNew: (alerts: Alert[]) => void): { alerts: Alert
       } catch (e) {
         if (!ctrl.signal.aborted) setError(errorText(e));
       }
-      if (!ctrl.signal.aborted) timer = window.setTimeout(run, POLL_MS);
+      if (!ctrl.signal.aborted) timer = window.setTimeout(run, every.current);
     };
     void run();
     return () => { ctrl.abort(); window.clearTimeout(timer); };
