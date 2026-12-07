@@ -9,13 +9,16 @@ import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.names import check_safe_name
+from app.logic.contact import Contact
 from app.logic.tracking import CentroidTracker
 from app.logic.zones import Zone, ZoneChange, ZoneTracker, polygon_problem
+from app.nodes.logic import SafeName
 from app.platform.context import NodeContext
 from app.platform.filters import check_pattern
 from app.platform.registry import Port, Stage, node
 from app.platform.types import (
     BODY_POINTS,
+    Detections,
     Event,
     EventCategory,
     Person,
@@ -226,3 +229,63 @@ def zones(ctx: NodeContext, inputs: dict, params: ZonesParams) -> dict:
         runs[-1] += state.tracker.update(frame.ts, frame.points)
     return {"events": [_event(c, points.camera_id)
                        for run in runs for c in sorted(run, key=lambda c: c.ts)]}
+
+
+# --- contact -----------------------------------------------------------------------------
+
+class ContactParams(BaseModel):
+    subject: str = Field(default="hand:*", min_length=1, max_length=128,
+                         description="Points that touch, e.g. hand:* (pattern).")
+    labels: list[str] = Field(default_factory=list, max_length=32,
+                              description="Object names that may not be touched. Empty: all.")
+    margin: float = Field(default=0.02, ge=0, le=0.5,
+                          description="Grow each box by this share of the frame.")
+    min_frames: int = Field(default=2, ge=1, le=30,
+                            description="Frames in a row before touching starts or ends.")
+    hold_s: float = Field(default=1.0, gt=0, le=10,
+                          description="Use object boxes up to this old (the detector samples "
+                                      "fewer frames).")
+    name: SafeName = Field(default="contact", description="Action name in its events.")
+
+    @field_validator("subject")
+    @classmethod
+    def _subject(cls, value: str) -> str:
+        check_pattern(value, 128)
+        return value
+
+
+@dataclass(slots=True)
+class ContactState:
+    contact: Contact
+    last_ts: float | None = None
+
+
+def _contact(params: ContactParams) -> Contact:
+    return Contact(params.subject, tuple(params.labels), params.margin, params.min_frames,
+                   params.hold_s)
+
+
+@node("logic.contact", stage=Stage.LOGIC, title="Touch", params=ContactParams,
+      state=lambda p: ContactState(_contact(p)), every_tick=True,
+      inputs=(Port("points", PortType.POINTS, description="Points that touch, e.g. hands."),
+              Port("detections", PortType.DETECTIONS, required=False,
+                   description="Object boxes that may be touched.")),
+      outputs=(Port("events", PortType.EVENTS,
+                    description="touched and released, with zone object:<name>."),))
+def contact(ctx: NodeContext, inputs: dict, params: ContactParams) -> dict:
+    """Touched when a point (a hand) stays inside an object's box, e.g. a hot plate."""
+    state: ContactState = ctx.state
+    if state.last_ts is not None and ctx.tick_ts < state.last_ts:  # source restarted
+        state.contact = _contact(params)
+    state.last_ts = ctx.tick_ts
+    detections: Detections | None = inputs.get("detections")
+    if detections is not None:
+        state.contact.add_boxes(detections.frames)
+    points: Points | None = inputs.get("points")
+    if points is None:
+        return {"events": []}
+    kinds = {"touched": EventCategory.TOUCHED, "released": EventCategory.RELEASED}
+    return {"events": [Event(kinds[c.kind], c.ts, points.camera_id, subject=c.subject,
+                             track_id=c.track_id, zone_id=f"object:{c.label}"[:64],
+                             observed_action=params.name, evidence={"object": c.label})
+                       for c in state.contact.feed(points)]}

@@ -244,3 +244,63 @@ def measure(event: Event, field_name: str) -> float | None:
 
 def crosses(op: Op, value: float, threshold: float) -> bool:
     return _OPS[op](value, threshold)
+
+
+@dataclass(slots=True)
+class Window:
+    """Open from a start event until the next end event (or ``max_s`` later), per track,
+    subject, zone or for everything (``any``). Without an end filter a window lasts
+    ``max_s`` after each start. Spans are kept for ``LATE_S`` after they close, so an event
+    that arrives late is still judged at its own time.
+    """
+
+    start: EventFilter
+    end: EventFilter | None = None
+    max_s: float | None = None
+    pair: Pair = "any"
+    _spans: dict[str, list[list[float]]] = field(default_factory=dict)  # key -> [start, end]
+    _repeats: _Repeats = field(default_factory=_Repeats)
+
+    def __post_init__(self) -> None:
+        if self.end is None and self.max_s is None:
+            raise ValueError("a window without an end filter needs max_s")
+
+    def key(self, event: Event) -> str | None:
+        return "" if self.pair == "any" else identity(event, self.pair)
+
+    def feed(self, events: list[Event]) -> None:
+        for event in sorted(events, key=lambda e: e.ts):
+            if self._repeats.seen(event.event_id):
+                continue
+            key = self.key(event)
+            if key is None:
+                continue
+            spans = self._spans.setdefault(key, [])
+            if self.end is not None and self.end.matches(event):
+                for span in reversed(spans):  # the latest span open at this time
+                    if span[0] <= event.ts < span[1]:
+                        span[1] = event.ts
+                        break
+            if self.start.matches(event) and not self._open(spans, event.ts):
+                until = math.inf if self.max_s is None else event.ts + self.max_s
+                bisect.insort(spans, [event.ts, until])
+
+    @staticmethod
+    def _open(spans: list[list[float]], ts: float) -> bool:
+        return any(start <= ts < end for start, end in spans)
+
+    def open_at(self, ts: float, key: str = "") -> bool:
+        return self._open(self._spans.get(key, []), ts)
+
+    def open_for(self, event: Event) -> bool:
+        """Open at the event's time, for the event's own track (subject, zone) when paired."""
+        key = self.key(event)
+        return key is not None and self.open_at(event.ts, key)
+
+    def expire(self, now: float) -> None:
+        for key in list(self._spans):
+            spans = [s for s in self._spans[key] if s[1] > now - LATE_S]
+            if spans:
+                self._spans[key] = spans
+            else:
+                del self._spans[key]

@@ -6,16 +6,17 @@ rework_detected, product_completed and process_interrupted, each with the
 recipe name and the cycle id.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from app.core.names import check_safe_name
 from app.logic.process import CycleManager, RecipeStep
 from app.platform.context import NodeContext
+from app.platform.filters import EventFilter
 from app.platform.registry import Port, Stage, node
-from app.platform.types import PortType
+from app.platform.types import Event, EventCategory, PortType
 
 SafeName = Annotated[str, AfterValidator(check_safe_name)]
 
@@ -73,3 +74,74 @@ def process(ctx: NodeContext, inputs: dict, params: ProcessParams) -> dict:
         state.manager = _manager(params)
     state.last_ts = ctx.tick_ts
     return {"events": state.manager.feed(ctx.tick_ts, inputs.get("events") or [])}
+
+
+# --- steps from any event ----------------------------------------------------------------
+
+class StepRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: SafeName = Field(description="Step id, as in the recipe.")
+    start: EventFilter = Field(description="Event that starts the step, e.g. a hand enters "
+                                           "bin A.", json_schema_extra={"x-widget": "event_filter"})
+    end: EventFilter | None = Field(default=None, description="Event that completes it. "
+                                                              "Empty: complete at once.",
+                                    json_schema_extra={"x-widget": "event_filter"})
+
+
+class StepEventsParams(BaseModel):
+    steps: list[StepRule] = Field(default_factory=list, max_length=100, validate_default=True,
+                                  json_schema_extra={"x-widget": "step_rules"},
+                                  description="When each step starts and completes.")
+
+    @field_validator("steps")
+    @classmethod
+    def _steps(cls, steps: list[StepRule]) -> list[StepRule]:
+        if not steps:
+            raise ValueError("add at least one step")
+        ids = [s.id for s in steps]
+        if len(set(ids)) != len(ids):
+            raise ValueError("step ids must be unique")
+        return steps
+
+
+@dataclass(slots=True)
+class StepEventsState:
+    open: dict[tuple[str, str], float] = field(default_factory=dict)  # (camera, step) -> start
+    last_ts: float | None = None
+
+
+@node("logic.step_events", stage=Stage.LOGIC, title="Steps from events",
+      params=StepEventsParams, state=lambda p: StepEventsState(),
+      inputs=(Port("events", PortType.EVENTS,
+                   description="Any events, e.g. zone enters and exits, touches."),),
+      outputs=(Port("events", PortType.EVENTS,
+                    description="action_started and action_completed per step, for the "
+                                "process recipe."),))
+def step_events(ctx: NodeContext, inputs: dict, params: StepEventsParams) -> dict:
+    """Steps from places and objects instead of taught videos, e.g. pick = hand enters bin A."""
+    state: StepEventsState = ctx.state
+    if state.last_ts is not None and ctx.tick_ts < state.last_ts:  # source restarted
+        state.open = {}
+    state.last_ts = ctx.tick_ts
+    out: list[Event] = []
+    for event in sorted(inputs.get("events") or [], key=lambda e: e.ts):
+        for step in params.steps:
+            key = (event.camera_id, step.id)
+            if key in state.open and step.end is not None and step.end.matches(event):
+                del state.open[key]
+                out.append(_step(EventCategory.ACTION_COMPLETED, event, step.id))
+            elif key not in state.open and step.start.matches(event):
+                out.append(_step(EventCategory.ACTION_STARTED, event, step.id))
+                if step.end is None:
+                    out.append(_step(EventCategory.ACTION_COMPLETED, event, step.id))
+                else:
+                    state.open[key] = event.ts
+    return {"events": out}
+
+
+def _step(category: EventCategory, source: Event, step: str) -> Event:
+    return Event(category, source.ts, source.camera_id, observed_action=step,
+                 subject=source.subject, track_id=source.track_id, zone_id=source.zone_id,
+                 evidence={"source_event_id": source.event_id,
+                           "source_category": source.category.value})

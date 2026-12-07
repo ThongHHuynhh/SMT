@@ -337,6 +337,9 @@ class EventCategory(StrEnum):
     DURATION_MEASURED = "duration_measured"  # seconds between two events, in evidence
     STATE_CHECKED = "state_checked"  # a vision model answered a yes/no question
     STATE_CHECK_FAILED = "state_check_failed"  # the question got no answer (error, timeout)
+    TOUCHED = "touched"  # a point (e.g. a hand) began touching an object box
+    RELEASED = "released"  # ... and stopped touching it
+    SCHEDULED = "scheduled"  # a schedule node fired (every N seconds)
 
 
 class VerificationStatus(StrEnum):
