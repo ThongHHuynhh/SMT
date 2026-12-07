@@ -7,7 +7,10 @@ manager rules it needs. Adding it to a graph under a name:
   keep their zones, actions and rules apart;
 - a node marked ``share`` reuses the graph's first node of the same type instead of adding
   a second one (one camera window, one pose model, one detector); list params named in
-  ``share`` are merged into it (e.g. the detector's object names);
+  ``share`` are merged into it (e.g. the detector's object names). ``share_when`` reuses only
+  a node whose params hold one of the listed values (e.g. a real-time detector model; a
+  param left at its default does not match), else the pack adds its own; ``share_min``
+  raises numeric params of a reused node to at least the given value (e.g. its fps);
 - the other nodes get ids ``<name>-<id>`` and ``ui.group = <name>`` (the editor colours
   the group; the engine ignores ``ui``), placed below the graph; a shared node added new
   keeps its own id and no group, since later packs reuse it;
@@ -47,6 +50,10 @@ class PackNode(BaseModel):
     position: NodePosition = NodePosition(x=0, y=0)
     share: bool | list[str] = Field(default=False, description=(
         "Reuse the graph's node of this type; a list names list params merged into it."))
+    share_when: dict[str, list[Any]] = Field(default_factory=dict, description=(
+        "Reuse only a node whose params hold one of these values."))
+    share_min: dict[str, float] = Field(default_factory=dict, description=(
+        "Raise these numeric params of a reused node to at least this."))
 
 
 class PackRule(BaseModel):
@@ -128,12 +135,18 @@ def add_pack(graph: GraphSpec, pack: Pack, name: str) -> tuple[GraphSpec, dict[s
         params = _fill(item.params, name)
         if camera is not None and "camera_id" in params:
             params["camera_id"] = camera
-        existing = next((n for n in out.nodes if n.type == item.type), None) if item.share \
-            else None
+        existing = next((n for n in out.nodes if n.type == item.type and all(
+            n.params.get(key) in allowed for key, allowed in item.share_when.items())),
+            None) if item.share else None
         if existing is not None:
             ids[item.id] = existing.id
             report["reused"].append(existing.id)
             merged = False
+            for key, least in item.share_min.items():
+                have = existing.params.get(key)
+                if not isinstance(have, int | float) or isinstance(have, bool) or have < least:
+                    existing.params[key] = least
+                    merged = True
             for key in item.share if isinstance(item.share, list) else []:
                 have = existing.params.get(key)
                 want = params.get(key) or []
@@ -148,11 +161,14 @@ def add_pack(graph: GraphSpec, pack: Pack, name: str) -> tuple[GraphSpec, dict[s
             if merged:
                 report["changed"].append(existing.id)
             continue
-        node_id = _unique(item.id if item.share else f"{name}-{item.id}"[:64], taken)
+        # A shared node added new keeps its own id and no group, for later packs to reuse;
+        # one that could not share (share_when) is this pack's own, beside the other.
+        own = not item.share or any(n.type == item.type for n in out.nodes)
+        node_id = _unique(f"{name}-{item.id}"[:64] if own else item.id, taken)
         taken.add(node_id)
         ids[item.id] = node_id
         out.nodes.append(GraphNode(
-            id=node_id, type=item.type, params=params, ui={} if item.share else {"group": name},
+            id=node_id, type=item.type, params=params, ui={"group": name} if own else {},
             position=NodePosition(x=item.position.x, y=bottom + 200 + item.position.y)))
         report["added"].append(node_id)
     wires = {(e.source, e.source_port, e.target, e.target_port) for e in out.edges}

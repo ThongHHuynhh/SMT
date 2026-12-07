@@ -1,0 +1,365 @@
+{
+ "schema_version": 1,
+ "name": "Jar station: count on conveyor, lid check at exit",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "ui": {}
+  },
+  {
+   "id": "detect",
+   "type": "inference.detect",
+   "params": {
+    "model": "yoloe-26s",
+    "prompts": [
+     "jar"
+    ],
+    "fps": 10
+   },
+   "position": {
+    "x": 240.0,
+    "y": 0.0
+   },
+   "ui": {}
+  },
+  {
+   "id": "conveyor-points",
+   "type": "select.detection_points",
+   "params": {
+    "labels": [
+     "jar"
+    ],
+    "tracker": "bytetrack"
+   },
+   "position": {
+    "x": 480.0,
+    "y": 0.0
+   },
+   "ui": {
+    "group": "conveyor"
+   }
+  },
+  {
+   "id": "conveyor-zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "conveyor",
+      "polygon": [
+       [
+        0.6,
+        0.2
+       ],
+       [
+        0.95,
+        0.2
+       ],
+       [
+        0.95,
+        0.9
+       ],
+       [
+        0.6,
+        0.9
+       ]
+      ]
+     }
+    ],
+    "subject": "object:jar"
+   },
+   "position": {
+    "x": 720.0,
+    "y": 0.0
+   },
+   "ui": {
+    "group": "conveyor"
+   }
+  },
+  {
+   "id": "conveyor-count",
+   "type": "logic.counter",
+   "params": {
+    "where": {
+     "categories": [
+      "zone_entered"
+     ],
+     "zone_id": "conveyor"
+    },
+    "once_per_track": true,
+    "name": "conveyor"
+   },
+   "position": {
+    "x": 960.0,
+    "y": 0.0
+   },
+   "ui": {
+    "group": "conveyor"
+   }
+  },
+  {
+   "id": "manager",
+   "type": "result.event_manager",
+   "params": {
+    "rules": [
+     {
+      "name": "conveyor-counted",
+      "when": {
+       "categories": [
+        "counted"
+       ],
+       "action": "conveyor"
+      },
+      "level": "info"
+     },
+     {
+      "name": "station-failed",
+      "when": {
+       "categories": [
+        "state_checked"
+       ],
+       "action": "station",
+       "verification": [
+        "deviation"
+       ]
+      },
+      "level": "alert",
+      "message": "{action}: check failed",
+      "group_by": "track",
+      "cooldown_s": 30
+     },
+     {
+      "name": "station-unsure",
+      "when": {
+       "categories": [
+        "state_checked"
+       ],
+       "action": "station",
+       "verification": [
+        "unknown"
+       ]
+      },
+      "level": "warn",
+      "message": "{action}: the vision model could not tell",
+      "group_by": "track",
+      "cooldown_s": 30
+     },
+     {
+      "name": "station-no-answer",
+      "when": {
+       "categories": [
+        "state_check_failed"
+       ],
+       "action": "station"
+      },
+      "level": "warn",
+      "message": "{action}: no answer from the vision model",
+      "group_by": "track",
+      "cooldown_s": 60
+     },
+     {
+      "name": "station-passed",
+      "when": {
+       "categories": [
+        "state_checked"
+       ],
+       "action": "station",
+       "verification": [
+        "verified"
+       ]
+      },
+      "level": "info"
+     }
+    ]
+   },
+   "position": {
+    "x": -260.0,
+    "y": 0.0
+   },
+   "ui": {}
+  },
+  {
+   "id": "station-points",
+   "type": "select.detection_points",
+   "params": {
+    "labels": [
+     "jar"
+    ],
+    "tracker": "bytetrack"
+   },
+   "position": {
+    "x": 480.0,
+    "y": 200.0
+   },
+   "ui": {
+    "group": "station"
+   }
+  },
+  {
+   "id": "station-zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "station",
+      "polygon": [
+       [
+        0.1,
+        0.2
+       ],
+       [
+        0.5,
+        0.2
+       ],
+       [
+        0.5,
+        0.9
+       ],
+       [
+        0.1,
+        0.9
+       ]
+      ]
+     }
+    ],
+    "subject": "object:jar"
+   },
+   "position": {
+    "x": 720.0,
+    "y": 200.0
+   },
+   "ui": {
+    "group": "station"
+   }
+  },
+  {
+   "id": "station-picture",
+   "type": "select.event_crops",
+   "params": {
+    "where": {
+     "categories": [
+      "zone_exited"
+     ],
+     "zone_id": "station"
+    },
+    "delay_s": 0.5,
+    "follow": "track",
+    "margin": 0.3
+   },
+   "position": {
+    "x": 960.0,
+    "y": 200.0
+   },
+   "ui": {
+    "group": "station"
+   }
+  },
+  {
+   "id": "station-ask",
+   "type": "inference.ask_image",
+   "params": {
+    "question": "Is the lid of the jar closed? Answer with one word: yes or no."
+   },
+   "position": {
+    "x": 1200.0,
+    "y": 200.0
+   },
+   "ui": {
+    "group": "station"
+   }
+  },
+  {
+   "id": "station-check",
+   "type": "logic.answer_events",
+   "params": {
+    "expected": "yes",
+    "name": "station"
+   },
+   "position": {
+    "x": 1440.0,
+    "y": 200.0
+   },
+   "ui": {
+    "group": "station"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "detect",
+   "target_port": "clip"
+  },
+  {
+   "source": "detect",
+   "source_port": "detections",
+   "target": "conveyor-points",
+   "target_port": "detections"
+  },
+  {
+   "source": "conveyor-points",
+   "source_port": "points",
+   "target": "conveyor-zones",
+   "target_port": "points"
+  },
+  {
+   "source": "conveyor-zones",
+   "source_port": "events",
+   "target": "conveyor-count",
+   "target_port": "events"
+  },
+  {
+   "source": "detect",
+   "source_port": "detections",
+   "target": "station-points",
+   "target_port": "detections"
+  },
+  {
+   "source": "station-points",
+   "source_port": "points",
+   "target": "station-zones",
+   "target_port": "points"
+  },
+  {
+   "source": "station-zones",
+   "source_port": "events",
+   "target": "station-picture",
+   "target_port": "events"
+  },
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "station-picture",
+   "target_port": "clip"
+  },
+  {
+   "source": "station-points",
+   "source_port": "points",
+   "target": "station-picture",
+   "target_port": "points"
+  },
+  {
+   "source": "station-picture",
+   "source_port": "crops",
+   "target": "station-ask",
+   "target_port": "crops"
+  },
+  {
+   "source": "station-ask",
+   "source_port": "answers",
+   "target": "station-check",
+   "target_port": "answers"
+  }
+ ],
+ "ui": {}
+}

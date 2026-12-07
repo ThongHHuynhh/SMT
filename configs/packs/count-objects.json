@@ -1,0 +1,154 @@
+{
+ "id": "count-objects",
+ "title": "Count objects",
+ "monitor": "action",
+ "default_name": "finished",
+ "description": "Count each object that enters a zone, once per object (e.g. jars put on the conveyor).",
+ "details": "Finds the object by name (YOLOE, real time, needs the yoloe extra), follows each one (ByteTrack) and counts it once when it enters the zone, e.g. the part of the conveyor next to the station. Draw the zone after adding. To count something else, change 'jar' in Find objects (Prompts), Points from objects (Labels) and Zones (Subject: object:<name>). The count shows on Live; stored 'counted' events feed metrics (e.g. jars per hour or per day on the Metrics page).",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "detect",
+   "type": "inference.detect",
+   "params": {
+    "model": "yoloe-26s",
+    "prompts": [
+     "jar"
+    ],
+    "fps": 10
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": [
+    "prompts"
+   ],
+   "share_when": {
+    "model": [
+     "yoloe-26s",
+     "yoloe-26m"
+    ]
+   },
+   "share_min": {
+    "fps": 10
+   }
+  },
+  {
+   "id": "points",
+   "type": "select.detection_points",
+   "params": {
+    "labels": [
+     "jar"
+    ],
+    "tracker": "bytetrack"
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "{name}",
+      "polygon": [
+       [
+        0.4,
+        0.4
+       ],
+       [
+        0.6,
+        0.4
+       ],
+       [
+        0.6,
+        0.6
+       ],
+       [
+        0.4,
+        0.6
+       ]
+      ]
+     }
+    ],
+    "subject": "object:jar"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "count",
+   "type": "logic.counter",
+   "params": {
+    "where": {
+     "categories": [
+      "zone_entered"
+     ],
+     "zone_id": "{name}"
+    },
+    "once_per_track": true,
+    "name": "{name}"
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "detect",
+   "target_port": "clip"
+  },
+  {
+   "source": "detect",
+   "source_port": "detections",
+   "target": "points",
+   "target_port": "detections"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "zones",
+   "target_port": "points"
+  },
+  {
+   "source": "zones",
+   "source_port": "events",
+   "target": "count",
+   "target_port": "events"
+  }
+ ],
+ "rules": [
+  {
+   "name": "counted",
+   "when": {
+    "categories": [
+     "counted"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  }
+ ]
+}

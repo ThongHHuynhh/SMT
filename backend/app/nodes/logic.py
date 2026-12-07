@@ -57,6 +57,9 @@ class CounterParams(BaseModel):
     min_gap_s: float | None = Field(default=None, gt=0, le=3600,
                                     description="Skip a match this close to the last counted "
                                                 "one (e.g. both hands for one placement).")
+    once_per_track: bool = Field(default=False, description=(
+        "Count each tracked object once, e.g. a jar that wobbles back over the zone edge. "
+        "Events without a track always count."))
     alert_at: int | None = Field(default=None, ge=1,
                                  description="Emit rule_triggered when the count reaches this.")
     emit_counted: bool = Field(default=True, description="Emit a counted event per item, so "
@@ -72,7 +75,8 @@ class CounterState:
 
 
 @node("logic.counter", stage=Stage.LOGIC, title="Counter", params=CounterParams,
-      state=lambda p: CounterState(Counter(p.where, p.window_s, p.group_by, p.min_gap_s)),
+      state=lambda p: CounterState(Counter(p.where, p.window_s, p.group_by, p.min_gap_s,
+                                           p.once_per_track)),
       every_tick=True, inputs=(Port("events", PortType.EVENTS),),
       outputs=(Port("count", PortType.COUNT, description="Running count at the tick time."),
                Port("events", PortType.EVENTS, description="counted per item; "
@@ -82,7 +86,7 @@ def counter(ctx: NodeContext, inputs: dict, params: CounterParams) -> dict:
     state: CounterState = ctx.state
     if state.last_ts is not None and ctx.tick_ts < state.last_ts:  # source restarted
         state.counter = Counter(params.where, params.window_s, params.group_by,
-                                params.min_gap_s)
+                                params.min_gap_s, params.once_per_track)
         state.alerted = False
     state.last_ts = ctx.tick_ts
     if params.alert_at is not None and state.counter.value(ctx.tick_ts)[0] < params.alert_at:

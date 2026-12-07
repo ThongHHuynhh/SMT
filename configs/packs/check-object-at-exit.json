@@ -1,0 +1,250 @@
+{
+ "id": "check-object-at-exit",
+ "title": "Check object at exit",
+ "monitor": "action",
+ "default_name": "object-check",
+ "description": "When an object leaves a zone, ask the vision model about that object and alert on the wrong answer.",
+ "details": "Finds the object by name (YOLOE, real time, needs the yoloe extra) and follows each one (ByteTrack). When one leaves the zone (draw it around the station), 0.5 s later a picture of that object, wherever it is, goes to the vision model ('Is the lid of the jar closed?'); an answer other than the expected one raises an alert (one per object), an unclear answer or none a warning. Change the question and expected answer in Ask about picture and Check answers. To check something else, change 'jar' in Find objects (Prompts), Points from objects (Labels) and Zones (Subject: object:<name>).",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "detect",
+   "type": "inference.detect",
+   "params": {
+    "model": "yoloe-26s",
+    "prompts": [
+     "jar"
+    ],
+    "fps": 10
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": [
+    "prompts"
+   ],
+   "share_when": {
+    "model": [
+     "yoloe-26s",
+     "yoloe-26m"
+    ]
+   },
+   "share_min": {
+    "fps": 10
+   }
+  },
+  {
+   "id": "points",
+   "type": "select.detection_points",
+   "params": {
+    "labels": [
+     "jar"
+    ],
+    "tracker": "bytetrack"
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "{name}",
+      "polygon": [
+       [
+        0.4,
+        0.4
+       ],
+       [
+        0.6,
+        0.4
+       ],
+       [
+        0.6,
+        0.6
+       ],
+       [
+        0.4,
+        0.6
+       ]
+      ]
+     }
+    ],
+    "subject": "object:jar"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "picture",
+   "type": "select.event_crops",
+   "params": {
+    "where": {
+     "categories": [
+      "zone_exited"
+     ],
+     "zone_id": "{name}"
+    },
+    "delay_s": 0.5,
+    "follow": "track",
+    "margin": 0.3
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  },
+  {
+   "id": "ask",
+   "type": "inference.ask_image",
+   "params": {
+    "question": "Is the lid of the jar closed? Answer with one word: yes or no."
+   },
+   "position": {
+    "x": 1200,
+    "y": 0
+   }
+  },
+  {
+   "id": "check",
+   "type": "logic.answer_events",
+   "params": {
+    "expected": "yes",
+    "name": "{name}"
+   },
+   "position": {
+    "x": 1440,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "detect",
+   "target_port": "clip"
+  },
+  {
+   "source": "detect",
+   "source_port": "detections",
+   "target": "points",
+   "target_port": "detections"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "zones",
+   "target_port": "points"
+  },
+  {
+   "source": "zones",
+   "source_port": "events",
+   "target": "picture",
+   "target_port": "events"
+  },
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "picture",
+   "target_port": "clip"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "picture",
+   "target_port": "points"
+  },
+  {
+   "source": "picture",
+   "source_port": "crops",
+   "target": "ask",
+   "target_port": "crops"
+  },
+  {
+   "source": "ask",
+   "source_port": "answers",
+   "target": "check",
+   "target_port": "answers"
+  }
+ ],
+ "rules": [
+  {
+   "name": "failed",
+   "when": {
+    "categories": [
+     "state_checked"
+    ],
+    "action": "{name}",
+    "verification": [
+     "deviation"
+    ]
+   },
+   "level": "alert",
+   "message": "{action}: check failed",
+   "group_by": "track",
+   "cooldown_s": 30
+  },
+  {
+   "name": "unsure",
+   "when": {
+    "categories": [
+     "state_checked"
+    ],
+    "action": "{name}",
+    "verification": [
+     "unknown"
+    ]
+   },
+   "level": "warn",
+   "message": "{action}: the vision model could not tell",
+   "group_by": "track",
+   "cooldown_s": 30
+  },
+  {
+   "name": "no-answer",
+   "when": {
+    "categories": [
+     "state_check_failed"
+    ],
+    "action": "{name}"
+   },
+   "level": "warn",
+   "message": "{action}: no answer from the vision model",
+   "group_by": "track",
+   "cooldown_s": 60
+  },
+  {
+   "name": "passed",
+   "when": {
+    "categories": [
+     "state_checked"
+    ],
+    "action": "{name}",
+    "verification": [
+     "verified"
+    ]
+   },
+   "level": "info"
+  }
+ ]
+}

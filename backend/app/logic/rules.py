@@ -62,16 +62,21 @@ class Counter:
 
     ``min_gap_s`` skips a match closer than that to any counted one of the same group
     (e.g. both hands entering a zone for one placement), whatever order they arrive in.
-    The same event id counts once. Events missing the grouping identity count under "".
+    ``once_per_track`` counts each tracked object once (the last SEEN_IDS track ids are
+    remembered), so a jar that wobbles back over the zone edge counts once; events without
+    a track id always count. The same event id counts once. Events missing the grouping
+    identity count under "".
     """
 
     where: EventFilter
     window_s: float | None = None
     group_by: GroupBy = "none"
     min_gap_s: float | None = None
+    once_per_track: bool = False
     _times: dict[str, list[float]] = field(default_factory=dict)  # counted, sorted
     _total: Tally[str] = field(default_factory=Tally)
     _repeats: _Repeats = field(default_factory=_Repeats)
+    _tracks: _Repeats = field(default_factory=_Repeats)  # once_per_track: counted track ids
 
     def feed(self, events: list[Event]) -> list[Event]:
         """Count matching events; returns the ones counted."""
@@ -86,6 +91,8 @@ class Counter:
                 near = [times[j] for j in (i - 1, i) if 0 <= j < len(times)]
                 if any(abs(event.ts - t) < self.min_gap_s for t in near):
                     continue
+            if self.once_per_track and event.track_id and self._tracks.seen(event.track_id):
+                continue
             bisect.insort(times, event.ts)
             self._total[group] += 1
             counted.append(event)

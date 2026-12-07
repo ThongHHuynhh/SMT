@@ -17,9 +17,10 @@ PACKS = load_packs(Path(__file__).resolve().parents[2] / "configs" / "packs")
 EMPTY = GraphSpec(nodes=[])
 
 
-def test_the_seven_packs_are_there():
+def test_the_nine_packs_are_there():
     assert set(PACKS) == {"restricted-zone", "do-not-touch", "forbidden-action", "count-pieces",
-                          "check-at-exit", "taught-procedure", "zone-procedure"}
+                          "check-at-exit", "taught-procedure", "zone-procedure",
+                          "count-objects", "check-object-at-exit"}
     assert {p.monitor for p in PACKS.values()} == {"safety", "action", "procedure"}
 
 
@@ -45,6 +46,83 @@ def test_all_packs_together_share_one_pose_detector_and_manager():
     names = [r["name"] for r in manager.params["rules"]]
     assert len(names) == len(set(names))
     assert names.count("missed-step") == 1  # shared by both procedure packs
+
+
+def test_object_packs_follow_one_object_and_share_the_detector():
+    graph, _ = add_pack(EMPTY, PACKS["count-objects"], "conveyor")
+    graph, report = add_pack(graph, PACKS["check-object-at-exit"], "station")
+    compile_graph(graph, default_registry)
+    assert sorted(report["reused"]) == ["detect", "window"]
+    by_id = {n.id: n for n in graph.nodes}
+    assert by_id["detect"].params["model"] == "yoloe-26s"
+    assert by_id["conveyor-points"].params["tracker"] == "bytetrack"
+    assert by_id["conveyor-count"].params["once_per_track"] is True
+    picture = by_id["station-picture"]
+    assert picture.params["follow"] == "track"
+    wires = {(e.source, e.target, e.target_port) for e in graph.edges}
+    assert ("station-points", "station-picture", "points") in wires  # the picture follows it
+    [manager] = [n for n in graph.nodes if n.type == "result.event_manager"]
+    names = {r["name"] for r in manager.params["rules"]}
+    assert {"conveyor-counted", "station-failed", "station-no-answer"} <= names
+
+
+def test_object_packs_add_their_own_detector_beside_a_slow_one():
+    graph, _ = add_pack(EMPTY, PACKS["do-not-touch"], "hot")  # OWLv2 at 2 fps
+    graph, report = add_pack(graph, PACKS["count-objects"], "conveyor")
+    compile_graph(graph, default_registry)
+    by_id = {n.id: n for n in graph.nodes}
+    assert "conveyor-detect" in report["added"] and "detect" not in report["changed"]
+    assert by_id["detect"].params == {"prompts": ["hot plate"], "fps": 2}  # untouched
+    own = by_id["conveyor-detect"]
+    assert own.params["model"] == "yoloe-26s" and own.ui == {"group": "conveyor"}
+    assert ("conveyor-detect", "conveyor-points") in {(e.source, e.target) for e in graph.edges}
+    graph, report = add_pack(graph, PACKS["check-object-at-exit"], "station")
+    assert "conveyor-detect" in report["reused"]  # the real-time one is shared
+
+
+def test_a_shared_real_time_detector_is_raised_to_the_tracking_rate():
+    raw = {"nodes": [
+        {"id": "cam", "type": "input.window", "params": {"camera_id": "cam0"}},
+        {"id": "fast", "type": "inference.detect",
+         "params": {"model": "yoloe-26m", "prompts": ["cap"], "fps": 2}}],
+        "edges": [wire("cam", "clip", "fast")]}
+    graph, report = add_pack(parse_graph(raw), PACKS["count-objects"], "conveyor")
+    fast = next(n for n in graph.nodes if n.id == "fast")
+    assert fast.params == {"model": "yoloe-26m", "prompts": ["cap", "jar"], "fps": 10}
+    assert report["changed"] == ["fast"]
+
+
+def test_object_check_rules_alert_per_object_and_warn_when_unsure():
+    from app.logic.policy import PolicyRule, first_match
+    from app.platform.types import Event, EventCategory, VerificationStatus
+
+    graph, _ = add_pack(EMPTY, PACKS["check-object-at-exit"], "lid")
+    [manager] = [n for n in graph.nodes if n.type == "result.event_manager"]
+    rules = [PolicyRule.model_validate(r) for r in manager.params["rules"]]
+
+    def level(status: VerificationStatus, category=EventCategory.STATE_CHECKED) -> str | None:
+        event = Event(category, 1.0, "cam0", verification=status, observed_action="lid",
+                      track_id="jar-3")
+        rule = first_match(rules, event)
+        return None if rule is None else f"{rule.name}:{rule.level}:{rule.group_by}"
+
+    assert level(VerificationStatus.DEVIATION) == "lid-failed:alert:track"
+    assert level(VerificationStatus.UNKNOWN) == "lid-unsure:warn:track"
+    assert level(VerificationStatus.UNKNOWN, EventCategory.STATE_CHECK_FAILED) == (
+        "lid-no-answer:warn:track")
+    assert level(VerificationStatus.VERIFIED).startswith("lid-passed:info")
+
+
+def test_example_jar_station_graph_is_the_two_object_packs():
+    import json
+
+    raw = json.loads((Path(__file__).resolve().parents[2] / "configs/graphs/jar-station.json")
+                     .read_text("utf-8"))
+    compiled = compile_graph(parse_graph(raw), default_registry)
+    assert {"detect", "conveyor-count", "station-picture", "station-ask"} <= {
+        n.id for n in compiled.nodes}
+    groups = Counter(n.get("ui", {}).get("group") for n in raw["nodes"])
+    assert (groups["conveyor"], groups["station"]) == (3, 5)  # points, zones, count / + check
 
 
 def wire(source: str, port: str, target: str) -> dict[str, str]:
@@ -87,7 +165,7 @@ def test_names_are_checked():
 def test_packs_api(tmp_path):
     with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
         listed = client.get("/v1/packs").json()
-        assert len(listed) == 7 and {"id", "title", "description", "details"} <= set(listed[0])
+        assert len(listed) == 9 and {"id", "title", "description", "details"} <= set(listed[0])
         reply = client.post("/v1/packs/count-pieces/add",
                             json={"graph": {"nodes": [], "edges": []}, "name": "tray"})
         assert reply.status_code == 200, reply.text

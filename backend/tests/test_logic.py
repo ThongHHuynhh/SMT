@@ -30,6 +30,24 @@ def test_counter_counts_matching_events_and_groups():
     assert counter.value(4.0) == (3, {"shelf": 1, "spot": 2})
 
 
+def test_counter_once_per_track_counts_each_object_once():
+    counter = Counter(ENTER, once_per_track=True)
+    no_track = Event(C.ZONE_ENTERED, 5.0, "cam0", zone_id="spot")
+    counter.feed([entered(1.0, track="jar-1"), entered(2.0, track="jar-1"),  # wobble back in
+                  entered(3.0, track="jar-2"), no_track,
+                  Event(C.ZONE_ENTERED, 6.0, "cam0", zone_id="spot")])
+    assert counter.value(7.0)[0] == 4  # jar-1 once, jar-2, and both events without a track
+    default = Counter(ENTER)  # off by default: every entry counts
+    default.feed([entered(1.0, track="jar-1"), entered(2.0, track="jar-1")])
+    assert default.value(3.0)[0] == 2
+
+
+def test_counter_once_per_track_records_only_counted_tracks():
+    counter = Counter(ENTER, min_gap_s=1.0, once_per_track=True)
+    counter.feed([entered(1.0, track="a"), entered(1.5, track="b"), entered(3.0, track="b")])
+    assert counter.value(4.0)[0] == 2  # b skipped by the gap at 1.5 still counts at 3.0
+
+
 def test_counter_skips_matches_too_close_to_the_last_counted():
     counter = Counter(ENTER, min_gap_s=1.0)
     counter.feed([entered(1.0, side="right"), entered(1.4, side="left"),  # one placement
