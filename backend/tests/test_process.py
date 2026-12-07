@@ -183,3 +183,40 @@ def test_cycle_ids_fit_the_database_column():
     m = CycleManager([RecipeStep("a")], recipe_id="r" * 64, timeout_s=60)
     out = m.feed(1.0, [start("a", 0.0)])
     assert out[0].cycle_id is not None and len(out[0].cycle_id) <= 64
+
+
+def test_snapshot_shows_where_the_cycle_stands_and_the_last_deviation():
+    m = manager()
+    assert m.snapshot()["cycles"] == [] and m.snapshot()["next"] == "pick"
+    m.feed(5.0, [start("pick", 1.0), start("lid", 3.0)])  # move skipped
+    view = m.snapshot()
+    [cycle_view] = view["cycles"]
+    assert [cycle_view[k] for k in ("current", "done", "missing", "next")] == [
+        "lid", ["pick", "lid"], ["move"], "rotate"]
+    assert view["last_deviation"]["category"] == "possible_missing_step"
+    assert view["last_deviation"]["expected"] == "move"
+    m.feed(30.0, cycle(STEPS, t0=20.0))  # pick again: the first product ends, a clean one follows
+    view = m.snapshot()
+    assert (view["completed"], view["verified"]) == (2, 1)
+    assert view["cycles"] == []
+
+
+def test_the_engine_gives_the_process_view_after_a_tick():
+    from app.platform.engine import Engine
+    from app.platform.graph import compile_graph, parse_graph
+
+    edge = lambda a, b: {"source": a, "source_port": "events", "target": b,  # noqa: E731
+                         "target_port": "events"}
+    raw = {"nodes": [
+        {"id": "clock", "type": "logic.schedule", "params": {"every_s": 60}},
+        {"id": "steps", "type": "logic.step_events", "params": {"steps": [
+            {"id": "pick", "start": {"categories": ["scheduled"]}}]}},
+        {"id": "recipe", "type": "logic.process",
+         "params": {"steps": [{"id": "pick"}, {"id": "fasten"}]}}],
+        "edges": [edge("clock", "steps"), edge("steps", "recipe")]}
+    engine = Engine(compile_graph(parse_graph(raw), default_registry), Services(),
+                    ExecutionMode.PREVIEW)
+    assert engine.views()["recipe"]["next"] == "pick"
+    engine.tick(1.0)
+    [cycle_view] = engine.views()["recipe"]["cycles"]
+    assert (cycle_view["current"], cycle_view["next"]) == ("pick", "fasten")

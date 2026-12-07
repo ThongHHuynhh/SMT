@@ -72,7 +72,7 @@ class Engine:
         self._nodes = {node.id: node for node in graph.nodes}
         self._async = AsyncJobs(self._run_job, inline=async_inline)
         # Preview must not reach outside the run, even from a node not flagged external.
-        self.services = (dataclasses.replace(services, events=None, alerts=None)
+        self.services = (dataclasses.replace(services, events=None, alerts=None, evidence=None)
                          if mode is ExecutionMode.PREVIEW else services)
         self.mode = mode
         self._lock = threading.Lock()
@@ -110,6 +110,23 @@ class Engine:
     def tick(self, tick_ts: float) -> TickResult:
         with self._lock:
             return self._tick(tick_ts)
+
+    def views(self) -> dict[str, Any]:
+        """What nodes with a live view show now, by node id; a view that fails is left out
+        (and logged once per new error)."""
+        out: dict[str, Any] = {}
+        with self._lock:
+            for node in self._graph.nodes:
+                if node.spec.view is None or node.id not in self._states:
+                    continue
+                try:
+                    out[node.id] = node.spec.view(self._states[node.id], node.params)
+                except Exception as exc:
+                    message = f"view: {type(exc).__name__}: {exc}"
+                    if self._last_error.get(f"view:{node.id}") != message:
+                        log.exception("view of node %s failed", node.id)
+                        self._last_error[f"view:{node.id}"] = message
+        return out
 
     def _tick(self, tick_ts: float) -> TickResult:
         started = time.perf_counter()

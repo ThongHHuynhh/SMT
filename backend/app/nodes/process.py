@@ -61,6 +61,7 @@ class ProcessState:
 
 @node("logic.process", stage=Stage.LOGIC, title="Process recipe", params=ProcessParams,
       state=lambda p: ProcessState(_manager(p)), every_tick=True,
+      view=lambda state, params: state.manager.snapshot(),
       inputs=(Port("events", PortType.EVENTS,
                    description="Step events: action_started, action_completed."),),
       outputs=(Port("events", PortType.EVENTS,

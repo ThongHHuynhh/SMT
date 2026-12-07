@@ -97,7 +97,7 @@ points, hands: 21 points; left/right are the person's own sides).
 | GET | `/live` | – | `{running, revision, started_at, error, camera, stats, last_seq, config}` | F6 |
 | PUT | `/live/config` | `{source, max_side=960, stride_s=0.5, autostart=false}`; source = camera index, `rtsp://`, `http(s)://` or `video:<id>` | status; restarts a running live run | F6 |
 | POST | `/live/start`, `/live/stop` | – | status; start is 409 when nothing is deployed | F6 |
-| GET | `/live/ticks` | `after` (seq), `limit` | `{ticks: [{seq, ts, nodes, outputs}], last_seq}` | F6 |
+| GET | `/live/ticks` | `after` (seq), `limit` | `{run_id, ticks: [{seq, ts, nodes, outputs}], more, open_stays, views, last_seq}`; `views`: per node with a live view, what it shows now (Process recipe: `{recipe, steps, cycles: [{camera_id, cycle_id, current, done, missing, next, ...}], next, last_deviation, completed, verified}`) | F6, W9 |
 | GET | `/live/frame.jpg`, `/live/stream` | – | latest frame (404 before the first); MJPEG stream | F6 |
 | GET | `/videos` | | `Video[]` newest first | A2 |
 | POST | `/videos` | multipart `file` | `Video` (201) | A2 |

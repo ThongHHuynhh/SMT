@@ -109,6 +109,9 @@ class NodeSpec:
     # Gets every event the graph emitted this tick on its one input ``events`` (no wire);
     # runs after every other node; at most one per graph (the event manager).
     all_events: bool = False
+    # What the node shows on the Live page now, from its state: ``view(state, params)``
+    # returns JSON (e.g. a procedure's current step). Called after a tick, never during one.
+    view: Callable[[Any, BaseModel], Any] | None = None
 
     def input(self, name: str) -> Port | None:
         return next((port for port in self.inputs if port.name == name), None)
@@ -175,7 +178,8 @@ class Registry:
              state: StateFactory | None = None, deprecated: bool = False,
              description: str = "", every_tick: bool = False,
              asynchronous: AsyncPolicy | None = None,
-             all_events: bool = False) -> Callable[[Handler], Handler]:
+             all_events: bool = False,
+             view: Callable[[Any, BaseModel], Any] | None = None) -> Callable[[Handler], Handler]:
         """Decorator that registers ``handler`` as node type ``node_type``.
 
         ``state`` is a factory ``(params) -> state`` for nodes that remember
@@ -183,7 +187,8 @@ class Registry:
         ``every_tick`` runs the node even when an input got no value this tick; the
         input is then None. ``asynchronous`` runs the handler on a background worker
         (see ``AsyncPolicy``). ``all_events`` gives the node every event of the tick (see
-        ``NodeSpec.all_events``).
+        ``NodeSpec.all_events``). ``view`` gives what the Live page shows of the node's
+        state (see ``NodeSpec.view``).
         """
 
         def decorator(handler: Handler) -> Handler:
@@ -193,6 +198,7 @@ class Registry:
                 inputs=inputs, outputs=outputs, params=params, handler=handler,
                 side_effect=side_effect, state_factory=state, deprecated=deprecated,
                 every_tick=every_tick, asynchronous=asynchronous, all_events=all_events,
+                view=view,
             ))
             return handler
 

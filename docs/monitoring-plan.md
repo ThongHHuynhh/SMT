@@ -212,13 +212,12 @@ fine-grained steps apart*. Test it before building more on it.
 
 ## W9. Live procedure + alerts panel — review-gated
 
-- [ ] Depends: W4b, W8
-- [ ] Files: `backend/app/runtime/live.py` (latest process state per cycle), `backend/app/api/live_routes.py`, `frontend/` Live page
-- [ ] Change: fixed-size panel: current step, expected next, last deviation, open alerts; same slot in every state
-- [ ] Result: operator sees "missed: fasten" when it happens
-- [ ] Unit: API shape; empty state
-- [ ] Live: browser run, positions measured with `getBoundingClientRect` across idle / in-cycle / deviation / alert
-- [ ] Perf: page polling cost unchanged (same tick feed)
+- [x] Depends: W4b, W8
+- [x] Files: `backend/app/logic/process.py` (`CycleManager.snapshot`), node `view` in the registry and `Engine.views()`, `backend/app/runtime/live.py` (`views` in `/live/ticks`), `frontend/src/components/procedure.tsx`
+- [x] Change (2026-12-07): fixed-size panel per recipe: steps, next, last deviation, products done / OK; open alerts stay in the W4b banner (not repeated in the panel)
+- [x] Unit: snapshot (idle, skipped step, completed counts), engine view after a tick
+- [x] Live (2026-12-07): desk video as camera, zones → steps from events → recipe → manager: panel 279x128, banner 896x28, camera 1072x540, events 1072x212 at the same place idle / in-cycle / deviation / alert / after Ack; tick p50 230 ms (RTMW pose, as before)
+- [x] Perf: no extra request (same tick feed)
 
 ## W10. Monitor packs + groups — review-gated
 

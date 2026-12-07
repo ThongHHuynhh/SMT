@@ -113,6 +113,7 @@ class LiveManager:
         self._failing: dict[str, str] = {}  # node id -> message, from the latest tick
         # (node, zone, subject, track) -> entered ts, for stays not yet exited
         self._open_stays: dict[tuple[str, str, str | None, str | None], float] = {}
+        self._views: dict[str, Any] = {}  # node id -> what it shows (e.g. procedure state)
         self._stop_watch = threading.Event()
         self._watcher: threading.Thread | None = None
 
@@ -216,9 +217,10 @@ class LiveManager:
             self._ticks.clear()
             self._failing = {}
             self._open_stays = {}
+            self._views = {}
         runner = LiveRunner(source, buffer, engine, stride_s=config.stride_s,
                             pace_to_source=False,
-                            on_tick=lambda result: self._on_tick(run_id, result))
+                            on_tick=lambda result: self._on_tick(run_id, result, engine))
         runner.start()  # the camera opens in the acquisition thread, not here
         self._runner, self._source, self._buffer = runner, source, buffer
         self._engine = engine
@@ -302,8 +304,9 @@ class LiveManager:
             except Exception:
                 log.exception("could not store camera events")
 
-    def _on_tick(self, run_id: str, result: TickResult) -> None:
+    def _on_tick(self, run_id: str, result: TickResult, engine: Engine | None = None) -> None:
         record = tick_record(result)
+        views = engine.views() if engine is not None else {}
         failing = {node: run.message or "failed" for node, run in result.runs.items()
                    if run.status is NodeStatus.FAILED}
         zone_events = sorted(
@@ -317,6 +320,7 @@ class LiveManager:
             self._seq += 1
             self._ticks.append({"seq": self._seq, **record})
             self._failing = failing
+            self._views = views
             for node, e in zone_events:
                 key = (node, str(e.zone_id), e.subject, e.track_id)
                 if e.category is EventCategory.ZONE_ENTERED:
@@ -357,13 +361,14 @@ class LiveManager:
 
     def ticks_after(self, seq: int, limit: int = 120) -> dict[str, Any]:
         """Ticks of the current run newer than ``seq``, oldest first, at most ``limit``
-        (``more`` says to ask again), and the stays open now (who is in which zone)."""
+        (``more`` says to ask again), the stays open now (who is in which zone) and what
+        nodes with a view show now (e.g. where the procedure stands)."""
         with self._tick_lock:
             newer = [t for t in self._ticks if t["seq"] > seq]
             stays = [{"node": n, "zone_id": z, "subject": su, "track_id": t, "since": since}
                      for (n, z, su, t), since in self._open_stays.items()]
             return {"run_id": self._run_id, "ticks": newer[:limit],
-                    "more": len(newer) > limit, "open_stays": stays}
+                    "more": len(newer) > limit, "open_stays": stays, "views": self._views}
 
     def latest_frame(self) -> Frame | None:
         buffer = self._buffer

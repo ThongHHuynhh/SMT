@@ -1,9 +1,10 @@
 // Live monitoring: the deployed graph on the station camera, with counts and recent events.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errorText, type Deployment, type EventRow, type LiveConfig, type LiveStatus, type LiveStay, type LiveTick } from "../api";
+import { api, errorText, type Deployment, type EventRow, type LiveConfig, type LiveStatus, type LiveStay, type LiveTick, type ProcedureView } from "../api";
 import { useCatalog } from "../catalog";
 import { AlertBanner, beep, useOpenAlerts } from "../components/alerts";
 import { PoseOverlay, ZonesOverlay } from "../components/media";
+import { ProcedurePanel, recipesOf } from "../components/procedure";
 import { Button, Empty, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
 import { boxTracks, fpsGaps, lastBoxTracks } from "../lib/boxes";
@@ -72,6 +73,7 @@ export function LivePage() {
   const [deployment, setDeployment] = useState<Deployment | null>(null);
   const [ticks, setTicks] = useState<LiveTick[]>([]);
   const [stays, setStays] = useState<LiveStay[]>([]);
+  const [views, setViews] = useState<Record<string, unknown>>({});
   const [events, setEvents] = useState<EventRow[]>([]);
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -102,12 +104,14 @@ export function LivePage() {
   }, []);
   useLoop(true, statusStep, useCallback(() => STATUS_MS, []));
 
-  // The deployed graph, for zones and for which outputs are counts; reloaded on a new revision.
+  // The deployed graph, for zones, counts and the procedure panel; reloaded on a new revision
+  // (also while stopped, so the panel shows the recipe that will run).
   const revision = status?.revision ?? null;
+  const loaded = status !== null;
   useEffect(() => {
-    if (revision === null) return;
+    if (!loaded) return;
     api.activeDeployment().then(setDeployment, () => setDeployment(null));
-  }, [revision]);
+  }, [revision, loaded]);
 
   const running = Boolean(status?.running);
   // A message about an earlier attempt is stale once a run starts.
@@ -123,6 +127,7 @@ export function LivePage() {
       if (r.run_id !== cursor.current.runId) { // a new run: start the page over
         cursor.current = { runId: r.run_id, seq: 0 };
         setTicks([]);
+        setViews({});
       }
       const newer = r.ticks.filter((t) => t.seq > cursor.current.seq); // never twice
       if (newer.length) {
@@ -130,6 +135,7 @@ export function LivePage() {
         setTicks((cur) => [...cur, ...newer].slice(-KEEP));
       }
       setStays(r.open_stays);
+      setViews(r.views ?? {});
       if (!r.more) break;
     }
     return true;
@@ -183,6 +189,7 @@ export function LivePage() {
     return lastBoxTracks(boxTracks(ticks.filter((t) => t.ts >= since), portType, fpsGaps(deployment?.graph, byType)), deployment?.graph);
   }, [ticks, portType, deployment, byType]);
   const zones = useMemo(() => (deployment ? zonesFromGraph(deployment.graph) : []), [deployment]);
+  const recipes = useMemo(() => recipesOf(deployment?.graph), [deployment]);
   const occupancy = useMemo(() => staysOccupancy(stays), [stays]);
   const counts = useMemo(() => latestCounts(ticks, (n, p) => portType(n, p) === "count"), [ticks, portType]);
   // Overlay clock: the newest frame of any pose or box track (each track holds its own frames).
@@ -228,6 +235,7 @@ export function LivePage() {
             <dt className="text-muted">Tick time</dt><dd>{running && status?.stats?.tick_ms_p50 != null ? `${status.stats.tick_ms_p50} ms` : "–"}</dd>
             <dt className="text-muted">Nodes</dt><dd className={`truncate ${failing.length ? "text-danger" : ""}`} title={failing.map(([n, m]) => `${n}: ${m}`).join("\n")}>{running ? (failing.length ? `${failing.length} failing` : "OK") : "–"}</dd>
           </dl>
+          {recipes.map((r) => <ProcedurePanel key={r.node} recipe={r} view={running ? views[r.node] as ProcedureView | undefined : undefined} now={lastTs} />)}
           <SectionTitle>Counts</SectionTitle>
           <div className="flex flex-col gap-1 px-3 pb-3" data-testid="live-counts">
             {counts.length === 0 && <div className="text-xs text-muted">None</div>}

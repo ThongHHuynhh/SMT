@@ -291,7 +291,20 @@ export type LiveStatus = {
 };
 export type LiveTick = Tick & { seq: number };
 export type LiveStay = { node: string; zone_id: string; subject: string | null; track_id: string | null; since: number };
-export type LiveTicks = { run_id: string; ticks: LiveTick[]; more: boolean; open_stays: LiveStay[]; last_seq: number };
+/** Where a Process recipe stands (backend CycleManager.snapshot). */
+export type ProcedureView = {
+  recipe: string;
+  steps: { id: string; optional: boolean }[];
+  cycles: { camera_id: string; cycle_id: string; started_ts: number; last_ts: number; current: string | null; done: string[]; missing: string[]; next: string | null }[];
+  next: string | null; // first step when no cycle is open
+  last_deviation: { category: string; ts: number; camera_id: string; expected: string | null; observed: string | null } | null;
+  completed: number;
+  verified: number;
+};
+export type LiveTicks = {
+  run_id: string; ticks: LiveTick[]; more: boolean; open_stays: LiveStay[]; last_seq: number;
+  views?: Record<string, unknown>; // node id -> what it shows now (Process recipe: ProcedureView)
+};
 
 export type MetricMeasure = "count" | "distinct_tracks" | "sum" | "mean" | "p50" | "p95" | "max" | "share_of_time";
 export type MetricPeriod = "hour" | "shift" | "day";

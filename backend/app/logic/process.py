@@ -28,6 +28,8 @@ from app.platform.types import Event, EventCategory, VerificationStatus
 
 STEP_STARTED = EventCategory.ACTION_STARTED
 STEP_COMPLETED = EventCategory.ACTION_COMPLETED
+DEVIATIONS = frozenset({EventCategory.POSSIBLE_MISSING_STEP, EventCategory.UNEXPECTED_ACTION,
+                        EventCategory.REWORK_DETECTED, EventCategory.PROCESS_INTERRUPTED})
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +66,9 @@ class CycleManager:
         self.cycles: dict[str, Cycle] = {}  # open cycle per camera
         self.cycle: Cycle | None = None  # the open cycle of the camera being handled
         self._out: list[Event] = []
+        self.completed = 0  # products completed since start
+        self.verified = 0  # ... of them without a deviation
+        self.last_deviation: Event | None = None
 
     # -- public ----------------------------------------------------------------
 
@@ -82,6 +87,30 @@ class CycleManager:
             self._keep(event.camera_id)
         self._expire_all(now)
         return self._out
+
+    def snapshot(self) -> dict[str, Any]:
+        """Where each camera's cycle stands, the last deviation and the products done: what
+        the Live page shows."""
+        def next_after(position: int) -> str | None:
+            return next((s.id for s in self.steps[position + 1:] if not s.optional), None)
+
+        last = self.last_deviation
+        return {
+            "recipe": self.recipe_id,
+            "steps": [{"id": s.id, "optional": s.optional} for s in self.steps],
+            "cycles": [{"camera_id": camera_id, "cycle_id": c.id, "started_ts": c.started_ts,
+                        "last_ts": c.last_ts, "current": c.last_started,
+                        "done": [s.id for k, s in enumerate(self.steps) if c.runs[k]],
+                        "missing": [d.removeprefix("missing ") for d in c.deviations
+                                    if d.startswith("missing ")],
+                        "next": next_after(c.position)}
+                       for camera_id, c in sorted(self.cycles.items())],
+            "next": next_after(-1),  # with no cycle open
+            "last_deviation": None if last is None else {
+                "category": last.category.value, "ts": last.ts, "camera_id": last.camera_id,
+                "expected": last.expected_action, "observed": last.observed_action},
+            "completed": self.completed, "verified": self.verified,
+        }
 
     def _use(self, camera_id: str) -> None:
         self.cycle = self.cycles.get(camera_id)
@@ -223,9 +252,16 @@ class CycleManager:
             verification = (VerificationStatus.NOT_APPLICABLE
                             if category is EventCategory.CYCLE_STARTED
                             else VerificationStatus.DEVIATION)
-        self._out.append(Event(
+        event = Event(
             category, at.ts if at is not None else float(ts or 0.0),
             at.camera_id if at is not None else (camera_id or ""),
             verification=verification, recipe_id=self.recipe_id,
             cycle_id=self.cycle.id if self.cycle is not None else None,
-            observed_action=observed, expected_action=expected, evidence=evidence))
+            observed_action=observed, expected_action=expected, evidence=evidence)
+        self._out.append(event)
+        if category in DEVIATIONS and (self.last_deviation is None
+                                       or event.ts >= self.last_deviation.ts):
+            self.last_deviation = event
+        if category is EventCategory.PRODUCT_COMPLETED:
+            self.completed += 1
+            self.verified += verification is VerificationStatus.VERIFIED
