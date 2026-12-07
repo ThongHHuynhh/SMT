@@ -28,6 +28,32 @@ class EventWriter(Protocol):
               deployment_revision: int | None) -> int: ...
 
 
+class AlertWriter(Protocol):
+    def raise_alerts(self, ops: Sequence["AlertOp"]) -> list[str]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class AlertDraft:
+    """An alert the event manager raises for one event (see ``app.storage.alerts``)."""
+
+    rule: str
+    level: str
+    message: str
+    event: Event
+    station_id: str
+    deployment_revision: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class AlertOp:
+    """A new alert with this id, or (``merge``) a repeat to add to alert ``alert_id``."""
+
+    draft: AlertDraft
+    alert_id: str
+    merge: bool
+    cooldown_s: float = 0.0  # the rule's: how near a repeat must be to join an alert
+
+
 @dataclass(frozen=True, slots=True)
 class Services:
     """Runtime services handed to nodes. Kept as protocols so nodes never import runtime code."""
@@ -38,6 +64,7 @@ class Services:
     events: EventWriter | None = None
     prototypes_dir: Path | None = None  # where taught prototype sets live
     examples_dir: Path | None = None  # example picture sets (Match examples)
+    alerts: AlertWriter | None = None  # alert records (event manager); last: positional callers
 
 
 @dataclass(slots=True)

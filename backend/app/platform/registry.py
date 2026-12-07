@@ -106,6 +106,9 @@ class NodeSpec:
     # keep time (moving windows, timeouts, idle) still see the clock advance.
     every_tick: bool = False
     asynchronous: AsyncPolicy | None = None
+    # Gets every event the graph emitted this tick on its one input ``events`` (no wire);
+    # runs after every other node; at most one per graph (the event manager).
+    all_events: bool = False
 
     def input(self, name: str) -> Port | None:
         return next((port for port in self.inputs if port.name == name), None)
@@ -127,6 +130,7 @@ class NodeSpec:
             "deprecated": self.deprecated,
             "every_tick": self.every_tick,
             "async": self.asynchronous.to_dict() if self.asynchronous else None,
+            "all_events": self.all_events,
         }
 
 
@@ -156,6 +160,13 @@ class Registry:
                     or not valid_timeout(policy.timeout_s)):
                 raise ValueError(f"async node type {spec.type!r} needs max_pending >= 1 and "
                                  "a finite timeout_s > 0")
+        if spec.all_events:
+            if [(p.name, p.type) for p in spec.inputs] != [("events", PortType.EVENTS)]:
+                raise ValueError(f"all_events node type {spec.type!r} needs exactly one input, "
+                                 "'events' of type events")
+            if spec.outputs or spec.asynchronous is not None or spec.every_tick:
+                raise ValueError(f"all_events node type {spec.type!r} runs last: it can have no "
+                                 "outputs and cannot be async or every_tick")
         self._specs[spec.type] = spec
 
     def node(self, node_type: str, *, stage: Stage, title: str,
@@ -163,14 +174,16 @@ class Registry:
              params: type[BaseModel] = NoParams, side_effect: SideEffect = SideEffect.NONE,
              state: StateFactory | None = None, deprecated: bool = False,
              description: str = "", every_tick: bool = False,
-             asynchronous: AsyncPolicy | None = None) -> Callable[[Handler], Handler]:
+             asynchronous: AsyncPolicy | None = None,
+             all_events: bool = False) -> Callable[[Handler], Handler]:
         """Decorator that registers ``handler`` as node type ``node_type``.
 
         ``state`` is a factory ``(params) -> state`` for nodes that remember
         things between ticks. The engine owns the state and resets it on redeploy.
         ``every_tick`` runs the node even when an input got no value this tick; the
         input is then None. ``asynchronous`` runs the handler on a background worker
-        (see ``AsyncPolicy``).
+        (see ``AsyncPolicy``). ``all_events`` gives the node every event of the tick (see
+        ``NodeSpec.all_events``).
         """
 
         def decorator(handler: Handler) -> Handler:
@@ -179,7 +192,7 @@ class Registry:
                 type=node_type, stage=stage, title=title, description=description or doc,
                 inputs=inputs, outputs=outputs, params=params, handler=handler,
                 side_effect=side_effect, state_factory=state, deprecated=deprecated,
-                every_tick=every_tick, asynchronous=asynchronous,
+                every_tick=every_tick, asynchronous=asynchronous, all_events=all_events,
             ))
             return handler
 

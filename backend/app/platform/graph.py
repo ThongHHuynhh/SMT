@@ -169,6 +169,10 @@ def compile_graph(graph: GraphSpec, registry: Registry) -> CompiledGraph:
         specs[gnode.id] = spec
         if spec.deprecated:
             warning(f"node type {spec.type!r} is deprecated", gnode.id)
+        if spec.all_events and any(specs[other].all_events for other in specs
+                                   if other != gnode.id):
+            error(f"only one {spec.title!r} node per graph: it already gets every event",
+                  gnode.id)
         known = set(spec.params.model_fields)
         unknown = sorted(set(gnode.params) - known)
         if unknown:
@@ -212,6 +216,11 @@ def compile_graph(graph: GraphSpec, registry: Registry) -> CompiledGraph:
                   edge.target)
             bad_target_edges.add(edge.target)
             continue
+        if target_spec.all_events:
+            error(f"edge {label}: {target_spec.title!r} gets every event of the graph by "
+                  "itself; remove the wire", edge.target)
+            bad_target_edges.add(edge.target)
+            continue
         if edge.target_port in bindings[edge.target]:
             error(f"input {edge.target_port!r} is wired more than once", edge.target)
             continue
@@ -221,10 +230,15 @@ def compile_graph(graph: GraphSpec, registry: Registry) -> CompiledGraph:
         if node_id in bad_target_edges:
             continue  # its broken edge is already reported
         for port in spec.inputs:
+            if spec.all_events:
+                break  # fed by the engine, never by a wire
             if port.required and port.name not in bindings[node_id]:
                 error(f"required input {port.name!r} is not connected", node_id)
 
     order, stuck = _topological_order(list(specs), bindings)
+    # Every-event nodes run last, after every node that can emit an event this tick.
+    order = ([n for n in order if not specs[n].all_events]
+             + [n for n in order if specs[n].all_events])
     for node_id in stuck:
         error("part of a cycle", node_id)
 

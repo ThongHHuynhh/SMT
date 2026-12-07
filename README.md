@@ -82,6 +82,16 @@ out-of-order and repeated steps per product cycle and a `product_completed` per 
 (`verified` or `deviation`). Example graph `cylinder-inspect` adds a lid check at the
 inspect-lid step.
 
+## Alerts: one event manager per graph
+
+Add **Event manager** (`result.event_manager`) to a graph; it needs no wires and gets every
+event the graph emits. List rules in order (the first match wins): an event filter, a level
+(`alert` act now, `warn` look soon, `info` stored for metrics), a message such as
+`Hand in {zone}` and a cooldown per track, zone, subject or action. Matched events are saved;
+`alert` and `warn` raise alert records that repeats within the cooldown add to.
+`GET /v1/alerts?status=open`, `POST /v1/alerts/{id}/acknowledge` and `/close`.
+Plan: [docs/monitoring-plan.md](docs/monitoring-plan.md).
+
 ## Models are a setting, not a node
 
 Each function is one node (a function block) with a Model setting: Hands + body

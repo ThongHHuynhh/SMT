@@ -295,4 +295,4 @@ def _json_value(value: Any) -> Any:
 
 
 # Every table on Base, so the schema check and migrations see them all.
-from app.storage import device_table  # noqa: E402,F401
+from app.storage import alerts, device_table  # noqa: E402,F401

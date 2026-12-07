@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app import __version__
+from app.api.alert_routes import alert_router
 from app.api.assist_routes import router as assist_router
 from app.api.control_routes import router as control_router
 from app.api.learning_routes import router as learning_router
@@ -39,6 +40,7 @@ from app.platform.deployments import DeploymentStore
 from app.platform.registry import default_registry
 from app.runtime.jobs import RunManager
 from app.runtime.live import LiveManager
+from app.storage.alerts import AlertStore
 from app.storage.db import make_engine, upgrade_database
 from app.storage.events import EventStore
 from app.storage.queue import open_job_queue
@@ -52,11 +54,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     upgrade_database(engine)
     data = settings.data_dir
     events = EventStore(engine)
+    alerts = AlertStore(engine)
     videos = VideoLibrary(data / "videos", max_bytes=settings.max_upload_mb * 1024**2)
     gpu_lock = threading.Lock()  # one GPU job at a time: a background run or a teach job
     runs = RunManager(data / "runs", videos=videos, registry=default_registry, events=events,
                       station_id=settings.station_id, prototypes_dir=data / "prototypes",
-                      examples_dir=data / "examples", gpu_lock=gpu_lock)
+                      examples_dir=data / "examples", gpu_lock=gpu_lock, alerts=alerts)
     labels = LabelStore(data / "labels")
     procedures = ProcedureStore(data / "procedures")
     graphs = GraphLibrary(data / "graphs", seed_dir=REPO_ROOT / "configs" / "graphs")
@@ -75,7 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     live = None if settings.role is Role.CLOUD else LiveManager(
         data / "live", deployments=deployments, registry=default_registry, events=events,
         videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes",
-        examples_dir=data / "examples")
+        examples_dir=data / "examples", alerts=alerts)
     # The edge's link to the cloud: idle until `vi edge enroll` has run.
     sync = None if settings.role is Role.CLOUD else EdgeSync(
         data / "edge", deployments=deployments, events=events, registry=default_registry,
@@ -102,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api = FastAPI(title="Visual Intelligence", version=__version__, lifespan=lifespan)
     api.state.registry = default_registry
     api.state.events = events
+    api.state.alerts = alerts
     api.state.deployments = deployments
     api.state.live = live
     api.state.sync = sync
@@ -122,6 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     except CalendarError as exc:
         api.state.calendar, api.state.calendar_error = None, str(exc)
     api.include_router(router)
+    api.include_router(alert_router)
     api.include_router(library_router)
     api.include_router(live_router)
     api.include_router(metrics_router)

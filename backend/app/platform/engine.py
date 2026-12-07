@@ -13,6 +13,9 @@ input, to emit finished jobs. With ``async_inline`` (the default: file runs, tea
 tests) the job runs inside the tick with no timeout, so results are repeatable; the live
 runner turns it off.
 
+A node marked ``all_events`` (the event manager) runs last and gets every event any
+node emitted this tick on its ``events`` input, each event id once, oldest first.
+
 Not re-entrant across threads: one runner thread drives ``tick``. A lock
 guards against misuse.
 """
@@ -29,6 +32,7 @@ from app.platform.async_jobs import AsyncJobs, Job
 from app.platform.context import ExecutionMode, NodeContext, NodeSkip, Services
 from app.platform.graph import CompiledGraph, CompiledNode
 from app.platform.registry import AsyncPolicy, SideEffect
+from app.platform.types import Event, PortType
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +72,7 @@ class Engine:
         self._nodes = {node.id: node for node in graph.nodes}
         self._async = AsyncJobs(self._run_job, inline=async_inline)
         # Preview must not reach outside the run, even from a node not flagged external.
-        self.services = (dataclasses.replace(services, events=None)
+        self.services = (dataclasses.replace(services, events=None, alerts=None)
                          if mode is ExecutionMode.PREVIEW else services)
         self.mode = mode
         self._lock = threading.Lock()
@@ -113,7 +117,9 @@ class Engine:
         for node in self._graph.nodes:
             inputs: dict[str, Any] = {}
             missing: str | None = None
-            for port in node.spec.inputs:
+            if node.spec.all_events:
+                inputs["events"] = self._tick_events(result)
+            for port in node.spec.inputs if not node.spec.all_events else ():
                 binding = node.inputs.get(port.name)
                 value = None
                 if binding is not None:
@@ -165,6 +171,23 @@ class Engine:
             result.runs[node.id] = NodeRun(NodeStatus.OK, _elapsed_ms(node_started))
         result.duration_ms = _elapsed_ms(started)
         return result
+
+    def _tick_events(self, result: TickResult) -> list[Event]:
+        """Every event emitted so far this tick, once per event id, oldest first."""
+        seen: set[str] = set()
+        out: list[Event] = []
+        for node in self._graph.nodes:
+            produced = result.outputs.get(node.id)
+            if not produced:
+                continue
+            for port in node.spec.outputs:
+                if port.type is not PortType.EVENTS:
+                    continue
+                for event in produced.get(port.name) or ():
+                    if isinstance(event, Event) and event.event_id not in seen:
+                        seen.add(event.event_id)
+                        out.append(event)
+        return sorted(out, key=lambda e: e.ts)
 
     # --- async nodes ---------------------------------------------------------------------
 

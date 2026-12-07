@@ -41,6 +41,7 @@ from app.runtime.graph_inputs import GraphInputError, window_camera, window_seco
 from app.runtime.jobs import tick_record
 from app.runtime.runner import LiveRunner
 from app.runtime.sources import CameraSource
+from app.storage.alerts import AlertStore
 from app.storage.events import EventStore
 
 log = logging.getLogger(__name__)
@@ -78,10 +79,12 @@ class LiveConfig(BaseModel):
 class LiveManager:
     def __init__(self, root: Path, *, deployments: DeploymentStore, registry: Registry,
                  events: EventStore, videos: VideoLibrary, station_id: str,
-                 prototypes_dir: Path | None = None, examples_dir: Path | None = None) -> None:
+                 prototypes_dir: Path | None = None, examples_dir: Path | None = None,
+                 alerts: AlertStore | None = None) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self.deployments, self.registry, self.events = deployments, registry, events
+        self.alerts = alerts
         self.videos, self.station_id, self.prototypes_dir = videos, station_id, prototypes_dir
         self.examples_dir = examples_dir
         self._lock = threading.RLock()  # start, stop, config; held while threads join
@@ -199,7 +202,7 @@ class LiveManager:
         buffer = FrameBuffer(camera_id, max_seconds=seconds,
                              max_frames=int(seconds * MAX_BUFFER_FPS) + 10)
         services = Services(station_id=self.station_id, deployment_revision=deployment.revision,
-                            frames={camera_id: buffer}, events=self.events,
+                            frames={camera_id: buffer}, events=self.events, alerts=self.alerts,
                             prototypes_dir=self.prototypes_dir, examples_dir=self.examples_dir)
         # Async nodes (slow models) run on a worker so the camera tick never waits.
         engine = Engine(compiled, services, ExecutionMode.DEPLOYED, async_inline=False)

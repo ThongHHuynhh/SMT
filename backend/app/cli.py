@@ -30,6 +30,7 @@ from app.platform.registry import default_registry
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.runner import OfflineRunner
 from app.runtime.sources import SourceError, VideoFileSource
+from app.storage.alerts import AlertStore
 from app.storage.db import downgrade_database, make_engine, upgrade_database
 from app.storage.events import EventStore
 
@@ -79,7 +80,8 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
                          max_frames=args.buffer_frames)
     mode = ExecutionMode.PREVIEW if args.preview else ExecutionMode.DEPLOYED
     services = Services(station_id=settings.station_id, frames={args.camera: buffer},
-                        events=store, prototypes_dir=settings.data_dir / "prototypes",
+                        events=store, alerts=AlertStore(engine),
+                        prototypes_dir=settings.data_dir / "prototypes",
                         examples_dir=settings.data_dir / "examples")
     runner_engine = Engine(compiled, services, mode)
 

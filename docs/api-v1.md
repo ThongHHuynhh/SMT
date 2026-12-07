@@ -82,6 +82,8 @@ points, hands: 21 points; left/right are the person's own sides).
 | POST | `/deployments` | `{graph, note}` | 201 new / 200 unchanged / 422 issues | live |
 | POST | `/deployments/rollback` | `{revision?: number}` | 201 / 404 | live |
 | GET | `/events` | `limit, category (repeatable: any of), subject, track_id, zone_id, action, camera_id, station_id`; text filters are case-sensitive with `*` (any run) and `?` (one character); `[`, `]`, `\` refused (422) | event rows, newest first, with `subject`, `track_id`, `zone_id` | G1 |
+| GET | `/alerts` | `status` (repeatable: open, acknowledged, closed), `level` (repeatable: warn, alert), `station_id`, `limit` (1–1000, default 100) | `{alerts: Alert[]}` newest first; Alert = `{alert_id, station_id, camera_id, deployment_revision, rule, level, message, status, category, subject, track_id, zone_id, observed_action, first_ts, last_ts, count, first_event_id, last_event_id, created_at, updated_at, acknowledged_at, closed_at}` | W4a |
+| POST | `/alerts/{id}/acknowledge`, `/alerts/{id}/close` | | `Alert`; 404 unknown; acknowledge on a closed alert 409; repeating a change is a no-op | W4a |
 | GET | `/metrics` | – | saved metric definitions | G4 |
 | GET, PUT, DELETE | `/metrics/{name}` | `{name, title, where, measure, field_name, period, group_by}` | definition (PUT: name must match the URL) | G4 |
 | GET | `/metrics/{name}/values` | `from`, `to` (ISO times, default last 24 h, at most 93 days), `station_id` | `{spec, unit, buckets: [{start, end, label, value, groups: [{name, kind: value|none|other, value}], events}], total, events_read, truncated, timezone}`; 422 for a broken stored definition | G4 |
