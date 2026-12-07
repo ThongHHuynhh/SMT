@@ -6,6 +6,7 @@ import { checkValue, optionLabel, parseNumberInput, rangeText, schemaToFields, t
 import { portColor } from "../lib/ports";
 import { EventFilterField, TextField } from "../components/fields";
 import { parseZones } from "../lib/zones";
+import { PolicyRulesField, StepRulesField } from "./RuleLists";
 import { ZoneEditor } from "./ZoneEditor";
 
 const NULL = "__null__";
@@ -150,7 +151,11 @@ function ParamField({ field, params, onChange, readOnly }: {
   const tip = [field.description, rangeText(field), field.hasDefault ? `Default: ${show(field.default) || "empty"}` : ""].filter(Boolean).join("\n");
 
   let control;
-  if (field.widget === "recipe") {
+  if (field.widget === "policy_rules") {
+    control = <PolicyRulesField id={id} value={effective} categories={field.categories ?? []} enums={field.itemEnums ?? {}} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
+  } else if (field.widget === "step_rules") {
+    control = <StepRulesField id={id} value={effective} categories={field.categories ?? []} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
+  } else if (field.widget === "recipe") {
     control = <RecipeField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
   } else if (field.widget === "prototypes") {
     control = <PrototypesField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;

@@ -20,7 +20,12 @@ export type FormField = {
   multipleOf?: number;
   widget?: string; // from "x-widget": a custom editor replaces the generic control
   labels?: Record<string, string>; // from "x-option-labels": display names for enum options
+  categories?: string[]; // list widgets: event categories their filters may pick
+  itemEnums?: Record<string, string[]>; // list widgets: choices per item property
 };
+
+const enumOf = (s: JSONSchema): string[] | null =>
+  Array.isArray(s.enum) ? s.enum.filter((v): v is string => typeof v === "string") : null;
 
 function resolveRef(ref: string, root: JSONSchema): JSONSchema {
   const m = /^#\/(\$defs|definitions)\/(.+)$/.exec(ref);
@@ -95,6 +100,16 @@ export function schemaToFields(schema: JSONSchema): FormField[] {
     if (widget) field.widget = widget;
     const labels = raw["x-option-labels"] ?? s["x-option-labels"];
     if (labels && kind === "enum") field.labels = labels;
+    if (widget && widget !== "event_filter" && s.type === "array" && s.items) {
+      const cats = schema.$defs?.EventFilter?.properties?.categories?.items;
+      field.categories = cats ? enumOf(deref(cats, schema)) ?? [] : [];
+      const item = deref(s.items, schema);
+      field.itemEnums = {};
+      for (const [k, v] of Object.entries(item.properties ?? {})) {
+        const choices = enumOf(deref(v, schema));
+        if (choices) field.itemEnums[k] = choices;
+      }
+    }
     if (widget === "event_filter") {
       // The category choices live in the filter's own schema: categories.items.enum.
       const items = s.properties?.categories?.items;

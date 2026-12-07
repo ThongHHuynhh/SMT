@@ -111,6 +111,7 @@ def write_clip(path: Path, clip: Clip) -> None:
     size = (max(2, round(width * scale) // 2 * 2), max(2, round(height * scale) // 2 * 2))
     span = float(clip.timestamps[-1] - clip.timestamps[0]) if len(frames) > 1 else 0.0
     fps = (len(frames) - 1) / span if span > 0 else FPS
+    path.parent.mkdir(parents=True, exist_ok=True)  # also when it was deleted while running
     tmp = path.with_name(f".{path.stem}.tmp{SUFFIX}")
     writer = cv2.VideoWriter(str(tmp), cv2.VideoWriter.fourcc(*"VP80"), fps, size)
     if not writer.isOpened():

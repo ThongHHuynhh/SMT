@@ -101,6 +101,36 @@ export type EventRow = {
   zone_id: string | null; // where
 };
 
+export type AlertLevel = "warn" | "alert";
+export type AlertStatus = "open" | "acknowledged" | "closed";
+/** Raised by the Event manager; repeats within the rule's cooldown add to `count`. */
+export type Alert = {
+  alert_id: string;
+  station_id: string;
+  camera_id: string;
+  deployment_revision: number | null;
+  rule: string;
+  level: AlertLevel;
+  message: string;
+  status: AlertStatus;
+  category: string;
+  subject: string | null;
+  track_id: string | null;
+  zone_id: string | null;
+  observed_action: string | null;
+  first_ts: number;
+  last_ts: number;
+  count: number;
+  first_event_id: string;
+  last_event_id: string;
+  created_at: string;
+  updated_at: string;
+  acknowledged_at: string | null;
+  closed_at: string | null;
+  clip: boolean; // an evidence clip is stored on this server
+};
+export type AlertQuery = { status?: AlertStatus[]; level?: AlertLevel[]; station_id?: string; limit?: number };
+
 /** Text fields take * (any run) and ? (one character); case-sensitive. */
 export type EventQuery = {
   limit?: number; categories?: string[]; subject?: string; track_id?: string; zone_id?: string;
@@ -342,6 +372,20 @@ export const api = {
     const qs = params.toString();
     return get<EventRow[]>(`/events${qs ? `?${qs}` : ""}`);
   },
+
+  /** Newest first. */
+  alerts: async (q: AlertQuery, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    for (const v of q.status ?? []) params.append("status", v);
+    for (const v of q.level ?? []) params.append("level", v);
+    if (q.station_id) params.set("station_id", q.station_id);
+    if (q.limit) params.set("limit", String(q.limit));
+    const qs = params.toString();
+    return (await get<{ alerts: Alert[] }>(`/alerts${qs ? `?${qs}` : ""}`, signal)).alerts;
+  },
+  setAlert: async (id: string, action: "acknowledge" | "close") =>
+    (await request<Alert>("POST", `/alerts/${enc(id)}/${action}`)).data,
+  alertClipUrl: (id: string) => `${BASE}/alerts/${enc(id)}/clip`,
 
   videos: () => get<Video[]>("/videos"),
   uploadVideo: async (file: File) => {

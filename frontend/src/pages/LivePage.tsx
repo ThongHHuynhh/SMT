@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, type Deployment, type EventRow, type LiveConfig, type LiveStatus, type LiveStay, type LiveTick } from "../api";
 import { useCatalog } from "../catalog";
+import { AlertBanner, beep, useOpenAlerts } from "../components/alerts";
 import { PoseOverlay, ZonesOverlay } from "../components/media";
 import { Button, Empty, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
@@ -27,6 +28,14 @@ function latestCounts(ticks: LiveTick[], isCount: (node: string, port: string) =
     }
   }
   return [...out].map(([key, value]) => ({ key, value }));
+}
+
+function readSound(): boolean {
+  try { return localStorage.getItem("vi-alert-sound") !== "off"; } catch { return true; }
+}
+
+function saveSound(on: boolean): void {
+  try { localStorage.setItem("vi-alert-sound", on ? "on" : "off"); } catch { /* storage blocked */ }
 }
 
 function uptime(since: number | null): string {
@@ -68,6 +77,12 @@ export function LivePage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: Tone }>({ text: "", tone: "muted" });
   const [showOverlay, setShowOverlay] = useState(true);
+  const [sound, setSound] = useState(() => readSound());
+  const soundRef = useRef(sound);
+  soundRef.current = sound;
+  const open = useOpenAlerts(useCallback((fresh) => {
+    if (soundRef.current && fresh.some((a) => a.level === "alert")) beep();
+  }, []));
   const imgRef = useRef<HTMLImageElement>(null);
   const cursor = useRef<{ runId: string | null; seq: number }>({ runId: null, seq: 0 });
   const actions = useRef(new Latest()); // a status answer older than the last Start/Stop is dropped
@@ -240,6 +255,8 @@ export function LivePage() {
           </div>
           <div className="flex h-7 shrink-0 items-center gap-3">
             <span className={zones.length || tracks.length || boxes.length ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw zones, hands, body and objects over the camera" /></span>
+            <AlertBanner alerts={open.alerts} onAcknowledged={open.refresh} />
+            <Toggle checked={sound} onChange={(v) => { setSound(v); saveSound(v); if (v) beep(); }} label="Sound" title="Beep on each new alert-level alert" />
           </div>
           <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-line bg-panel" data-testid="live-events">
             <div className="flex h-8 shrink-0 items-center border-b border-line px-3 text-xs font-medium">Recent events</div>
@@ -260,7 +277,7 @@ export function LivePage() {
           </div>
         </section>
       </div>
-      <StatusLine text={message.text || warning} tone={message.text ? message.tone : failing.length ? "danger" : "warn"} />
+      <StatusLine text={message.text || warning || (open.error ? `Alerts: ${open.error}` : "")} tone={message.text ? message.tone : failing.length ? "danger" : "warn"} />
     </>
   );
 }

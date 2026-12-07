@@ -154,12 +154,11 @@ fine-grained steps apart*. Test it before building more on it.
 
 ## W4b. Alerts UI — review-gated
 
-- [ ] Depends: W4a
-- [ ] Files: `frontend/` (policy table editor in the Inspector, Live alert banner + sound, Results → Alerts tab)
-- [ ] Change: edit rules as a table; Live shows open alerts (fixed slot) with a sound on a new `alert`; Alerts tab lists, filters, acknowledges and closes
-- [ ] Result: a person sees and handles an alert without the API
-- [ ] Live: browser run on a replayed camera; positions measured across no-alert / alert / acknowledged
-- [ ] Perf: Live polling cost (one extra request per poll at most)
+- [x] Depends: W4a
+- [x] Files: `frontend/src/editor/RuleLists.tsx` (rules and step rules as lists), `frontend/src/components/alerts.tsx` (banner, beep), `frontend/src/pages/AlertsPage.tsx`
+- [x] Change (2026-12-07): rules as a list with fold-out rows (not a table: the Inspector is 300 px wide); Live banner in the fixed row under the camera with sound; Alerts tab lists, filters, acknowledges, closes, plays the clip
+- [x] Live (2026-12-07, seeded alerts, camera stopped): banner 896x28 at the same place with alert and after Ack; Alerts bar and table the same box on all four status tabs; no control outside an open rule row (275 px); clip plays (640x360, 4 s). Replayed camera with real alerts: in W11
+- [x] Perf: one request every 2 s on Live
 
 ## W4c. Webhook, evidence clip, cloud
 

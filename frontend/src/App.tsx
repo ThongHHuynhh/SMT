@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CatalogProvider } from "./catalog";
 import { TabbedPage, type SubTab } from "./components/subtabs";
 import { unsavedWork } from "./lib/dirty";
+import { AlertsPage } from "./pages/AlertsPage";
 import { DeploymentsPage } from "./pages/DeploymentsPage";
 import { EditorPage } from "./pages/EditorPage";
 import { EventsPage } from "./pages/EventsPage";
@@ -27,6 +28,7 @@ const SUBS: Partial<Record<Route, SubTab[]>> = {
   results: [
     { key: "metrics", label: "Metrics", tip: "Counts, rates and times per hour, shift or day" },
     { key: "events", label: "Events", tip: "Every stored event, newest first, with where it came from" },
+    { key: "alerts", label: "Alerts", tip: "Alerts raised by the Event manager: acknowledge, close, play the clip" },
   ],
 };
 
@@ -47,7 +49,7 @@ const NAV: { route: Route; label: string; tip: string; icon: ReactNode }[] = [
   { route: "run", label: "Run", tip: "Run a graph on a video and inspect the timeline", icon: icon("M7 5l12 7-12 7z") },
   { route: "steps", label: "Steps", tip: "Label procedure steps in videos and teach them", icon: icon("M4 12h16M8 8v8M16 8v8") },
   { route: "live", label: "Live", tip: "Station camera with the deployed graph, and deployments", icon: icon("M3 7h12v10H3zM15 10l6-3v10l-6-3") },
-  { route: "results", label: "Results", tip: "Metrics and events stored by the live camera", icon: icon("M5 20V10M12 20V4M19 20v-7") },
+  { route: "results", label: "Results", tip: "Metrics, events and alerts stored by the live camera", icon: icon("M5 20V10M12 20V4M19 20v-7") },
 ];
 
 type Place = { route: Route; sub: string };
@@ -157,6 +159,7 @@ export function App() {
               {sub === "deployments" && <DeploymentsPage />}
               {sub === "metrics" && <MetricsPage />}
               {sub === "events" && <EventsPage />}
+              {sub === "alerts" && <AlertsPage />}
             </TabbedPage>
           )}
         </main>
