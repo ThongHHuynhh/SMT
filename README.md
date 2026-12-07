@@ -90,6 +90,10 @@ event the graph emits. List rules in order (the first match wins): an event filt
 `Hand in {zone}` and a cooldown per track, zone, subject or action. Matched events are saved;
 `alert` and `warn` raise alert records that repeats within the cooldown add to.
 `GET /v1/alerts?status=open`, `POST /v1/alerts/{id}/acknowledge` and `/close`.
+Each new `alert`-level alert saves a clip of the seconds before it
+(`GET /v1/alerts/{id}/clip`; newest `VI_EVIDENCE_KEEP` kept, default 500, 0 for none).
+`VI_ALERT_WEBHOOK=https://...` posts each new alert as JSON (`VI_ALERT_WEBHOOK_LEVELS`,
+default `["alert"]`). An enrolled edge pushes its alerts and their status to the cloud.
 Plan: [docs/monitoring-plan.md](docs/monitoring-plan.md).
 
 ## Models are a setting, not a node

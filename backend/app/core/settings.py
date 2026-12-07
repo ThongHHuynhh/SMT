@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     teach_worker: Literal["local", "queue"] = "local"
     # Edge: seconds between pulls of the deployment and pushes of events (once enrolled).
     sync_s: float = Field(default=10.0, ge=1.0, le=3600.0)
+    # Alerts: POST each new alert of these levels to this URL (empty: no webhook), and keep
+    # this many evidence clips (the seconds before each new "alert"-level alert; 0: none).
+    alert_webhook: str = ""
+    alert_webhook_levels: list[Literal["warn", "alert"]] = ["alert"]
+    evidence_keep: int = Field(default=500, ge=0, le=100_000)
 
     @property
     def models_dir(self) -> Path:

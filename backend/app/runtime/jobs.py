@@ -42,6 +42,7 @@ from app.platform.types import (
     Poses,
     Signal,
 )
+from app.runtime.evidence import EvidenceWriter
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.graph_inputs import GraphInputError, window_camera, window_seconds
 from app.runtime.runner import OfflineRunner
@@ -216,7 +217,8 @@ class RunManager:
                  events: EventStore, station_id: str, prototypes_dir: Path | None = None,
                  examples_dir: Path | None = None,
                  gpu_lock: "threading.Lock | None" = None,
-                 alerts: AlertStore | None = None) -> None:
+                 alerts: AlertStore | None = None,
+                 evidence: EvidenceWriter | None = None) -> None:
         """``gpu_lock`` is held while a run works; teach and benchmark jobs share it, so
         their models never load on the GPU at the same time as a run's."""
         self.root = root
@@ -224,6 +226,7 @@ class RunManager:
         self.root.mkdir(parents=True, exist_ok=True)
         self.videos, self.registry, self.events = videos, registry, events
         self.alerts = alerts
+        self.evidence = evidence
         self.station_id = station_id
         self.gpu_lock = gpu_lock or threading.Lock()
         self._queue: queue.Queue[str | None] = queue.Queue()
@@ -327,6 +330,7 @@ class RunManager:
             mode = ExecutionMode.DEPLOYED if run.store_events else ExecutionMode.PREVIEW
             services = Services(station_id=self.station_id, frames={camera_id: buffer},
                                 events=self.events, alerts=self.alerts,
+                                evidence=self.evidence,
                                 prototypes_dir=self.prototypes_dir,
                                 examples_dir=self.examples_dir)
             engine = Engine(compiled, services, mode)

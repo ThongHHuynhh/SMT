@@ -21,6 +21,7 @@ from app.learning.prototypes import PrototypeError, PrototypeSet, set_version, t
 from app.learning.service import prototype_names
 from app.platform.deployments import DeploymentNotFound, DeploymentStore
 from app.platform.graph import GraphError, parse_graph
+from app.storage.alerts import AlertIn, AlertStore
 from app.storage.events import EventIn, EventStore
 
 router = APIRouter(prefix="/v1")
@@ -234,3 +235,36 @@ def push_events(request: Request, found: DeviceDep, body: Push) -> dict[str, Any
                 rejected.append({"event_id": event.event_id,
                                  "error": f"database: {type(cause).__name__}"})
     return {"received": len(body.events), "inserted": inserted, "rejected": rejected}
+
+
+class AlertPush(BaseModel):
+    alerts: list[dict[str, Any]] = Field(max_length=MAX_PUSH)
+
+
+@router.post("/edge/alerts")
+def push_alerts(request: Request, found: DeviceDep, body: AlertPush) -> dict[str, Any]:
+    """Store alerts from the edge under the device's station. A known alert takes the sent
+    copy only when it changed later than the stored one, so resends and old copies change
+    nothing. Alerts that do not fit are listed in ``rejected``; the rest are stored."""
+    good: list[AlertIn] = []
+    rejected: list[dict[str, Any]] = []
+    for row in body.alerts:
+        try:
+            good.append(AlertIn.model_validate(row))
+        except ValidationError as exc:
+            rejected.append({"alert_id": str(row.get("alert_id", ""))[:32],
+                             "error": "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}"
+                                                for e in exc.errors()[:3])})
+    alerts: AlertStore = request.app.state.alerts
+    stored = 0
+    try:
+        stored = alerts.import_rows(good, station_id=found.station_id)
+    except (DataError, IntegrityError):
+        for alert in good:  # one by one, so one bad row never blocks the rest
+            try:
+                stored += alerts.import_rows([alert], station_id=found.station_id)
+            except (DataError, IntegrityError) as exc:
+                cause = getattr(exc, "orig", None) or exc
+                rejected.append({"alert_id": alert.alert_id,
+                                 "error": f"database: {type(cause).__name__}"})
+    return {"received": len(body.alerts), "stored": stored, "rejected": rejected}

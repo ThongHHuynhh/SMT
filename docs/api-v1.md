@@ -84,6 +84,7 @@ points, hands: 21 points; left/right are the person's own sides).
 | GET | `/events` | `limit, category (repeatable: any of), subject, track_id, zone_id, action, camera_id, station_id`; text filters are case-sensitive with `*` (any run) and `?` (one character); `[`, `]`, `\` refused (422) | event rows, newest first, with `subject`, `track_id`, `zone_id` | G1 |
 | GET | `/alerts` | `status` (repeatable: open, acknowledged, closed), `level` (repeatable: warn, alert), `station_id`, `limit` (1–1000, default 100) | `{alerts: Alert[]}` newest first; Alert = `{alert_id, station_id, camera_id, deployment_revision, rule, level, message, status, category, subject, track_id, zone_id, observed_action, first_ts, last_ts, count, first_event_id, last_event_id, created_at, updated_at, acknowledged_at, closed_at}` | W4a |
 | POST | `/alerts/{id}/acknowledge`, `/alerts/{id}/close` | | `Alert`; 404 unknown; acknowledge on a closed alert 409; repeating a change is a no-op | W4a |
+| GET | `/alerts/{id}/clip` | | WebM video of the seconds before a new `alert`-level alert; 404 while it is being written, when it was recorded elsewhere (clips stay on the edge) or replaced by newer ones. `GET /alerts` rows carry `clip: bool` | W4c |
 | GET | `/metrics` | – | saved metric definitions | G4 |
 | GET, PUT, DELETE | `/metrics/{name}` | `{name, title, where, measure, field_name, period, group_by}` | definition (PUT: name must match the URL) | G4 |
 | GET | `/metrics/{name}/values` | `from`, `to` (ISO times, default last 24 h, at most 93 days), `station_id` | `{spec, unit, buckets: [{start, end, label, value, groups: [{name, kind: value|none|other, value}], events}], total, events_read, truncated, timezone}`; 422 for a broken stored definition | G4 |
@@ -129,6 +130,7 @@ points, hands: 21 points; left/right are the person's own sides).
 | GET | `/edge/deployment` | Bearer token, `?after=<revision>` | the station's active `Deployment` with header `X-Content-SHA256`; 204 when none or unchanged | S5 |
 | GET | `/edge/prototypes/{name}` | Bearer token, `?have=<version>` | the taught set as one JSON bundle with header `X-Content-SHA256`; 204 when `have` is its version; 404 when the station's active deployment does not use it | S6 |
 | POST | `/edge/events` | Bearer token, `{events: [event rows, at most 1000]}` | `{received, inserted, rejected: [{event_id, error}]}`; known ids are skipped; filed under the device's station | S5 |
+| POST | `/edge/alerts` | Bearer token, `{alerts: [Alert rows, at most 1000]}` | `{received, stored, rejected: [{alert_id, error}]}`; a known alert takes the sent copy only when its `updated_at` is later; filed under the device's station | W4c |
 | GET | `/sync` | | edge: `{enrolled, cloud_url, device_id, station_id, cloud_revision, local_revision, pending, pushed, rejected, last_pull_at, last_push_at, error, warning}`; edge and all roles | S5 |
 | POST | `/sync/now` | | starts a sync round now (202) | S5 |
 

@@ -23,7 +23,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -37,10 +37,12 @@ from app.learning.service import prototype_names
 from app.platform.deployments import Deployment, DeploymentStore
 from app.platform.graph import GraphError, GraphSpec, compile_graph
 from app.platform.registry import Registry
+from app.storage.alerts import AlertStore, Cursor, cursor_of
 from app.storage.events import EventIn, EventStore
 
 log = logging.getLogger(__name__)
 BATCH = 500
+ALERT_SETTLE_S = 2.0  # alerts changed this recently wait a round: a save may be committing
 MAX_BATCHES = 20  # per sync round, so a long backlog never starves the deployment pull
 TIMEOUT_S = 30.0
 CONTENT_HASH = "X-Content-SHA256"
@@ -131,8 +133,10 @@ class EdgeSync:
     def __init__(self, root: Path, *, deployments: DeploymentStore, events: EventStore,
                  registry: Registry, station_id: str, interval_s: float = 10.0,
                  client: httpx.Client | None = None, prototypes_dir: Path | None = None,
-                 on_sets_changed: Callable[[str], None] | None = None) -> None:
+                 on_sets_changed: Callable[[str], None] | None = None,
+                 alerts: AlertStore | None = None) -> None:
         self.root = root
+        self.alerts = alerts
         self.prototypes_dir = prototypes_dir
         self.on_sets_changed = on_sets_changed  # e.g. restart live monitoring
         self._reload_owed = False  # a set changed; live has not been told yet
@@ -147,7 +151,8 @@ class EdgeSync:
         self._round = threading.Lock()  # one sync round at a time
         self._lock = threading.Lock()  # status fields
         self._status: dict[str, Any] = {"last_pull_at": None, "last_push_at": None,
-                                        "pushed": 0, "rejected": 0, "error": None,
+                                        "pushed": 0, "rejected": 0, "alerts_pushed": 0,
+                                        "error": None,
                                         "warning": None}
         # Queue every event written once the device file exists, from this moment on: no
         # gap between enrolling and the next sync round, and none at start-up.
@@ -205,7 +210,7 @@ class EdgeSync:
             # Pull and push fail apart: a deployment this edge cannot run must not hold
             # back the events of the one it runs.
             errors, warning = [], None
-            for step in (self._pull, self._push):
+            for step in (self._pull, self._push, self._push_alerts):
                 if self._stop.is_set():
                     return
                 try:
@@ -352,6 +357,39 @@ class EdgeSync:
             if len(rows) < BATCH:
                 break
 
+    def _push_alerts(self, identity: Identity) -> str | None:
+        """Send alerts raised or changed since the last push (status changes included).
+        The cloud keeps the newest copy of each, so a resend is harmless."""
+        if self.alerts is None:
+            return None
+        path = self.root / "alerts-sync.json"
+        cursor = _alert_cursor(path, identity)
+        before = datetime.now(UTC) - timedelta(seconds=ALERT_SETTLE_S)
+        for _ in range(MAX_BATCHES):
+            if self._stop.is_set():
+                return None
+            rows = self.alerts.changed(cursor, before=before, limit=BATCH)
+            if not rows:
+                break
+            reply = self._http().post(f"{identity.cloud_url}/v1/edge/alerts",
+                                      json={"alerts": rows}, headers=self._auth(identity))
+            if reply.status_code == 404:  # a cloud older than alert sync
+                return "the cloud does not take alerts yet (update the cloud software)"
+            if reply.status_code != 200:
+                raise self._refused(reply, "alert push")
+            for item in (reply.json().get("rejected") or [])[:5]:
+                log.warning("cloud refused alert %s: %s", item.get("alert_id"),
+                            item.get("error"))
+            cursor = cursor_of(rows[-1], "updated_at")
+            replace_atomic(path, json.dumps({"device_id": identity.device_id,
+                                             "updated_at": cursor[0].isoformat(),
+                                             "alert_id": cursor[1]}))
+            with self._lock:
+                self._status["alerts_pushed"] += len(rows)
+            if len(rows) < BATCH:
+                break
+        return None
+
     # -- state -------------------------------------------------------------------
 
     def _state(self, identity: Identity | None) -> dict[str, Any]:
@@ -390,6 +428,20 @@ class EdgeSync:
                 "local_revision": state.get("local_revision"),
                 "pending": self.events.outbox_pending() if identity else 0,
                 "interval_s": self.interval_s, **status}
+
+
+def _alert_cursor(path: Path, identity: Identity) -> Cursor | None:
+    """Where the last alert push stopped; None (send all) for a new enrollment."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("device_id") != identity.device_id:
+            return None
+        return datetime.fromisoformat(data["updated_at"]), str(data["alert_id"])
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise SyncError(f"cannot read {path}: {exc}; delete it to send every alert "
+                        "again") from exc
 
 
 def _now() -> str:

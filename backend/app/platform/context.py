@@ -28,6 +28,10 @@ class EventWriter(Protocol):
               deployment_revision: int | None) -> int: ...
 
 
+class EvidenceSink(Protocol):
+    def save(self, alert_id: str, clip: Clip) -> bool: ...
+
+
 class AlertWriter(Protocol):
     def raise_alerts(self, ops: Sequence["AlertOp"]) -> list[str]: ...
 
@@ -64,7 +68,8 @@ class Services:
     events: EventWriter | None = None
     prototypes_dir: Path | None = None  # where taught prototype sets live
     examples_dir: Path | None = None  # example picture sets (Match examples)
-    alerts: AlertWriter | None = None  # alert records (event manager); last: positional callers
+    alerts: AlertWriter | None = None  # alert records (event manager)
+    evidence: EvidenceSink | None = None  # alert clips; new fields go last: positional callers
 
 
 @dataclass(slots=True)

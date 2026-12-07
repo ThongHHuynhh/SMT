@@ -164,8 +164,12 @@ fine-grained steps apart*. Test it before building more on it.
 ## W4c. Webhook, evidence clip, cloud
 
 - [ ] Depends: W4b
-- [ ] Change: per-level webhook through a queue with retry (never blocks the tick); clip of N s around an alert in `Event.clip_path` (frame buffer pre-roll is 4 s today); alerts pushed to the cloud like events
-- [ ] Machines: webhook only; digital output / PLC needs the user's go (open question 1)
+- [x] Change (2026-12-07): webhook per level from its own thread with retry and an ordered cursor (never blocks the tick); clip of the buffer's seconds before each new `alert`-level alert, served by alert id (`/v1/alerts/{id}/clip`) instead of `Event.clip_path` (no schema change); alerts and their status pushed to the cloud each sync round (`/v1/edge/alerts`, newest copy wins)
+- [x] Machines: webhook only; digital output / PLC needs the user's go (open question 1)
+- [x] Unit: cursor reads, newest-copy import, edge push through an outage, cloud refusals, webhook order / first start / retry / skip, clip readable and pruned, one clip per new alert, clip API
+- [x] Perf: frame copy on an alert tick 8.4 ms (960x540) / 18.2 ms (1280x720) p50; encode 0.2 s off the tick
+- [ ] Live: webhook to a real receiver; edge and cloud on two machines
+- Not done: clips are not pushed to the cloud; cloud status changes are not sent back to the edge; no post-roll (the clip ends at the alert)
 
 ## W5. Schedule (`logic.schedule`)
 

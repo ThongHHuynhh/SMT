@@ -38,8 +38,10 @@ from app.metrics.calendar import Calendar, CalendarError, parse_shifts, site_zon
 from app.metrics.library import MetricLibrary
 from app.platform.deployments import DeploymentStore
 from app.platform.registry import default_registry
+from app.runtime.evidence import EvidenceWriter
 from app.runtime.jobs import RunManager
 from app.runtime.live import LiveManager
+from app.runtime.notify import AlertWebhook
 from app.storage.alerts import AlertStore
 from app.storage.db import make_engine, upgrade_database
 from app.storage.events import EventStore
@@ -55,11 +57,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     data = settings.data_dir
     events = EventStore(engine)
     alerts = AlertStore(engine)
+    evidence = (EvidenceWriter(data / "evidence" / "alerts", keep=settings.evidence_keep)
+                if settings.evidence_keep else None)
+    webhook = (AlertWebhook(settings.alert_webhook, alerts, data / "alerts" / "webhook.json",
+                            levels=list(settings.alert_webhook_levels))
+               if settings.alert_webhook else None)
     videos = VideoLibrary(data / "videos", max_bytes=settings.max_upload_mb * 1024**2)
     gpu_lock = threading.Lock()  # one GPU job at a time: a background run or a teach job
     runs = RunManager(data / "runs", videos=videos, registry=default_registry, events=events,
                       station_id=settings.station_id, prototypes_dir=data / "prototypes",
-                      examples_dir=data / "examples", gpu_lock=gpu_lock, alerts=alerts)
+                      examples_dir=data / "examples", gpu_lock=gpu_lock, alerts=alerts,
+                      evidence=evidence)
     labels = LabelStore(data / "labels")
     procedures = ProcedureStore(data / "procedures")
     graphs = GraphLibrary(data / "graphs", seed_dir=REPO_ROOT / "configs" / "graphs")
@@ -78,16 +86,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     live = None if settings.role is Role.CLOUD else LiveManager(
         data / "live", deployments=deployments, registry=default_registry, events=events,
         videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes",
-        examples_dir=data / "examples", alerts=alerts)
+        examples_dir=data / "examples", alerts=alerts, evidence=evidence)
     # The edge's link to the cloud: idle until `vi edge enroll` has run.
     sync = None if settings.role is Role.CLOUD else EdgeSync(
         data / "edge", deployments=deployments, events=events, registry=default_registry,
         station_id=settings.station_id, interval_s=settings.sync_s,
         prototypes_dir=data / "prototypes",
-        on_sets_changed=live.reload if live is not None else None)
+        on_sets_changed=live.reload if live is not None else None, alerts=alerts)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if evidence is not None:
+            evidence.start()
+        if webhook is not None:
+            webhook.start()
         runs.start()
         learning.start()
         if live is not None:
@@ -101,11 +113,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             live.close()
         learning.stop()
         runs.stop()
+        if webhook is not None:
+            webhook.stop()
+        if evidence is not None:
+            evidence.stop()
 
     api = FastAPI(title="Visual Intelligence", version=__version__, lifespan=lifespan)
     api.state.registry = default_registry
     api.state.events = events
     api.state.alerts = alerts
+    api.state.evidence = evidence
     api.state.deployments = deployments
     api.state.live = live
     api.state.sync = sync

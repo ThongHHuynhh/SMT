@@ -6,12 +6,14 @@ bumps the open alert (``count``, ``last_ts``, ``last_event_id``) instead of addi
 a closed alert is never bumped, so the repeat opens a new alert.
 """
 
+import math
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import (
     Connection,
     DateTime,
@@ -23,6 +25,7 @@ from sqlalchemy import (
     case,
     insert,
     select,
+    tuple_,
     update,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -78,6 +81,51 @@ _COLUMNS = [column.name for column in AlertRow.__table__.columns]
 
 class AlertNotFound(LookupError):
     pass
+
+
+class AlertIn(BaseModel):
+    """An alert as the edge sends it to the cloud: every column, checked against its size."""
+
+    alert_id: str = Field(min_length=1, max_length=32)
+    station_id: str = Field(max_length=64)
+    camera_id: str = Field(max_length=64)
+    deployment_revision: int | None = Field(default=None, ge=-2**31, lt=2**31)
+    rule: str = Field(min_length=1, max_length=64)
+    level: str = Field(min_length=1, max_length=16)
+    message: str = Field(max_length=MESSAGE_MAX)
+    status: AlertStatus
+    category: str = Field(min_length=1, max_length=64)
+    subject: str | None = Field(default=None, max_length=128)
+    track_id: str | None = Field(default=None, max_length=64)
+    zone_id: str | None = Field(default=None, max_length=64)
+    observed_action: str | None = Field(default=None, max_length=256)
+    first_ts: float
+    last_ts: float
+    count: int = Field(ge=1, lt=2**31)
+    first_event_id: str = Field(min_length=1, max_length=64)
+    last_event_id: str = Field(min_length=1, max_length=64)
+    created_at: datetime
+    updated_at: datetime
+    acknowledged_at: datetime | None = None
+    closed_at: datetime | None = None
+
+    @field_validator("first_ts", "last_ts")
+    @classmethod
+    def _finite(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("must be a finite number")
+        return value
+
+    @field_validator("created_at", "updated_at", "acknowledged_at", "closed_at")
+    @classmethod
+    def _utc(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("must carry a timezone")
+        return value.astimezone(UTC) if value is not None else None
+
+
+Cursor = tuple[datetime, str]  # (a time column, alert_id): read on after this row
+Rows = list[dict[str, Any]]  # a module name: AlertStore.list hides the builtin in the class
 
 
 class AlertStore:
@@ -193,6 +241,58 @@ class AlertStore:
         if alert["status"] == AlertStatus.CLOSED.value and status is AlertStatus.ACKNOWLEDGED:
             raise ValueError("the alert is closed")
         return alert
+
+
+    def changed(self, after: Cursor | None, *, before: datetime,
+                limit: int) -> Rows:
+        """Alerts raised or changed after ``after`` and before ``before``, oldest change
+        first: what the edge pushes to the cloud. ``before`` keeps a change still being
+        committed from being passed by the cursor."""
+        return self._since(AlertRow.updated_at, after, before=before, limit=limit)
+
+    def raised(self, after: Cursor | None, *, before: datetime, limit: int,
+               level: Sequence[str] | None = None) -> Rows:
+        """Alerts raised after ``after`` and before ``before``, oldest first: what the
+        webhook sends."""
+        return self._since(AlertRow.created_at, after, before=before, limit=limit, level=level)
+
+    def _since(self, column: Any, after: Cursor | None, *, before: datetime, limit: int,
+               level: Sequence[str] | None = None) -> Rows:
+        query = select(AlertRow).where(column < before)
+        if after is not None:
+            query = query.where(tuple_(column, AlertRow.alert_id) > tuple_(after[0], after[1]))
+        if level:
+            query = query.where(AlertRow.level.in_(level))
+        query = query.order_by(column, AlertRow.alert_id).limit(limit)
+        with Session(self._engine) as session:
+            return [_row(row) for row in session.scalars(query)]
+
+    def import_rows(self, rows: Sequence[AlertIn], *, station_id: str) -> int:
+        """Store alerts from an edge under ``station_id``: new ids are added, known ids take
+        the sent version only when it changed later than the stored one (a resend or an
+        older copy changes nothing). Returns how many rows were added or changed."""
+        changed = 0
+        with Session(self._engine) as session, session.begin():
+            for alert in rows:
+                values = {**alert.model_dump(), "status": alert.status.value,
+                          "station_id": station_id}
+                row = session.get(AlertRow, alert.alert_id)
+                if row is None:
+                    session.add(AlertRow(**values))
+                    changed += 1
+                elif _utc(row.updated_at) < alert.updated_at:
+                    for name, value in values.items():
+                        setattr(row, name, value)
+                    changed += 1
+        return changed
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)  # SQLite drops the zone
+
+
+def cursor_of(row: dict[str, Any], column: str) -> Cursor:
+    return datetime.fromisoformat(row[column]), row["alert_id"]
 
 
 def _row(row: AlertRow) -> dict[str, Any]:

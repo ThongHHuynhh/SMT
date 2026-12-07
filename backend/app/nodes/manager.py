@@ -5,6 +5,7 @@ each one matches, saves matched events (or all of them) and raises an alert reco
 ``warn`` and ``alert`` rules. Policy logic lives in ``app.logic.policy``.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass, field
 
@@ -23,6 +24,8 @@ from app.logic.policy import (
 from app.platform.context import AlertDraft, AlertOp, NodeContext
 from app.platform.registry import Port, SideEffect, Stage, node
 from app.platform.types import Event, PortType
+
+log = logging.getLogger(__name__)
 
 
 class EventManagerParams(BaseModel):
@@ -44,6 +47,7 @@ class EventManagerParams(BaseModel):
         return rules
 
 
+CLIP_FPS = 6.0  # frames per second taken for an alert's evidence clip
 MAX_RETRY = 1_000  # alert-level events kept for the next tick when saving alerts failed
 
 Pending = list[tuple[Event, PolicyRule]]
@@ -141,3 +145,26 @@ def _raise(ctx: NodeContext, pending: Pending, cooldowns: Cooldowns, raised: See
     batch.commit(moved, spans)
     for pair in unique:
         raised.add(pair)
+    _clips(ctx, ops, finals)
+
+
+def _clips(ctx: NodeContext, ops: list[AlertOp], finals: list[str]) -> None:
+    """Hand the frames before each new ``alert``-level alert to the evidence writer. The
+    alerts are saved already, so a clip that cannot be taken is only logged."""
+    services = ctx.services
+    if services.evidence is None:
+        return
+    taken: set[str] = set()
+    for op, final in zip(ops, finals, strict=True):
+        if op.draft.level != "alert" or (op.merge and final == op.alert_id) or final in taken:
+            continue  # a repeat added to an alert that has its clip already
+        taken.add(final)
+        reader = services.frames.get(op.draft.event.camera_id)
+        if reader is None:
+            continue
+        try:
+            clip = reader.window(reader.max_seconds, end_ts=ctx.tick_ts, sample_fps=CLIP_FPS)
+            if clip is not None:
+                services.evidence.save(final, clip)
+        except Exception:
+            log.exception("evidence clip for alert %s not taken", final)
