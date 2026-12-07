@@ -4,7 +4,7 @@
  "monitor": "action",
  "default_name": "object-check",
  "description": "When an object leaves a zone, ask the vision model about that object and alert on the wrong answer.",
- "details": "Finds the object by name (YOLOE, real time, needs the yoloe extra) and follows each one (ByteTrack). When one leaves the zone (draw it around the station), 0.5 s later a picture of that object, wherever it is, goes to the vision model ('Is the lid of the jar closed?'); an answer other than the expected one raises an alert (one per object), an unclear answer or none a warning. Change the question and expected answer in Ask about picture and Check answers. To check something else, change 'jar' in Find objects (Prompts), Points from objects (Labels) and Zones (Subject: object:<name>).",
+ "details": "Finds the object by name (YOLOE, real time, needs the yoloe extra) and follows each one (ByteTrack). When one leaves the zone (draw it around the station), 0.5 s later a picture of that object, wherever it is, goes to the vision model ('Is the lid of the mug closed?'); an answer other than the expected one raises an alert (one per object), an unclear answer or none a warning. Change the question and expected answer in Ask about picture and Check answers. To check something else, change 'mug' in Find objects (Prompts), Points from objects (Labels) and Zones (Subject: object:<name>).",
  "nodes": [
   {
    "id": "window",
@@ -25,7 +25,7 @@
    "params": {
     "model": "yoloe-26s",
     "prompts": [
-     "jar"
+     "mug"
     ],
     "fps": 10
    },
@@ -51,7 +51,7 @@
    "type": "select.detection_points",
    "params": {
     "labels": [
-     "jar"
+     "mug"
     ],
     "tracker": "bytetrack"
    },
@@ -87,7 +87,7 @@
       ]
      }
     ],
-    "subject": "object:jar"
+    "subject": "object:mug"
    },
    "position": {
     "x": 720,
@@ -117,7 +117,7 @@
    "id": "ask",
    "type": "inference.ask_image",
    "params": {
-    "question": "Is the lid of the jar closed? Answer with one word: yes or no."
+    "question": "Is the lid of the mug closed? Answer with one word: yes or no."
    },
    "position": {
     "x": 1200,

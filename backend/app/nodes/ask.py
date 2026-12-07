@@ -209,7 +209,7 @@ def event_crops(ctx: NodeContext, inputs: dict, params: EventCropsParams) -> dic
     """A picture of the camera (or part of it) when a matching event happens.
 
     With follow 'track' the picture is cut around the object (its box plus a margin) or
-    hand that caused the event, at the picture's own time, so a jar leaving the station is
+    hand that caused the event, at the picture's own time, so a mug leaving the station is
     shown wherever it went.
 
     The picture is the first frame at or after the event time plus ``delay_s``; the event

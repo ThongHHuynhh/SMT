@@ -3,8 +3,8 @@
  "title": "Count objects",
  "monitor": "action",
  "default_name": "finished",
- "description": "Count each object that enters a zone, once per object (e.g. jars put on the conveyor).",
- "details": "Finds the object by name (YOLOE, real time, needs the yoloe extra), follows each one (ByteTrack) and counts it once when it enters the zone, e.g. the part of the conveyor next to the station. Draw the zone after adding. To count something else, change 'jar' in Find objects (Prompts), Points from objects (Labels) and Zones (Subject: object:<name>). The count shows on Live; stored 'counted' events feed metrics (e.g. jars per hour or per day on the Metrics page).",
+ "description": "Count each object that enters a zone, once per object (e.g. mugs put on the conveyor).",
+ "details": "Finds the object by name (YOLOE, real time, needs the yoloe extra), follows each one (ByteTrack) and counts it once when it enters the zone, e.g. the part of the conveyor next to the station. Draw the zone after adding. To count something else, change 'mug' in Find objects (Prompts), Points from objects (Labels) and Zones (Subject: object:<name>). The count shows on Live; stored 'counted' events feed metrics (e.g. mugs per hour or per day on the Metrics page).",
  "nodes": [
   {
    "id": "window",
@@ -25,7 +25,7 @@
    "params": {
     "model": "yoloe-26s",
     "prompts": [
-     "jar"
+     "mug"
     ],
     "fps": 10
    },
@@ -51,7 +51,7 @@
    "type": "select.detection_points",
    "params": {
     "labels": [
-     "jar"
+     "mug"
     ],
     "tracker": "bytetrack"
    },
@@ -87,7 +87,7 @@
       ]
      }
     ],
-    "subject": "object:jar"
+    "subject": "object:mug"
    },
    "position": {
     "x": 720,

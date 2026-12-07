@@ -58,7 +58,7 @@ class CounterParams(BaseModel):
                                     description="Skip a match this close to the last counted "
                                                 "one (e.g. both hands for one placement).")
     once_per_track: bool = Field(default=False, description=(
-        "Count each tracked object once, e.g. a jar that wobbles back over the zone edge. "
+        "Count each tracked object once, e.g. a mug that wobbles back over the zone edge. "
         "Events without a track always count."))
     alert_at: int | None = Field(default=None, ge=1,
                                  description="Emit rule_triggered when the count reaches this.")

@@ -88,7 +88,7 @@ def test_a_shared_real_time_detector_is_raised_to_the_tracking_rate():
         "edges": [wire("cam", "clip", "fast")]}
     graph, report = add_pack(parse_graph(raw), PACKS["count-objects"], "conveyor")
     fast = next(n for n in graph.nodes if n.id == "fast")
-    assert fast.params == {"model": "yoloe-26m", "prompts": ["cap", "jar"], "fps": 10}
+    assert fast.params == {"model": "yoloe-26m", "prompts": ["cap", "mug"], "fps": 10}
     assert report["changed"] == ["fast"]
 
 
@@ -102,7 +102,7 @@ def test_object_check_rules_alert_per_object_and_warn_when_unsure():
 
     def level(status: VerificationStatus, category=EventCategory.STATE_CHECKED) -> str | None:
         event = Event(category, 1.0, "cam0", verification=status, observed_action="lid",
-                      track_id="jar-3")
+                      track_id="mug-3")
         rule = first_match(rules, event)
         return None if rule is None else f"{rule.name}:{rule.level}:{rule.group_by}"
 
@@ -113,10 +113,10 @@ def test_object_check_rules_alert_per_object_and_warn_when_unsure():
     assert level(VerificationStatus.VERIFIED).startswith("lid-passed:info")
 
 
-def test_example_jar_station_graph_is_the_two_object_packs():
+def test_example_mug_station_graph_is_the_two_object_packs():
     import json
 
-    raw = json.loads((Path(__file__).resolve().parents[2] / "configs/graphs/jar-station.json")
+    raw = json.loads((Path(__file__).resolve().parents[2] / "configs/graphs/mug-station.json")
                      .read_text("utf-8"))
     compiled = compile_graph(parse_graph(raw), default_registry)
     assert {"detect", "conveyor-count", "station-picture", "station-ask"} <= {

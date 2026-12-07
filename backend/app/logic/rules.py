@@ -63,7 +63,7 @@ class Counter:
     ``min_gap_s`` skips a match closer than that to any counted one of the same group
     (e.g. both hands entering a zone for one placement), whatever order they arrive in.
     ``once_per_track`` counts each tracked object once (the last SEEN_IDS track ids are
-    remembered), so a jar that wobbles back over the zone edge counts once; events without
+    remembered), so a mug that wobbles back over the zone edge counts once; events without
     a track id always count. The same event id counts once. Events missing the grouping
     identity count under "".
     """

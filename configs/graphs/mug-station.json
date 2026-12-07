@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "name": "Jar station: count on conveyor, lid check at exit",
+ "name": "Mug station: count on conveyor, lid check at exit",
  "nodes": [
   {
    "id": "window",
@@ -21,7 +21,7 @@
    "params": {
     "model": "yoloe-26s",
     "prompts": [
-     "jar"
+     "mug"
     ],
     "fps": 10
    },
@@ -36,7 +36,7 @@
    "type": "select.detection_points",
    "params": {
     "labels": [
-     "jar"
+     "mug"
     ],
     "tracker": "bytetrack"
    },
@@ -75,7 +75,7 @@
       ]
      }
     ],
-    "subject": "object:jar"
+    "subject": "object:mug"
    },
    "position": {
     "x": 720.0,
@@ -192,7 +192,7 @@
    "type": "select.detection_points",
    "params": {
     "labels": [
-     "jar"
+     "mug"
     ],
     "tracker": "bytetrack"
    },
@@ -231,7 +231,7 @@
       ]
      }
     ],
-    "subject": "object:jar"
+    "subject": "object:mug"
    },
    "position": {
     "x": 720.0,
@@ -267,7 +267,7 @@
    "id": "station-ask",
    "type": "inference.ask_image",
    "params": {
-    "question": "Is the lid of the jar closed? Answer with one word: yes or no."
+    "question": "Is the lid of the mug closed? Answer with one word: yes or no."
    },
    "position": {
     "x": 1200.0,
