@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     # "via Ollama" choices of Ask about picture). Set by the operator, never by a graph,
     # so a graph cannot send camera pictures elsewhere (VI_VLM_URL).
     vlm_url: str = "http://127.0.0.1:11434/v1"
+    # The model the "on a server" choice asks there (VI_VLM_MODEL), e.g. "qwen3-vl:8b" on
+    # Ollama or "Qwen/Qwen3-VL-8B-Instruct" on vLLM. The "via Ollama" choice stays qwen3-vl:2b.
+    vlm_model: str = Field(default="qwen3-vl:2b", min_length=1, max_length=200)
     # F8 storage. Blobs: "local" (<data_dir>/blobs) or "s3" (VI_S3_BUCKET, VI_S3_PREFIX).
     # Job queue: "memory" (in this process) or "sqs" (VI_SQS_QUEUE_URL). AWS needs the aws
     # extra; credentials come from the usual AWS variables or instance role.

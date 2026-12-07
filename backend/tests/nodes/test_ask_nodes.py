@@ -25,7 +25,10 @@ from app.platform.types import (
     Crops,
     Event,
     EventCategory,
+    PointFrame,
+    Points,
     PortType,
+    TrackedPoint,
     VerificationStatus,
 )
 from app.runtime.jobs import summarize
@@ -108,6 +111,130 @@ def test_pictures_are_scaled_down_and_a_restart_forgets_waiting_events():
     assert ctx.state.waiting == []
 
 
+def exit_event(ts: float, track: str = "jar-1") -> Event:
+    return Event(EventCategory.ZONE_EXITED, ts, "cam0", subject="object:jar", track_id=track,
+                 zone_id="spot")
+
+
+def jar_at(ts: float, x0: float, y0: float, size: float = 0.25, track: str = "jar-1",
+           box: bool = True) -> PointFrame:
+    box_value = (x0, y0, x0 + size, y0 + size) if box else None
+    return PointFrame(ts, (TrackedPoint("object:jar", track, x0 + size / 2, y0 + size / 2, 0.9,
+                                        box_value),))
+
+
+EXITS = {"categories": ["zone_exited"], "zone_id": "spot"}
+
+
+def test_a_followed_picture_shows_the_object_where_it_is_at_picture_time():
+    points = Points("cam0", (jar_at(0.0, 0.0, 0.0), jar_at(0.5, 0.5, 0.5)))
+    out, _ = run("select.event_crops",
+                 {"events": [exit_event(0.1)], "clip": grid_clip(0, 10), "points": points},
+                 {"where": EXITS, "delay_s": 0.4, "follow": "track", "margin": 0})
+    crop = out["crops"].items[0]
+    assert crop.region == pytest.approx((0.5, 0.5, 0.25, 0.25))  # the sighting at 0.5 s
+    assert crop.image.shape == (10, 10, 3)
+    assert (crop.image[0, 0, 1], crop.image[0, 0, 2]) == (20, 20)  # row 20, col 20
+
+
+def test_the_margin_widens_the_box_and_is_cut_to_the_frame():
+    points = Points("cam0", (jar_at(0.0, 0.0, 0.5),))
+    out, _ = run("select.event_crops",
+                 {"events": [exit_event(0.0)], "clip": grid_clip(0, 1), "points": points},
+                 {"where": EXITS, "delay_s": 0, "follow": "track", "margin": 0.5})
+    assert out["crops"].items[0].region == pytest.approx((0.0, 0.375, 0.375, 0.5))
+
+
+def test_a_point_without_a_box_gets_a_width_by_height_picture_around_it():
+    points = Points("cam0", (jar_at(0.0, 0.25, 0.25, size=0.5, box=False),))  # point at 0.5
+    out, _ = run("select.event_crops",
+                 {"events": [exit_event(0.0)], "clip": grid_clip(0, 1), "points": points},
+                 {"where": EXITS, "delay_s": 0, "follow": "track", "width": 0.5,
+                  "height": 0.25})
+    assert out["crops"].items[0].region == pytest.approx((0.25, 0.375, 0.5, 0.25))
+
+
+def test_each_of_several_pictures_follows_the_object():
+    points = Points("cam0", tuple(jar_at(k / 10, k * 0.05, 0.0) for k in range(10)))
+    out, _ = run("select.event_crops",
+                 {"events": [exit_event(0.0)], "clip": grid_clip(0, 10), "points": points},
+                 {"where": EXITS, "delay_s": 0, "follow": "track", "margin": 0, "frames": 2,
+                  "span_s": 0.8})
+    crop = out["crops"].items[0]
+    assert crop.image[0, 0, 2] == 0 and crop.more[0][0, 0, 2] == 16  # x 0.0, then x 0.4
+
+
+def test_an_unseen_track_uses_the_fixed_region_and_says_so(caplog):
+    points = Points("cam0", (jar_at(0.0, 0.5, 0.5, track="jar-2"),))
+    out, _ = run("select.event_crops",
+                 {"events": [exit_event(0.0)], "clip": grid_clip(0, 1), "points": points},
+                 {"where": EXITS, "delay_s": 0, "follow": "track", "width": 0.5})
+    assert out["crops"].items[0].region == pytest.approx((0.0, 0.0, 0.5, 1.0))
+    assert "track 'jar-1' not seen" in caplog.text
+
+
+def test_sightings_are_kept_across_ticks_and_forgotten_after_a_restart():
+    points = Points("cam0", (jar_at(0.0, 0.5, 0.5),))
+    params = {"where": EXITS, "delay_s": 0.5, "follow": "track", "margin": 0}
+    from app.nodes.ask import EventCropsState
+
+    state = EventCropsState()
+    with pytest.raises(NodeSkip):  # the picture is due at 0.5 s, the clip ends at 0.0 s
+        run("select.event_crops",
+            {"events": [exit_event(0.0)], "clip": grid_clip(0, 1), "points": points}, params,
+            state=state)
+    later, _ = run("select.event_crops", {"clip": grid_clip(1, 9)}, params, state=state)
+    assert later["crops"].items[0].region == pytest.approx((0.5, 0.5, 0.25, 0.25))
+    assert state.tracks
+    with pytest.raises(NodeSkip):
+        run("select.event_crops", {"clip": grid_clip(0, 2)}, params, state=state)
+    assert state.tracks == {}
+
+
+def test_old_and_too_many_tracks_are_forgotten():
+    from app.nodes.ask import MAX_TRACKS, TRACK_HISTORY_S, EventCropsState, remember_tracks
+
+    state = EventCropsState()
+    remember_tracks(state, Points("cam0", (jar_at(0.0, 0.1, 0.1),)), 0.0)
+    remember_tracks(state, None, TRACK_HISTORY_S + 1)
+    assert state.tracks == {}
+    many = Points("cam0", tuple(jar_at(1.0, 0.1, 0.1, track=f"jar-{k}")
+                                for k in range(MAX_TRACKS + 5)))
+    remember_tracks(state, many, 1.0)
+    assert len(state.tracks) == MAX_TRACKS and ("object:jar", "jar-0") not in state.tracks
+
+
+def test_a_hand_picture_follows_the_hand_of_the_event_not_the_other_one():
+    left = TrackedPoint("hand:left", "1", 0.2, 0.5, 0.9)  # one person: both hands share id 1
+    right = TrackedPoint("hand:right", "1", 0.8, 0.5, 0.9)
+    event = Event(EventCategory.ZONE_EXITED, 0.0, "cam0", subject="hand:right", track_id="1",
+                  zone_id="spot")
+    out, _ = run("select.event_crops",
+                 {"events": [event], "clip": grid_clip(0, 1),
+                  "points": Points("cam0", (PointFrame(0.0, (left, right)),))},
+                 {"where": EXITS, "delay_s": 0, "follow": "track", "width": 0.2, "height": 0.2})
+    assert out["crops"].items[0].region == pytest.approx((0.7, 0.4, 0.2, 0.2))
+
+
+def test_points_of_another_camera_are_refused():
+    with pytest.raises(ValueError, match="points from camera 'cam1'"):
+        run("select.event_crops",
+            {"events": [exit_event(0.0)], "clip": grid_clip(0, 1),
+             "points": Points("cam1", (jar_at(0.0, 0.5, 0.5),))},
+            {"where": EXITS, "delay_s": 0, "follow": "track"})
+
+
+def test_following_a_track_needs_the_points_input():
+    graph = {"schema_version": 1, "name": "g", "nodes": [
+        {"id": "w", "type": "input.window", "params": {"camera_id": "cam0"}},
+        {"id": "c", "type": "select.event_crops", "params": {"follow": "track"}}],
+        "edges": [{"source": "w", "source_port": "clip", "target": "c", "target_port": "clip"}]}
+    with pytest.raises(GraphError, match="points input"):
+        compile_graph(parse_graph(graph), default_registry)
+    graph["nodes"][1]["params"] = {}  # the fixed region needs no points
+    compile_graph(parse_graph(graph), default_registry)
+
+
 class FakeVision:
     model_id = "fake-vlm"
 
@@ -134,8 +261,28 @@ def crops(*events: Event) -> Crops:
                                for e in events))
 
 
+def test_the_server_choice_asks_the_operators_model(monkeypatch):
+    from app.core.settings import get_settings
+
+    monkeypatch.setenv("VI_VLM_MODEL", "qwen3-vl:8b")
+    monkeypatch.setenv("VI_VLM_URL", "http://127.0.0.1:8000/v1")
+    get_settings.cache_clear()
+    try:
+        spec = default_registry.get("inference.ask_image")
+        assert spec is not None
+        vision = default_catalog.get("ask_image", "server").build(
+            spec.params.model_validate({"model": "server"}))
+        assert isinstance(vision, ServerVision)
+        assert (vision.model, vision.base_url) == ("qwen3-vl:8b", "http://127.0.0.1:8000/v1")
+        ollama = default_catalog.get("ask_image", "qwen3-vl-2b-ollama").build(
+            spec.params.model_validate({}))
+        assert isinstance(ollama, ServerVision) and ollama.model == "qwen3-vl:2b"  # unchanged
+    finally:
+        get_settings.cache_clear()
+
+
 def test_the_block_offers_qwen_in_process_and_via_ollama_with_licences():
-    assert default_catalog.ids("ask_image") == ["qwen3-vl-2b", "qwen3-vl-2b-ollama"]
+    assert default_catalog.ids("ask_image") == ["qwen3-vl-2b", "qwen3-vl-2b-ollama", "server"]
     entry = default_catalog.get("ask_image", "qwen3-vl-2b")
     assert entry.licence == "Apache-2.0" and entry.extra == "ml"
     assert QWEN3_VL_2B[1] in "89644892e4d85e24eaac8bacfd4f463576704203"

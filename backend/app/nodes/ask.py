@@ -11,6 +11,7 @@ trigger time, or ``state_check_failed`` when no answer came.
 import logging
 import math
 import re
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -29,11 +30,13 @@ from app.platform.filters import EventFilter
 from app.platform.registry import AsyncPolicy, Port, Stage, node
 from app.platform.types import (
     Answer,
+    Box,
     Clip,
     Crop,
     Crops,
     Event,
     EventCategory,
+    Points,
     PortType,
     Region,
     VerificationStatus,
@@ -43,6 +46,8 @@ log = logging.getLogger(__name__)
 
 MAX_WAITING = 32  # triggers waiting for their delayed frame, per node
 MAX_SEEN = 1024  # trigger ids remembered so a repeated event takes no second picture
+TRACK_HISTORY_S = 15.0  # where each tracked object was, kept this long for pictures
+MAX_TRACKS = 256  # tracks remembered at once; the longest unseen go first
 
 
 # --- pictures at events -----------------------------------------------------------------
@@ -53,10 +58,19 @@ class EventCropsParams(BaseModel):
                                description="Events that take a picture.")
     delay_s: float = Field(default=0.5, ge=0, le=10,
                            description="Seconds after the event to take the picture.")
+    follow: Literal["region", "track"] = Field(default="region", description=(
+        "region: the fixed part of the frame below. track: around the object or hand that "
+        "caused the event, where it is at picture time (needs the Points input); the fixed "
+        "region is used only while that track was never seen."))
+    margin: float = Field(default=0.3, ge=0, le=3, description=(
+        "track: space added around the object's box on each side, as a share of its size."))
     x: float = Field(default=0.0, ge=0, lt=1, description="Left edge, share of width.")
     y: float = Field(default=0.0, ge=0, lt=1, description="Top edge, share of height.")
-    width: float = Field(default=1.0, gt=0, le=1, description="Share of width.")
-    height: float = Field(default=1.0, gt=0, le=1, description="Share of height.")
+    width: float = Field(default=1.0, gt=0, le=1, description=(
+        "Share of width. track: also the picture width around a point without a box "
+        "(a hand)."))
+    height: float = Field(default=1.0, gt=0, le=1, description=(
+        "Share of height. track: also the picture height around a point without a box."))
     max_side: int = Field(default=768, ge=64, le=1536,
                           description="Longest side of the picture in pixels.")
     frames: int = Field(default=1, ge=1, le=8, description=(
@@ -72,6 +86,17 @@ class EventCropsParams(BaseModel):
             raise ValueError("region must lie inside the frame")
         return self
 
+    def wiring_problem(self, wired: set[str]) -> str | None:
+        if self.follow == "track" and "points" not in wired:
+            return "follow 'track' needs the points input wired (e.g. from Points from objects)"
+        return None
+
+
+# (ts, x, y, box) of one track; box None for points without one (hands)
+Sighting = tuple[float, float, float, Box | None]
+# A track is a subject and its id: both hands of one person share the person's id.
+TrackKey = tuple[str, str]
+
 
 @dataclass(slots=True)
 class EventCropsState:
@@ -79,6 +104,50 @@ class EventCropsState:
     last_end: float | None = None
     seen: dict[str, None] = field(default_factory=dict)  # recent trigger ids, oldest first
     ready: list[Crop] = field(default_factory=list)  # taken, waiting for their turn to go out
+    # follow 'track': recent sightings per (subject, track id), least recently seen first
+    tracks: dict[TrackKey, deque[Sighting]] = field(default_factory=dict)
+
+
+def remember_tracks(state: EventCropsState, points: Points | None, now: float) -> None:
+    """Add this tick's sightings and forget those older than ``TRACK_HISTORY_S``."""
+    for frame in points.frames if points else ():
+        for point in frame.points:
+            if point.track_id is None:
+                continue
+            key = (point.subject, point.track_id)
+            history = state.tracks.pop(key, None) or deque()
+            history.append((frame.ts, point.x, point.y, point.box))
+            state.tracks[key] = history  # moved to the end: seen most recently
+    for track_id in list(state.tracks):
+        history = state.tracks[track_id]
+        while history and history[0][0] < now - TRACK_HISTORY_S:
+            history.popleft()
+        if not history:
+            del state.tracks[track_id]
+    while len(state.tracks) > MAX_TRACKS:
+        del state.tracks[next(iter(state.tracks))]
+
+
+def track_region(history: deque[Sighting] | None, ts: float,
+                 params: EventCropsParams) -> Region | None:
+    """The part of the camera frame showing the track at ``ts``: its sighting nearest in
+    time (the last one when it has left), its box plus ``margin`` or, for a point without a
+    box, a ``width`` x ``height`` region centred on it; cut to the frame. None when the track
+    was never seen."""
+    if not history:
+        return None
+    _, x, y, box = min(history, key=lambda s: abs(s[0] - ts))
+    if box is not None:
+        x0, y0, x1, y1 = box
+        dx, dy = (x1 - x0) * params.margin, (y1 - y0) * params.margin
+        x0, y0, x1, y1 = x0 - dx, y0 - dy, x1 + dx, y1 + dy
+    else:
+        x0, y0 = x - params.width / 2, y - params.height / 2
+        x1, y1 = x0 + params.width, y0 + params.height
+    x0, y0, x1, y1 = max(x0, 0.0), max(y0, 0.0), min(x1, 1.0), min(y1, 1.0)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return (x0, y0, x1 - x0, y1 - y0)
 
 
 def cut(clip: Clip, index: int, region: Region, max_side: int) -> tuple[np.ndarray, Region]:
@@ -106,16 +175,42 @@ def cut(clip: Clip, index: int, region: Region, max_side: int) -> tuple[np.ndarr
     return np.array(image, order="C", copy=True), shown
 
 
+def _picture(node_id: str, clip: Clip, index: int, event: Event, state: EventCropsState,
+             region: Region, params: EventCropsParams) -> tuple[np.ndarray, Region]:
+    """Frame ``index`` cut to the fixed region, or (follow 'track') to where the event's
+    track is at that frame's time; the fixed region when that track is unknown or outside
+    the part of the frame the clip shows."""
+    if params.follow == "track":
+        history = (state.tracks.get((event.subject, event.track_id))
+                   if event.subject and event.track_id else None)
+        follow = track_region(history, float(clip.timestamps[index]), params)
+        if follow is not None:
+            try:
+                return cut(clip, index, follow, params.max_side)
+            except ValueError:
+                pass  # outside the clip's part of the frame: the fixed region below
+        log.warning("%s: track %r not seen in the clip; picture of the fixed region",
+                    node_id, event.track_id)
+    return cut(clip, index, region, params.max_side)
+
+
 @node("select.event_crops", stage=Stage.PREPROCESS, title="Picture at event",
       params=EventCropsParams, state=lambda params: EventCropsState(),
       inputs=(Port("events", PortType.EVENTS, required=False,
                    description="Events that may take a picture."),
-              Port("clip", PortType.CLIP)),
+              Port("clip", PortType.CLIP),
+              Port("points", PortType.POINTS, required=False, description=(
+                  "follow 'track': where each tracked object or hand is, so the picture "
+                  "follows the one that caused the event."))),
       outputs=(Port("crops", PortType.CROPS, description=(
           "One picture per matching event, at most one per tick (others wait their turn), "
           "so each gets the model's full timeout."),),))
 def event_crops(ctx: NodeContext, inputs: dict, params: EventCropsParams) -> dict:
     """A picture of the camera (or part of it) when a matching event happens.
+
+    With follow 'track' the picture is cut around the object (its box plus a margin) or
+    hand that caused the event, at the picture's own time, so a jar leaving the station is
+    shown wherever it went.
 
     The picture is the first frame at or after the event time plus ``delay_s``; the event
     waits for later ticks until that frame arrives. When that frame has already left the
@@ -129,7 +224,14 @@ def event_crops(ctx: NodeContext, inputs: dict, params: EventCropsParams) -> dic
         state.waiting = []  # the source restarted (a looping file, a reconnected camera)
         state.seen = {}
         state.ready = []
+        state.tracks = {}
     state.last_end = clip.t_end
+    if params.follow == "track":
+        points: Points | None = inputs.get("points")
+        if points is not None and points.camera_id != clip.camera_id:
+            raise ValueError(f"points from camera {points.camera_id!r} but frames from "
+                             f"{clip.camera_id!r}: wire points of the same camera")
+        remember_tracks(state, points, clip.t_end)
     for event in inputs.get("events") or []:
         if params.where.matches(event) and event.event_id not in state.seen:
             state.seen[event.event_id] = None  # the same event twice takes one picture
@@ -151,7 +253,8 @@ def event_crops(ctx: NodeContext, inputs: dict, params: EventCropsParams) -> dic
                  for k in range(params.frames)]
         indices = [min(int(np.searchsorted(clip.timestamps, t, side="left")), len(clip) - 1)
                    for t in times]
-        pictures = [cut(clip, i, region, params.max_side) for i in indices]
+        pictures = [_picture(ctx.node_id, clip, i, event, state, region, params)
+                    for i in indices]
         image, shown = pictures[0]
         state.ready.append(Crop(event, float(clip.timestamps[indices[0]]), image, shown,
                                 tuple(p[0] for p in pictures[1:])))
@@ -204,6 +307,11 @@ def _server(params: AskImageParams) -> VisionModel:
     return ServerVision(base_url=get_settings().vlm_url, model=OLLAMA_QWEN3_VL_2B)
 
 
+def _any_server(params: AskImageParams) -> VisionModel:
+    settings = get_settings()
+    return ServerVision(base_url=settings.vlm_url, model=settings.vlm_model)
+
+
 _ASK_MODELS: tuple[tuple[str, str, Callable[[AskImageParams], VisionModel], str, str,
                          str, tuple[str, ...], str], ...] = (
     ("qwen3-vl-2b", "Qwen3-VL 2B, in process (Alibaba Qwen)", _in_process, "Apache-2.0",
@@ -213,6 +321,10 @@ _ASK_MODELS: tuple[tuple[str, str, Callable[[AskImageParams], VisionModel], str,
      "Apache-2.0 (model), MIT (Ollama)",
      "https://ollama.com/library/qwen3-vl, tag qwen3-vl:2b, at VI_VLM_URL", "", (),
      "needs Ollama running with `ollama pull qwen3-vl:2b`; loads on demand"),
+    ("server", "Vision model on a server (VI_VLM_MODEL)", _any_server,
+     "that of the chosen model", "any OpenAI-compatible server at VI_VLM_URL (Ollama, vLLM, "
+     "LM Studio), model VI_VLM_MODEL", "", (),
+     "the operator picks the model, e.g. Qwen3-VL 8B on a bigger GPU; default qwen3-vl:2b"),
 )
 for _id, _title, _build, _licence, _source, _extra, _requires, _notes in _ASK_MODELS:
     default_catalog.register(ModelEntry(

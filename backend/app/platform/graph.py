@@ -234,6 +234,12 @@ def compile_graph(graph: GraphSpec, registry: Registry) -> CompiledGraph:
                 break  # fed by the engine, never by a wire
             if port.required and port.name not in bindings[node_id]:
                 error(f"required input {port.name!r} is not connected", node_id)
+        # A setting that needs an optional input wired (e.g. a picture that follows a track).
+        wiring_problem = getattr(params.get(node_id), "wiring_problem", None)
+        if callable(wiring_problem):
+            problem = wiring_problem(set(bindings[node_id]))
+            if problem:
+                error(problem, node_id)
 
     order, stuck = _topological_order(list(specs), bindings)
     # Every-event nodes run last, after every node that can emit an event this tick.
