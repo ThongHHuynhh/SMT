@@ -114,8 +114,8 @@ class FakeVision:
     def __init__(self, text="Yes.") -> None:
         self.text, self.calls = text, []
 
-    def ask(self, image, question, timeout_s):
-        self.calls.append((image.shape, question, timeout_s))
+    def ask(self, image, question, timeout_s, more=()):
+        self.calls.append((image.shape, question, timeout_s, len(more)))
         return Reply(self.text, self.model_id, 0.25)
 
 
@@ -429,3 +429,41 @@ def test_run_timeline_events_carry_the_question_and_answer():
         "q?", "Yes.", "verified")
     assert summarize(failed)["error"] == "no reply within 60 s"
     assert "question" not in summarize(zone_event(1.0))  # other events unchanged
+
+
+# -- several frames per question (W7) -------------------------------------------------------
+
+def test_several_pictures_span_the_moment_and_wait_for_the_last():
+    params = {"where": WHERE, "delay_s": 0.2, "frames": 3, "span_s": 0.4}
+    spec = default_registry.get("select.event_crops")
+    assert spec is not None and spec.state_factory is not None
+    state = spec.state_factory(spec.params.model_validate(params))
+    with pytest.raises(NodeSkip):
+        run("select.event_crops", {"events": [zone_event(0.5)], "clip": grid_clip(0, 10)},
+            params, state=state)  # the last picture is due at 0.5 + 0.2 + 0.4 = 1.1 s
+    out, _ = run("select.event_crops", {"clip": grid_clip(5, 10)}, params, state=state)
+    (crop,) = out["crops"].items
+    assert crop.image[0, 0, 0] == 7 and [m[0, 0, 0] for m in crop.more] == [9, 11]
+
+
+def test_one_question_carries_every_picture(fake):
+    picture = np.zeros((8, 6, 3), np.uint8)
+    crop = Crop(zone_event(1.0), 2.0, picture, (0, 0, 1, 1), (picture, picture))
+    run("inference.ask_image", {"crops": Crops("cam0", (crop,))}, {"question": "Closed?"})
+    assert len(fake.calls) == 1 and fake.calls[0][3] == 2
+
+
+def test_the_server_choice_sends_every_picture():
+    seen = {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"model": "qwen3-vl:2b",
+                                         "choices": [{"message": {"content": "No"}}]})
+
+    vision = ServerVision(base_url="http://127.0.0.1:11434/v1", model="qwen3-vl:2b",
+                          transport=httpx.MockTransport(handle))
+    picture = np.zeros((8, 8, 3), np.uint8)
+    vision.ask(picture, "Closed?", 30, (picture, picture))
+    (message,) = seen["messages"]
+    assert [part["type"] for part in message["content"]] == ["text"] + ["image_url"] * 3

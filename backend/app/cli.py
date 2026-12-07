@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import app.nodes  # noqa: F401 - registers built-in nodes
+from app.cli_ask import add_ask_commands
 from app.cli_assist import add_assist_commands
 from app.cli_control import add_control_commands
 from app.cli_detect import add_detect_commands
@@ -189,6 +190,7 @@ def build_parser() -> argparse.ArgumentParser:
     downgrade.set_defaults(func=cmd_db_downgrade)
     add_learning_commands(sub)
     add_detect_commands(sub)
+    add_ask_commands(sub)
     add_example_commands(sub)
     add_assist_commands(sub)
     add_control_commands(sub)

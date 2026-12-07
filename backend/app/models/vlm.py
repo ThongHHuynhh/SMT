@@ -39,8 +39,10 @@ class VisionModel(Protocol):
     @property
     def model_id(self) -> str: ...
 
-    def ask(self, image: np.ndarray, question: str, timeout_s: float) -> Reply:
-        """``image``: H x W x 3 uint8 BGR."""
+    def ask(self, image: np.ndarray, question: str, timeout_s: float,
+            more: tuple[np.ndarray, ...] = ()) -> Reply:
+        """``image`` (and ``more``, later frames of the same moment, sent in order):
+        H x W x 3 uint8 BGR."""
         ...
 
 
@@ -68,10 +70,11 @@ class TransformersQwen:
         self._lock = threading.Lock()
         self.model_id = f"qwen3-vl-2b@{revision[:8]}"
 
-    def ask(self, image: np.ndarray, question: str, timeout_s: float) -> Reply:
+    def ask(self, image: np.ndarray, question: str, timeout_s: float,
+            more: tuple[np.ndarray, ...] = ()) -> Reply:
         """``timeout_s`` is enforced by the async node that calls this, not here."""
-        messages = [{"role": "user", "content": [{"type": "image", "image": to_rgb(image)},
-                                                 {"type": "text", "text": question}]}]
+        pictures = [{"type": "image", "image": to_rgb(i)} for i in (image, *more)]
+        messages = [{"role": "user", "content": [*pictures, {"type": "text", "text": question}]}]
         with self._lock:
             started = time.monotonic()
             inputs = self._processor.apply_chat_template(
@@ -92,17 +95,21 @@ class ServerVision:
         self.base_url, self.model, self.transport = base_url, model, transport
         self.model_id = f"{model}@server"
 
-    def ask(self, image: np.ndarray, question: str, timeout_s: float) -> Reply:
+    def ask(self, image: np.ndarray, question: str, timeout_s: float,
+            more: tuple[np.ndarray, ...] = ()) -> Reply:
         from app.assist.providers import Message, OpenAICompatible, ProviderError
 
-        ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        if not ok:
-            raise ValueError("could not encode the crop as JPEG")
+        jpegs = []
+        for picture in (image, *more):
+            ok, jpeg = cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            if not ok:
+                raise ValueError("could not encode the crop as JPEG")
+            jpegs.append(jpeg.tobytes())
         provider = OpenAICompatible("local", base_url=self.base_url, model=self.model,
                                     api_key=None, timeout_s=max(timeout_s / 2, 1.0),
                                     transport=self.transport)
         try:
-            done = provider.complete("", [Message("user", question, images=(jpeg.tobytes(),))],
+            done = provider.complete("", [Message("user", question, images=tuple(jpegs))],
                                      json_mode=False, max_tokens=MAX_NEW_TOKENS)
         except ProviderError as exc:
             raise ModelUnavailable(str(exc)) from exc

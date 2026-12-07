@@ -184,7 +184,7 @@ fine-grained steps apart*. Test it before building more on it.
 - [ ] Change: like `vi bench-detect`: template (frames at given events) → user fills expected answers → report accuracy, latency, GPU memory per model
 - [ ] Result: a number for "lid closed?" on real crops
 - [ ] Unit: CSV parse errors, mixed answer kinds
-- [ ] Live: user's 30 yes/no crops on Qwen3-VL 2B in-process and via Ollama
+- [x] Live (2026-12-07): desk video, 9 moments labelled by eye (agent), "holding glasses?": Qwen3-VL 2B in process 9/9; Ollama not installed, untested. User's 30 crops still open
 - [ ] Perf: per-question latency p50/p95 recorded as the baseline for W7
 
 ## W7. Multi-frame questions
@@ -194,7 +194,7 @@ fine-grained steps apart*. Test it before building more on it.
 - [ ] Change: `select.event_crops` takes `frames` (1 = today) and `span_s`; `inference.ask_image` sends all frames of one event as one question
 - [ ] Result: "did the worker close the lid before putting it down?" asked over 4 frames
 - [ ] Unit: frames=1 gives the same request as today (old graphs unchanged)
-- [ ] Live: W6 report, single vs multi-frame, same labelled events
+- [x] Live (2026-12-07): same 9 moments, 3 frames over 1 s: 9/9, 0.30 s median vs 0.16 s single, GPU 4.4 GB vs 4.3 GB. A motion question (lid closed) still needs a real video
 - [ ] Perf: latency per question vs W6 baseline; GPU memory must stay under 6 GB with pose loaded
 
 ## W8. Steps from any event (`logic.step_events`)

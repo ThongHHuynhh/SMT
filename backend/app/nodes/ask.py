@@ -59,6 +59,12 @@ class EventCropsParams(BaseModel):
     height: float = Field(default=1.0, gt=0, le=1, description="Share of height.")
     max_side: int = Field(default=768, ge=64, le=1536,
                           description="Longest side of the picture in pixels.")
+    frames: int = Field(default=1, ge=1, le=8, description=(
+        "Pictures per event, spread over span_s, sent together so the model sees motion "
+        "(e.g. was the lid closed). 1: one picture."))
+    span_s: float = Field(default=1.0, gt=0, le=3, description=(
+        "Seconds the pictures cover, from the event time plus delay_s; the camera window "
+        "must be at least delay_s + span_s long."))
 
     @model_validator(mode="after")
     def _inside_frame(self) -> "EventCropsParams":
@@ -135,14 +141,20 @@ def event_crops(ctx: NodeContext, inputs: dict, params: EventCropsParams) -> dic
         log.warning("%s: %d events dropped, more than %d were waiting for a picture",
                     ctx.node_id, len(state.waiting) - MAX_WAITING, MAX_WAITING)
         state.waiting = state.waiting[:MAX_WAITING]
-    due = [e for e in state.waiting if e.ts + params.delay_s <= clip.t_end]
-    state.waiting = [e for e in state.waiting if e.ts + params.delay_s > clip.t_end]
+    span = params.span_s if params.frames > 1 else 0.0
+    due = [e for e in state.waiting if e.ts + params.delay_s + span <= clip.t_end]
+    state.waiting = [e for e in state.waiting if e.ts + params.delay_s + span > clip.t_end]
     region = (params.x, params.y, params.width, params.height)
-    for event in sorted(due, key=lambda e: e.ts):  # taken now, while the frame is at hand
-        index = int(np.searchsorted(clip.timestamps, event.ts + params.delay_s, side="left"))
-        index = min(index, len(clip) - 1)
-        image, shown = cut(clip, index, region, params.max_side)
-        state.ready.append(Crop(event, float(clip.timestamps[index]), image, shown))
+    for event in sorted(due, key=lambda e: e.ts):  # taken now, while the frames are at hand
+        start = event.ts + params.delay_s
+        times = [start + span * k / (params.frames - 1) if params.frames > 1 else start
+                 for k in range(params.frames)]
+        indices = [min(int(np.searchsorted(clip.timestamps, t, side="left")), len(clip) - 1)
+                   for t in times]
+        pictures = [cut(clip, i, region, params.max_side) for i in indices]
+        image, shown = pictures[0]
+        state.ready.append(Crop(event, float(clip.timestamps[indices[0]]), image, shown,
+                                tuple(p[0] for p in pictures[1:])))
     state.ready.sort(key=lambda c: c.trigger.ts)  # oldest trigger first, also a late one
     if len(state.ready) > MAX_WAITING:  # the newest go: the oldest were promised first
         log.warning("%s: %d pictures dropped, more than %d were waiting to be asked about",
@@ -232,7 +244,8 @@ def ask_image(ctx: NodeContext, inputs: dict, params: AskImageParams) -> dict:
     answers = []
     for crop in crops.items:
         try:  # one failing picture does not lose the answers of the others
-            reply = model.ask(crop.image, params.question, params.timeout_s)
+            reply = (model.ask(crop.image, params.question, params.timeout_s, crop.more)
+                     if crop.more else model.ask(crop.image, params.question, params.timeout_s))
         except Exception as exc:  # noqa: BLE001 - reported in the answer, never silent
             log.warning("%s: no answer for the picture at %.2f s: %s", ctx.node_id,
                         crop.frame_ts, exc)

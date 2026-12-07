@@ -257,6 +257,7 @@ class Crop:
     frame_ts: float
     image: np.ndarray  # H x W x 3, uint8, BGR
     region: Region
+    more: tuple[np.ndarray, ...] = ()  # later frames of the same moment, oldest first
 
 
 @dataclass(frozen=True, slots=True)
