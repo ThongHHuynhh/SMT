@@ -1,0 +1,118 @@
+{
+ "id": "restricted-zone",
+ "title": "Restricted zone",
+ "monitor": "safety",
+ "default_name": "keep-out",
+ "description": "Alert when a hand enters a zone.",
+ "details": "Hands from the pose model; draw the zone after adding (Zones \u2192 Draw). Alert per hand, repeats within 10 s add to the open alert. To watch people instead of hands, set the zone node's subject to person.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "pose",
+   "type": "inference.pose",
+   "params": {},
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "points",
+   "type": "select.pose_points",
+   "params": {
+    "parts": [
+     "hand"
+    ]
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   },
+   "share": [
+    "parts"
+   ]
+  },
+  {
+   "id": "zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "{name}",
+      "polygon": [
+       [
+        0.4,
+        0.4
+       ],
+       [
+        0.6,
+        0.4
+       ],
+       [
+        0.6,
+        0.6
+       ],
+       [
+        0.4,
+        0.6
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "pose",
+   "target_port": "clip"
+  },
+  {
+   "source": "pose",
+   "source_port": "pose",
+   "target": "points",
+   "target_port": "pose"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "zones",
+   "target_port": "points"
+  }
+ ],
+ "rules": [
+  {
+   "name": "entered",
+   "when": {
+    "categories": [
+     "zone_entered"
+    ],
+    "zone_id": "{name}"
+   },
+   "level": "alert",
+   "message": "Hand in {zone} ({subject})",
+   "group_by": "track",
+   "cooldown_s": 10
+  }
+ ]
+}

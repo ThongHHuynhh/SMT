@@ -1,0 +1,127 @@
+{
+ "id": "do-not-touch",
+ "title": "Do not touch",
+ "monitor": "safety",
+ "default_name": "no-touch",
+ "description": "Alert when a hand touches an object found by name.",
+ "details": "The object detector finds the object by its name (Find objects \u2192 Prompts; change 'hot plate' to yours, also in Touch \u2192 Labels). A hand inside its box for 2 frames in a row counts as touching.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "pose",
+   "type": "inference.pose",
+   "params": {},
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "points",
+   "type": "select.pose_points",
+   "params": {
+    "parts": [
+     "hand"
+    ]
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   },
+   "share": [
+    "parts"
+   ]
+  },
+  {
+   "id": "detect",
+   "type": "inference.detect",
+   "params": {
+    "prompts": [
+     "hot plate"
+    ],
+    "fps": 2
+   },
+   "position": {
+    "x": 240,
+    "y": 160
+   },
+   "share": [
+    "prompts"
+   ]
+  },
+  {
+   "id": "touch",
+   "type": "logic.contact",
+   "params": {
+    "labels": [
+     "hot plate"
+    ],
+    "name": "{name}"
+   },
+   "position": {
+    "x": 720,
+    "y": 80
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "pose",
+   "target_port": "clip"
+  },
+  {
+   "source": "pose",
+   "source_port": "pose",
+   "target": "points",
+   "target_port": "pose"
+  },
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "detect",
+   "target_port": "clip"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "touch",
+   "target_port": "points"
+  },
+  {
+   "source": "detect",
+   "source_port": "detections",
+   "target": "touch",
+   "target_port": "detections"
+  }
+ ],
+ "rules": [
+  {
+   "name": "touched",
+   "when": {
+    "categories": [
+     "touched"
+    ],
+    "action": "{name}"
+   },
+   "level": "alert",
+   "message": "{subject} touched {zone}",
+   "group_by": "track",
+   "cooldown_s": 10
+  }
+ ]
+}

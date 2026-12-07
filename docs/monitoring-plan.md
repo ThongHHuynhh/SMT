@@ -221,14 +221,14 @@ fine-grained steps apart*. Test it before building more on it.
 
 ## W10. Monitor packs + groups — review-gated
 
-- [ ] Depends: W1–W9
-- [ ] Files: new `configs/packs/*.json`, `backend/app/platform/graph.py` (optional `group` on a node, ignored by the engine), editor in `frontend/`, `backend/app/assist/prompt.py`
-- [ ] Change: "Add monitor" inserts a pack (Restricted zone, Do not touch, Forbidden action, Count pieces, Check at exit, Taught procedure, Zone procedure) into a coloured group, reusing an existing pose/detect node instead of adding a second one. Draft (G6) may use packs
-- [ ] Result: a full station (safety + count + lid check + procedure) set up without wiring by hand
-- [ ] Unit: each pack validates alone and combined; shared upstream node not duplicated
-- [ ] Live: build the W11 graph in the editor from packs only; time it
-- [ ] Perf: none
-- [ ] Compatibility: `group` is optional; old graphs load unchanged; old builds ignore it (check)
+- [x] Depends: W1–W9
+- [x] Files: new `configs/packs/*.json`, `backend/app/platform/packs.py`, `backend/app/api/pack_routes.py`, `frontend/src/editor/AddMonitorDialog.tsx`; the group is the existing optional `ui` dict (`ui.group`), so `graph.py` is unchanged. Not done: Draft (G6) using packs
+- [x] Change: "Add monitor" inserts a pack (Restricted zone, Do not touch, Forbidden action, Count pieces, Check at exit, Taught procedure, Zone procedure) into a coloured group, reusing an existing pose/detect node instead of adding a second one. Draft (G6) may use packs
+- [x] Result: a full station (safety + count + lid check + procedure) set up without wiring by hand
+- [x] Unit: each pack validates alone and combined; shared upstream node not duplicated (`tests/test_packs.py`, 12 tests)
+- [x] Live (2026-12-07): four packs added in the browser (scripted) in 0.8 s; graph valid, one window, pose and points; dialog 560x434, list 558x340 for every pack; a name used twice is refused
+- [x] Perf: none
+- [x] Compatibility: `ui` was already free-form; old graphs load unchanged; old builds ignore `ui.group`
 
 ## W11. All three on one camera
 

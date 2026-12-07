@@ -71,6 +71,8 @@ points, hands: 21 points; left/right are the person's own sides).
 |---|---|---|---|---|
 | GET | `/nodes` | | `{stages, port_types, nodes: NodeType[]}` | live |
 | GET | `/models` | | `{functions: {pose: Model[], video_embed: Model[], detect: Model[], ask_image: Model[], image_embed: Model[]}}`; Model = id, function, title, licence, source, extra, installed, notes, settings | M0 |
+| GET | `/packs` | | `[{id, title, description, details, monitor, default_name}]`; monitor = safety, action or procedure | W10 |
+| POST | `/packs/{id}/add` | `{graph, name}` | `{graph, added, reused, changed}`: the graph with the pack added (not saved); node ids added, shared nodes reused, nodes whose params or rules changed. 404 unknown pack; 422 bad name, name used by a group already, or a broken pack | W10 |
 | POST | `/graphs/validate` | `Graph` | `{valid, issues: Issue[], hash}` | live |
 | GET | `/graphs` | | `{name, title, updated_at}[]` | A2 |
 | GET | `/graphs/{name}` | | `Graph` | A2 |

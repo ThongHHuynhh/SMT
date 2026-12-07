@@ -1,0 +1,169 @@
+{
+ "id": "taught-procedure",
+ "title": "Taught procedure",
+ "monitor": "procedure",
+ "default_name": "assembly",
+ "description": "Steps taught from demo videos, checked against a recipe.",
+ "details": "Teach the steps first (Steps \u2192 Teach), then pick the taught set in Match taught steps and list the steps in order in Process recipe (Fill from procedure). Missed steps raise alerts; wrong order, repeats and stops raise warnings.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 2.0,
+    "sample_fps": 8
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   }
+  },
+  {
+   "id": "embed",
+   "type": "inference.video_embed",
+   "params": {
+    "model": "vjepa2-vitl",
+    "precision": "fp16",
+    "frames": 16
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   }
+  },
+  {
+   "id": "match",
+   "type": "inference.match_action",
+   "params": {
+    "prototypes": ""
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "steps",
+   "type": "logic.action_events",
+   "params": {
+    "confirm_ticks": 2
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "recipe",
+   "type": "logic.process",
+   "params": {
+    "name": "{name}",
+    "timeout_s": 120,
+    "steps": [
+     {
+      "id": "step-1"
+     },
+     {
+      "id": "step-2"
+     }
+    ]
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "embed",
+   "target_port": "clip"
+  },
+  {
+   "source": "embed",
+   "source_port": "embedding",
+   "target": "match",
+   "target_port": "embedding"
+  },
+  {
+   "source": "match",
+   "source_port": "scores",
+   "target": "steps",
+   "target_port": "scores"
+  },
+  {
+   "source": "steps",
+   "source_port": "events",
+   "target": "recipe",
+   "target_port": "events"
+  }
+ ],
+ "rules": [
+  {
+   "name": "missed-step",
+   "shared": true,
+   "when": {
+    "categories": [
+     "possible_missing_step"
+    ]
+   },
+   "level": "alert",
+   "message": "Missed {expected}",
+   "group_by": "none",
+   "cooldown_s": 0
+  },
+  {
+   "name": "wrong-order",
+   "shared": true,
+   "when": {
+    "categories": [
+     "unexpected_action"
+    ]
+   },
+   "level": "warn",
+   "message": "Unexpected {action}, expected {expected}",
+   "group_by": "none",
+   "cooldown_s": 0
+  },
+  {
+   "name": "repeated-step",
+   "shared": true,
+   "when": {
+    "categories": [
+     "rework_detected"
+    ]
+   },
+   "level": "warn",
+   "message": "Repeated {action}",
+   "group_by": "action",
+   "cooldown_s": 30
+  },
+  {
+   "name": "interrupted",
+   "shared": true,
+   "when": {
+    "categories": [
+     "process_interrupted"
+    ]
+   },
+   "level": "warn",
+   "message": "Stopped before {expected}",
+   "group_by": "none",
+   "cooldown_s": 0
+  },
+  {
+   "name": "products",
+   "shared": true,
+   "when": {
+    "categories": [
+     "cycle_started",
+     "product_completed"
+    ]
+   },
+   "level": "info"
+  }
+ ]
+}

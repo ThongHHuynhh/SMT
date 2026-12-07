@@ -20,6 +20,7 @@ from app.api.learning_routes import router as learning_router
 from app.api.library_routes import router as library_router
 from app.api.live_routes import router as live_router
 from app.api.metrics_routes import router as metrics_router
+from app.api.pack_routes import pack_router
 from app.api.routes import router
 from app.api.sync_routes import router as sync_router
 from app.assist.config import AssistStore
@@ -37,6 +38,7 @@ from app.library.videos import VideoLibrary
 from app.metrics.calendar import Calendar, CalendarError, parse_shifts, site_zone
 from app.metrics.library import MetricLibrary
 from app.platform.deployments import DeploymentStore
+from app.platform.packs import load_packs
 from app.platform.registry import default_registry
 from app.runtime.evidence import EvidenceWriter
 from app.runtime.jobs import RunManager
@@ -130,6 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.procedures = procedures
     api.state.labels = labels
     api.state.graphs = graphs
+    api.state.packs = load_packs(REPO_ROOT / "configs" / "packs")
     api.state.runs = runs
     api.state.learning = learning
     api.state.metrics = MetricLibrary(data / "metrics", seed_dir=REPO_ROOT / "configs" / "metrics")
@@ -144,6 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         api.state.calendar, api.state.calendar_error = None, str(exc)
     api.include_router(router)
     api.include_router(alert_router)
+    api.include_router(pack_router)
     api.include_router(library_router)
     api.include_router(live_router)
     api.include_router(metrics_router)

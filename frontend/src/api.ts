@@ -101,6 +101,10 @@ export type EventRow = {
   zone_id: string | null; // where
 };
 
+/** A ready group of nodes and alert rules (configs/packs). */
+export type MonitorPack = { id: string; title: string; description: string; details: string; monitor: "safety" | "action" | "procedure"; default_name: string };
+export type PackAdded = { graph: Graph; added: string[]; reused: string[]; changed: string[] };
+
 export type AlertLevel = "warn" | "alert";
 export type AlertStatus = "open" | "acknowledged" | "closed";
 /** Raised by the Event manager; repeats within the rule's cooldown add to `count`. */
@@ -386,6 +390,9 @@ export const api = {
     return get<EventRow[]>(`/events${qs ? `?${qs}` : ""}`);
   },
 
+  packs: () => get<MonitorPack[]>("/packs"),
+  /** The graph with the pack added; nothing is saved. */
+  addPack: async (id: string, graph: Graph, name: string) => (await request<PackAdded>("POST", `/packs/${enc(id)}/add`, { graph, name })).data,
   /** Newest first. */
   alerts: async (q: AlertQuery, signal?: AbortSignal) => {
     const params = new URLSearchParams();

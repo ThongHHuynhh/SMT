@@ -1,0 +1,208 @@
+{
+ "id": "check-at-exit",
+ "title": "Check at exit",
+ "monitor": "action",
+ "default_name": "lid-check",
+ "description": "When a hand leaves a zone, ask the vision model a yes/no check.",
+ "details": "1 s after a hand leaves the zone a picture goes to the vision model ('Is the lid closed?'); an answer other than the expected one raises an alert. Draw the zone, then change the question and expected answer.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "pose",
+   "type": "inference.pose",
+   "params": {},
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "points",
+   "type": "select.pose_points",
+   "params": {
+    "parts": [
+     "hand"
+    ]
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   },
+   "share": [
+    "parts"
+   ]
+  },
+  {
+   "id": "zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "{name}",
+      "polygon": [
+       [
+        0.4,
+        0.4
+       ],
+       [
+        0.6,
+        0.4
+       ],
+       [
+        0.6,
+        0.6
+       ],
+       [
+        0.4,
+        0.6
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "picture",
+   "type": "select.event_crops",
+   "params": {
+    "where": {
+     "categories": [
+      "zone_exited"
+     ],
+     "zone_id": "{name}"
+    },
+    "delay_s": 1.0
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  },
+  {
+   "id": "ask",
+   "type": "inference.ask_image",
+   "params": {
+    "question": "Is the lid closed? Answer with one word: yes or no."
+   },
+   "position": {
+    "x": 1200,
+    "y": 0
+   }
+  },
+  {
+   "id": "check",
+   "type": "logic.answer_events",
+   "params": {
+    "expected": "yes",
+    "name": "{name}"
+   },
+   "position": {
+    "x": 1440,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "pose",
+   "target_port": "clip"
+  },
+  {
+   "source": "pose",
+   "source_port": "pose",
+   "target": "points",
+   "target_port": "pose"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "zones",
+   "target_port": "points"
+  },
+  {
+   "source": "zones",
+   "source_port": "events",
+   "target": "picture",
+   "target_port": "events"
+  },
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "picture",
+   "target_port": "clip"
+  },
+  {
+   "source": "picture",
+   "source_port": "crops",
+   "target": "ask",
+   "target_port": "crops"
+  },
+  {
+   "source": "ask",
+   "source_port": "answers",
+   "target": "check",
+   "target_port": "answers"
+  }
+ ],
+ "rules": [
+  {
+   "name": "failed",
+   "when": {
+    "categories": [
+     "state_checked"
+    ],
+    "action": "{name}",
+    "verification": [
+     "deviation"
+    ]
+   },
+   "level": "alert",
+   "message": "{action}: check failed",
+   "group_by": "none",
+   "cooldown_s": 30
+  },
+  {
+   "name": "no-answer",
+   "when": {
+    "categories": [
+     "state_check_failed"
+    ],
+    "action": "{name}"
+   },
+   "level": "warn",
+   "message": "{action}: no answer from the vision model",
+   "group_by": "none",
+   "cooldown_s": 60
+  },
+  {
+   "name": "passed",
+   "when": {
+    "categories": [
+     "state_checked"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  }
+ ]
+}

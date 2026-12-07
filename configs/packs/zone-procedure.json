@@ -1,0 +1,251 @@
+{
+ "id": "zone-procedure",
+ "title": "Zone procedure",
+ "monitor": "procedure",
+ "default_name": "kitting",
+ "description": "Steps from hands entering zones, checked against a recipe.",
+ "details": "Each step starts when a hand enters its zone (pick from bin A, then B). Draw the zones, rename the steps and add more in Steps from events and Process recipe. No teaching needed.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "pose",
+   "type": "inference.pose",
+   "params": {},
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "points",
+   "type": "select.pose_points",
+   "params": {
+    "parts": [
+     "hand"
+    ]
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   },
+   "share": [
+    "parts"
+   ]
+  },
+  {
+   "id": "zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "{name}-a",
+      "polygon": [
+       [
+        0.15,
+        0.5
+       ],
+       [
+        0.35,
+        0.5
+       ],
+       [
+        0.35,
+        0.8
+       ],
+       [
+        0.15,
+        0.8
+       ]
+      ]
+     },
+     {
+      "id": "{name}-b",
+      "polygon": [
+       [
+        0.65,
+        0.5
+       ],
+       [
+        0.85,
+        0.5
+       ],
+       [
+        0.85,
+        0.8
+       ],
+       [
+        0.65,
+        0.8
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "steps",
+   "type": "logic.step_events",
+   "params": {
+    "steps": [
+     {
+      "id": "pick-a",
+      "start": {
+       "categories": [
+        "zone_entered"
+       ],
+       "zone_id": "{name}-a"
+      }
+     },
+     {
+      "id": "pick-b",
+      "start": {
+       "categories": [
+        "zone_entered"
+       ],
+       "zone_id": "{name}-b"
+      }
+     }
+    ]
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  },
+  {
+   "id": "recipe",
+   "type": "logic.process",
+   "params": {
+    "name": "{name}",
+    "timeout_s": 120,
+    "steps": [
+     {
+      "id": "pick-a"
+     },
+     {
+      "id": "pick-b"
+     }
+    ]
+   },
+   "position": {
+    "x": 1200,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "pose",
+   "target_port": "clip"
+  },
+  {
+   "source": "pose",
+   "source_port": "pose",
+   "target": "points",
+   "target_port": "pose"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "zones",
+   "target_port": "points"
+  },
+  {
+   "source": "zones",
+   "source_port": "events",
+   "target": "steps",
+   "target_port": "events"
+  },
+  {
+   "source": "steps",
+   "source_port": "events",
+   "target": "recipe",
+   "target_port": "events"
+  }
+ ],
+ "rules": [
+  {
+   "name": "missed-step",
+   "shared": true,
+   "when": {
+    "categories": [
+     "possible_missing_step"
+    ]
+   },
+   "level": "alert",
+   "message": "Missed {expected}",
+   "group_by": "none",
+   "cooldown_s": 0
+  },
+  {
+   "name": "wrong-order",
+   "shared": true,
+   "when": {
+    "categories": [
+     "unexpected_action"
+    ]
+   },
+   "level": "warn",
+   "message": "Unexpected {action}, expected {expected}",
+   "group_by": "none",
+   "cooldown_s": 0
+  },
+  {
+   "name": "repeated-step",
+   "shared": true,
+   "when": {
+    "categories": [
+     "rework_detected"
+    ]
+   },
+   "level": "warn",
+   "message": "Repeated {action}",
+   "group_by": "action",
+   "cooldown_s": 30
+  },
+  {
+   "name": "interrupted",
+   "shared": true,
+   "when": {
+    "categories": [
+     "process_interrupted"
+    ]
+   },
+   "level": "warn",
+   "message": "Stopped before {expected}",
+   "group_by": "none",
+   "cooldown_s": 0
+  },
+  {
+   "name": "products",
+   "shared": true,
+   "when": {
+    "categories": [
+     "cycle_started",
+     "product_completed"
+    ]
+   },
+   "level": "info"
+  }
+ ]
+}

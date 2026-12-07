@@ -24,6 +24,15 @@ function PortRow({ port, side, connectable }: { port: Port; side: "in" | "out"; 
   );
 }
 
+const GROUP_COLORS = ["#7c3aed", "#0891b2", "#c2410c", "#15803d", "#be185d", "#4d7c0f", "#1d4ed8", "#a16207"];
+
+/** A steady colour per monitor name, so its nodes read as one group. */
+function groupColor(name: string): string {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return GROUP_COLORS[h % GROUP_COLORS.length]!;
+}
+
 export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps<VNode>) {
   const { byType } = useCatalog();
   const edges = useEdges();
@@ -70,7 +79,13 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
           </span>
         )}
       </div>
-      <div className="px-3 pt-1 text-[10px] text-muted">{id}</div>
+      <div className="flex h-4 items-center gap-1 px-3 pt-1 text-[10px] text-muted">
+        <span className="min-w-0 flex-1 truncate">{id}</span>
+        {typeof data.ui?.group === "string" && (
+          <span className="max-w-24 shrink-0 truncate rounded px-1 text-white" style={{ background: groupColor(data.ui.group) }}
+            title={`Monitor ${data.ui.group}`} data-testid="node-group">{data.ui.group}</span>
+        )}
+      </div>
       <div className="grid grid-cols-2 py-1">
         {Array.from({ length: rows }, (_, i) => (
           <div key={i} className="contents">

@@ -1,0 +1,139 @@
+{
+ "id": "count-pieces",
+ "title": "Count pieces",
+ "monitor": "action",
+ "default_name": "placed",
+ "description": "Count each time a hand puts something in a zone.",
+ "details": "Counts hand entries into the zone, at most one per second; draw the zone after adding. The count shows on Live; stored 'counted' events feed metrics (e.g. pieces per hour on the Metrics page).",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "pose",
+   "type": "inference.pose",
+   "params": {},
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "points",
+   "type": "select.pose_points",
+   "params": {
+    "parts": [
+     "hand"
+    ]
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   },
+   "share": [
+    "parts"
+   ]
+  },
+  {
+   "id": "zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "{name}",
+      "polygon": [
+       [
+        0.4,
+        0.4
+       ],
+       [
+        0.6,
+        0.4
+       ],
+       [
+        0.6,
+        0.6
+       ],
+       [
+        0.4,
+        0.6
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "count",
+   "type": "logic.counter",
+   "params": {
+    "where": {
+     "categories": [
+      "zone_entered"
+     ],
+     "zone_id": "{name}"
+    },
+    "min_gap_s": 1.0,
+    "name": "{name}"
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "pose",
+   "target_port": "clip"
+  },
+  {
+   "source": "pose",
+   "source_port": "pose",
+   "target": "points",
+   "target_port": "pose"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "zones",
+   "target_port": "points"
+  },
+  {
+   "source": "zones",
+   "source_port": "events",
+   "target": "count",
+   "target_port": "events"
+  }
+ ],
+ "rules": [
+  {
+   "name": "counted",
+   "when": {
+    "categories": [
+     "counted"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  }
+ ]
+}

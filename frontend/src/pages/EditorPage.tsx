@@ -4,13 +4,14 @@ import {
   type Connection, type EdgeChange, type IsValidConnection, type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent } from "react";
-import { api, ApiError, errorText, type Graph, type GraphListItem, type Issue } from "../api";
+import { api, ApiError, errorText, type Graph, type GraphListItem, type Issue, type PackAdded } from "../api";
 import { useCatalog } from "../catalog";
 import { Button, Empty, isTyping, SectionTitle, StatusLine, Toolbar, useConfirm, type Tone } from "../components/ui";
 import { Latest } from "../lib/async";
 import { useDirty } from "../lib/dirty";
 import { docGraph, docJson, editorReducer, initialEditor, type Doc } from "../lib/editorDoc";
 import { edgeId, graphToFlow, uniqueNodeId, wireProblem, applyIssues, type VNode } from "../lib/graphFlow";
+import { AddMonitorDialog } from "../editor/AddMonitorDialog";
 import { DraftDialog } from "../editor/DraftDialog";
 import { Inspector } from "../editor/Inspector";
 import { nodeTypes } from "../editor/NodeCard";
@@ -47,6 +48,7 @@ function Editor() {
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
+  const [addingMonitor, setAddingMonitor] = useState(false);
   const [armed, confirm] = useConfirm();
   const stRef = useRef(st);
   stRef.current = st; // read-only mirror for callbacks
@@ -204,6 +206,15 @@ function Editor() {
     requestAnimationFrame(() => rf.fitView({ padding: 0.2 }));
   };
 
+  const addMonitor = (name: string, r: PackAdded) => {
+    const added = new Set(r.added);
+    const flow = graphToFlow(r.graph);
+    change((d) => ({ ...d, nodes: flow.nodes.map((n) => ({ ...n, selected: added.has(n.id) })), edges: flow.edges }));
+    setAddingMonitor(false);
+    setStatus({ text: `Added ${name}: ${r.added.length} nodes${r.reused.length ? `, reused ${r.reused.join(", ")}` : ""}${r.changed.length ? `, changed ${r.changed.join(", ")}` : ""} · check its zones and settings`, tone: "ok" });
+    requestAnimationFrame(() => rf.fitView({ padding: 0.2 }));
+  };
+
   const doUndo = useCallback(() => dispatch({ type: "undo" }), []);
   const doRedo = useCallback(() => dispatch({ type: "redo" }), []);
 
@@ -325,6 +336,7 @@ function Editor() {
         </div>
         <Button disabled={current === null} onClick={() => void validate(graphJson)} title="Check wiring, params and cycles">Validate</Button>
         <Button onClick={() => setDrafting(true)} title="Draft a graph from a written goal with an LLM; it opens unsaved for review">Draft</Button>
+        <Button disabled={current === null} onClick={() => setAddingMonitor(true)} title="Add a ready monitor (restricted zone, count, check, procedure …) to this graph">Add monitor</Button>
         <Button disabled={current === null || busy || !dirty} onClick={() => void save()} title="Save draft (Ctrl+S); invalid graphs are allowed">Save</Button>
         <Button variant="danger" className="w-20" disabled={current === null} onClick={() => confirm("delete", () => void removeGraph())} title="Delete this graph">
           {armed === "delete" ? "Confirm" : "Delete"}
@@ -410,6 +422,7 @@ function Editor() {
         </aside>
       </div>
       <StatusLine text={statusShown.text || (dirty ? "Unsaved" : "")} tone={statusShown.tone} />
+      {addingMonitor && <AddMonitorDialog graph={docGraph(doc)} onClose={() => setAddingMonitor(false)} onAdded={addMonitor} />}
       {drafting && <DraftDialog takenNames={new Set(graphs?.map((g) => g.name) ?? [])} onOpen={openDraft} onClose={() => setDrafting(false)} />}
     </>
   );

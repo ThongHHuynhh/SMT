@@ -96,6 +96,15 @@ Each new `alert`-level alert saves a clip of the seconds before it
 default `["alert"]`). An enrolled edge pushes its alerts and their status to the cloud.
 Plan: [docs/monitoring-plan.md](docs/monitoring-plan.md).
 
+## Add a monitor in one step
+
+Editor → **Add monitor** picks a ready group of nodes and Event manager rules (Safety:
+restricted zone, do not touch, forbidden action; Action: count pieces, check at exit;
+Procedure: taught procedure, zone procedure) and adds it under a name. It reuses the graph's
+camera window, pose and detector instead of adding a second one, and colours the group.
+Then draw the zones and set the question. Packs are JSON files in `configs/packs/`; the result
+is a plain graph. `configs/graphs/station-full.json` is a station built from four packs.
+
 ## Models are a setting, not a node
 
 Each function is one node (a function block) with a Model setting: Hands + body

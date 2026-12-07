@@ -1,0 +1,142 @@
+{
+ "id": "forbidden-action",
+ "title": "Forbidden action",
+ "monitor": "safety",
+ "default_name": "no-phone",
+ "description": "Ask the vision model every few seconds whether a forbidden action happens.",
+ "details": "Every 10 s a picture goes to the vision model with a yes/no question; 'yes' raises an alert. Change the question in Ask about picture and the period in Schedule. Accuracy: measure it with vi bench-ask first.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "clock",
+   "type": "logic.schedule",
+   "params": {
+    "every_s": 10,
+    "name": "{name}"
+   },
+   "position": {
+    "x": 0,
+    "y": 160
+   }
+  },
+  {
+   "id": "picture",
+   "type": "select.event_crops",
+   "params": {
+    "where": {
+     "categories": [
+      "scheduled"
+     ],
+     "action": "{name}"
+    },
+    "delay_s": 0.0
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   }
+  },
+  {
+   "id": "ask",
+   "type": "inference.ask_image",
+   "params": {
+    "question": "Is the person using a phone? Answer with one word: yes or no."
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "check",
+   "type": "logic.answer_events",
+   "params": {
+    "expected": "no",
+    "name": "{name}"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "clock",
+   "source_port": "events",
+   "target": "picture",
+   "target_port": "events"
+  },
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "picture",
+   "target_port": "clip"
+  },
+  {
+   "source": "picture",
+   "source_port": "crops",
+   "target": "ask",
+   "target_port": "crops"
+  },
+  {
+   "source": "ask",
+   "source_port": "answers",
+   "target": "check",
+   "target_port": "answers"
+  }
+ ],
+ "rules": [
+  {
+   "name": "failed",
+   "when": {
+    "categories": [
+     "state_checked"
+    ],
+    "action": "{name}",
+    "verification": [
+     "deviation"
+    ]
+   },
+   "level": "alert",
+   "message": "{action}: check failed",
+   "group_by": "none",
+   "cooldown_s": 30
+  },
+  {
+   "name": "no-answer",
+   "when": {
+    "categories": [
+     "state_check_failed"
+    ],
+    "action": "{name}"
+   },
+   "level": "warn",
+   "message": "{action}: no answer from the vision model",
+   "group_by": "none",
+   "cooldown_s": 60
+  },
+  {
+   "name": "passed",
+   "when": {
+    "categories": [
+     "state_checked"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  }
+ ]
+}
