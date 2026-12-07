@@ -15,7 +15,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field, field_validator
 
-from app.logic.tracking import CentroidTracker
+from app.logic.tracking import BoxTracker, CentroidTracker
 from app.models.cache import cached
 from app.models.catalog import ModelEntry, default_catalog
 from app.models.detect import Detector, box_to_camera
@@ -36,7 +36,9 @@ from app.platform.types import (
 DETECTIONS = PortType.DETECTIONS
 # Score below which a box is dropped, per model, when the node leaves it empty. Starting
 # points from each model's examples; the desk benchmark (vi bench-detect) tunes them.
-DEFAULT_THRESHOLD = {"owlv2": 0.2, "grounding-dino-tiny": 0.3, "florence2-base": 0.0}
+DEFAULT_THRESHOLD = {"owlv2": 0.2, "grounding-dino-tiny": 0.3, "florence2-base": 0.0,
+                     "yoloe-26s": 0.25, "yoloe-26m": 0.25}
+YOLOE_MODELS = ("yoloe-26s", "yoloe-26m")
 
 
 def _check_label(value: str) -> str:
@@ -58,9 +60,13 @@ class DetectParams(BaseModel):
     threshold: float | None = Field(
         default=None, ge=0.01, le=0.99,
         description="Boxes scoring below this are dropped. Empty: the model's default "
-                    "(OWLv2 0.2, Grounding DINO 0.3). Florence-2 gives no scores.")
+                    "(OWLv2 0.2, Grounding DINO 0.3, YOLOE 0.25). Florence-2 gives no "
+                    "scores.")
     fps: float = Field(default=2.0, ge=0.2, le=15,
                        description="Frames looked at per second at most.")
+    image_size: int = Field(default=640, ge=320, le=1920, multiple_of=32, description=(
+        "YOLOE only: pixels of the longest side the model looks at. Larger finds smaller "
+        "objects and is slower."))
     device: Literal["auto", "cuda", "cpu"] = Field(default="auto",
                                                    description="auto uses the GPU if present.")
 
@@ -78,8 +84,12 @@ class DetectParams(BaseModel):
         return cleaned
 
 
-def load_detector(name: str, device: str) -> Detector:
+def load_detector(name: str, device: str, image_size: int = 640) -> Detector:
     """A fresh, uncached detector (benchmarks load and free one model at a time)."""
+    if name in YOLOE_MODELS:
+        from app.models.detect.yoloe import load_yoloe
+
+        return load_yoloe(name, device, image_size)
     from app.models.detect import hf
 
     classes: dict[str, Callable[..., Detector]] = {
@@ -102,6 +112,10 @@ class _OneAtATime:
 
 def _builder(name: str) -> Callable[[DetectParams], Detector]:
     def build(params: DetectParams) -> Detector:
+        if name in YOLOE_MODELS:  # the image size changes the boxes, so it is in the key
+            return cached(("detect", name, params.device, params.image_size),
+                          lambda: _OneAtATime(load_detector(name, params.device,
+                                                            params.image_size)))
         return cached(("detect", name, params.device),
                       lambda: _OneAtATime(load_detector(name, params.device)))
     return build
@@ -120,6 +134,18 @@ for _id, _title, _licence, _source in (
         source=_source, extra="ml", requires=("torch", "transformers"),
         settings=("prompts", "threshold", "fps", "device"),
         notes="no scores; every box counts" if _id == "florence2-base" else ""))
+for _id, _title, _notes in (
+        ("yoloe-26s", "YOLOE-26 small, real time (Ultralytics)",
+         "real time on a laptop GPU; AGPL-3.0: internal use, a closed product needs an "
+         "Ultralytics licence"),
+        ("yoloe-26m", "YOLOE-26 medium (Ultralytics)",
+         "more accurate than small, about twice as slow; AGPL-3.0 as small")):
+    default_catalog.register(ModelEntry(
+        id=_id, function="detect", title=_title, build=_builder(_id), licence="AGPL-3.0",
+        source="https://github.com/ultralytics/assets/releases/tag/v8.4.0 "
+               f"({_id}-seg.pt + mobileclip2_b.ts, pinned SHA-256)",
+        extra="yoloe", requires=("torch", "ultralytics", "clip"),
+        settings=("prompts", "threshold", "fps", "image_size", "device"), notes=_notes))
 
 
 @node("inference.detect", stage=Stage.INFERENCE, title="Find objects", params=DetectParams,
@@ -161,10 +187,17 @@ class DetectionPointsParams(BaseModel):
                                       "(where an object stands on a table or floor).")
     min_score: float = Field(default=0.0, ge=0, le=1,
                              description="Boxes scoring below this are ignored.")
-    max_speed: float = Field(default=1.5, gt=0, le=20,
-                             description="Fastest an object moves, in frame widths per second.")
+    tracker: Literal["simple", "bytetrack"] = Field(default="simple", description=(
+        "simple: nearest point, fine for a few objects apart. bytetrack: matches boxes by "
+        "overlap with a motion forecast, keeps ids when objects cross; needs Find objects "
+        "at 5 fps or more for moving objects."))
+    max_speed: float = Field(default=1.5, gt=0, le=20, description=(
+        "simple tracker: fastest an object moves, in frame widths per second."))
     forget_s: float = Field(default=1.0, gt=0, le=30,
                             description="An object unseen this long gets a new id.")
+    new_track_score: float = Field(default=0.0, ge=0, le=1, description=(
+        "bytetrack: boxes at least this sure may start a new id; weaker ones only keep an "
+        "existing id. 0: every box may start one."))
 
     @field_validator("labels")
     @classmethod
@@ -174,7 +207,7 @@ class DetectionPointsParams(BaseModel):
 
 @dataclass(slots=True)
 class DetectionPointsState:
-    trackers: dict[str, CentroidTracker] = field(default_factory=dict)
+    trackers: dict[str, CentroidTracker | BoxTracker] = field(default_factory=dict)
     last_ts: float | None = None
     next_ids: dict[str, int] = field(default_factory=dict)
 
@@ -209,14 +242,28 @@ def detection_points(ctx: NodeContext, inputs: dict, params: DetectionPointsPara
                 continue
             by_label.setdefault(box.label, []).append(box)
         points: list[TrackedPoint] = []
+        if params.tracker == "bytetrack":  # every known label, so unseen objects age out
+            for label in state.trackers:
+                by_label.setdefault(label, [])
         for label, boxes in by_label.items():
-            if label not in state.trackers:
-                state.trackers[label] = CentroidTracker(params.max_speed, params.forget_s,
-                                                        next_id=state.next_ids.get(label, 1))
+            found = state.trackers.get(label)
+            if found is not None:
+                tracker = found
+            else:
+                next_id = state.next_ids.get(label, 1)
+                tracker = state.trackers[label] = (
+                    BoxTracker(params.forget_s, params.new_track_score, next_id=next_id)
+                    if params.tracker == "bytetrack"
+                    else CentroidTracker(params.max_speed, params.forget_s, next_id=next_id))
             anchors = [_anchor(b.box, params.anchor) for b in boxes]
-            ids = state.trackers[label].update(frame.ts, anchors)
+            ids: list[str | None]
+            if isinstance(tracker, BoxTracker):
+                ids = tracker.update(frame.ts, [b.box for b in boxes], [b.score for b in boxes])
+            else:
+                ids = list(tracker.update(frame.ts, anchors))
             points += [TrackedPoint(f"object:{label}", f"{label}-{track_id}", x, y,
-                                    1.0 if b.score is None else b.score)
-                       for b, track_id, (x, y) in zip(boxes, ids, anchors, strict=True)]
+                                    1.0 if b.score is None else b.score, b.box)
+                       for b, track_id, (x, y) in zip(boxes, ids, anchors, strict=True)
+                       if track_id is not None]  # bytetrack: not confirmed yet
         frames.append(PointFrame(frame.ts, tuple(points)))
     return {"points": Points(detections.camera_id, tuple(frames))}

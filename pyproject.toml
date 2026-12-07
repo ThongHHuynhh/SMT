@@ -28,6 +28,15 @@ ml = [
     "torch>=2.7",
     "torchvision>=0.22",
     "transformers>=4.53",
+    # ByteTrack for "Points from objects" (Roboflow trackers, Apache-2.0).
+    "trackers>=2.7",
+]
+# YOLOE real-time open-vocabulary detector (AGPL-3.0: internal use; a closed commercial
+# product needs an Ultralytics licence). Install with: uv sync --extra ml --extra yoloe
+yoloe = [
+    "ultralytics>=8.4.230",
+    # Text tokenizer YOLOE imports (Ultralytics fork of OpenAI CLIP, MIT), pinned below.
+    "clip>=1.0",
 ]
 # Hand and body tracking. Install with: uv sync --extra pose
 # onnxruntime-gpu 1.26 is the last build for CUDA 12, matching torch cu128.
@@ -72,6 +81,7 @@ override-dependencies = [
 [tool.uv.sources]
 torch = { index = "pytorch-cu128" }
 torchvision = { index = "pytorch-cu128" }
+clip = { git = "https://github.com/ultralytics/CLIP.git", rev = "7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40" }
 
 [build-system]
 requires = ["hatchling"]

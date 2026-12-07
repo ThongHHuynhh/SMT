@@ -131,7 +131,14 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     prompts = sorted({r.prompt for r in labels})
     report: dict[str, Any] = {"labels": str(args.labels), "frames": len(frames),
                               "prompts": prompts, "models": {}}
-    for model_id in args.models or default_catalog.ids("detect"):
+    chosen = args.models
+    if not chosen:  # every installed model; a missing extra is named, not a crash
+        chosen = [i for i in default_catalog.ids("detect")
+                  if default_catalog.get("detect", i).installed()]
+        for skipped in sorted(set(default_catalog.ids("detect")) - set(chosen)):
+            extra = default_catalog.get("detect", skipped).extra
+            print(f"{skipped}: skipped, needs `uv sync --extra {extra}`")
+    for model_id in chosen:
         entry = default_catalog.get("detect", model_id)
         threshold = args.threshold if args.threshold is not None else DEFAULT_THRESHOLD[model_id]
         if torch.cuda.is_available():

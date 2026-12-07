@@ -48,13 +48,67 @@ def fake(monkeypatch):
     return detector
 
 
-def test_the_block_offers_three_models_with_licences():
+def test_the_block_offers_five_models_with_licences():
     ids = default_catalog.ids("detect")
-    assert ids == ["owlv2", "grounding-dino-tiny", "florence2-base"]
+    assert ids == ["owlv2", "grounding-dino-tiny", "florence2-base", "yoloe-26s", "yoloe-26m"]
     licences = {i: default_catalog.get("detect", i).licence for i in ids}
     assert licences == {"owlv2": "Apache-2.0", "grounding-dino-tiny": "Apache-2.0",
-                        "florence2-base": "MIT"}
+                        "florence2-base": "MIT", "yoloe-26s": "AGPL-3.0",
+                        "yoloe-26m": "AGPL-3.0"}
     assert set(DEFAULT_THRESHOLD) == set(ids)
+    assert default_catalog.get("detect", "yoloe-26s").extra == "yoloe"
+    assert "image_size" in default_catalog.get("detect", "yoloe-26s").settings
+    assert "image_size" not in default_catalog.get("detect", "owlv2").settings
+
+
+def test_yoloe_threshold_reaches_the_detector(fake):
+    run("inference.detect", {"clip": numbered_clip(0, 1)},
+        {"model": "yoloe-26s", "prompts": ["jar"], "image_size": 960})
+    assert fake.calls[0][1:] == (["jar"], 0.25)  # YOLOE default threshold
+
+
+def test_yoloe_image_size_reaches_the_loader_and_keys_the_cache(monkeypatch):
+    import app.models.cache as cache
+    import app.nodes.detect as detect_module
+
+    loads: list[tuple[str, str, int]] = []
+
+    def load(name, device, image_size=640):
+        loads.append((name, device, image_size))
+        return FakeDetector()
+
+    monkeypatch.setattr(detect_module, "load_detector", load)
+    monkeypatch.setattr(cache, "_cache", {})
+    spec = default_registry.get("inference.detect")
+    assert spec is not None
+    build = default_catalog.get("detect", "yoloe-26s").build
+    small = build(spec.params.model_validate({"model": "yoloe-26s", "device": "cpu"}))
+    again = build(spec.params.model_validate({"model": "yoloe-26s", "device": "cpu"}))
+    large = build(spec.params.model_validate({"model": "yoloe-26s", "device": "cpu",
+                                              "image_size": 960}))
+    assert small is again and small is not large
+    assert loads == [("yoloe-26s", "cpu", 640), ("yoloe-26s", "cpu", 960)]
+
+
+def test_ultralytics_is_locked_down_even_when_imported_earlier():
+    from types import SimpleNamespace
+
+    from app.models.detect.yoloe import lock_down
+
+    collector = SimpleNamespace(enabled=True)
+    checks, events = SimpleNamespace(AUTOINSTALL=True, ONLINE=True), SimpleNamespace(
+        ONLINE=True, events=collector)
+    lock_down(checks, events)
+    assert (checks.AUTOINSTALL, checks.ONLINE, events.ONLINE, collector.enabled) == (
+        False, False, False, False)
+
+
+@pytest.mark.parametrize("size", [300, 2000, 650])
+def test_image_size_must_be_a_multiple_of_32_in_range(size):
+    spec = default_registry.get("inference.detect")
+    assert spec is not None
+    with pytest.raises(ValueError):
+        spec.params.model_validate({"image_size": size})
 
 
 def test_frames_are_looked_at_once_at_the_set_rate_and_mapped_through_crops(fake):
@@ -122,6 +176,84 @@ def test_a_restarted_source_never_reuses_ids():
     assert again["points"].frames[0].points[0].track_id == "glasses-2"
 
 
+needs_trackers = pytest.mark.skipif(importlib.util.find_spec("trackers") is None,
+                                    reason="ByteTrack needs the ml extra")
+
+
+def moving(ts, x, label="jar", score=0.9, size=0.1):
+    return Detection(label, score, (x, 0.4, x + size, 0.4 + size))
+
+
+@needs_trackers
+def test_bytetrack_keeps_ids_when_two_objects_cross():
+    # two jars pass each other at 10 looks a second; nearest-point tracking would swap them
+    frames = []
+    for k in range(20):
+        ts = k * 0.1
+        frames.append(frame(ts, moving(ts, 0.1 + 0.03 * k), moving(ts, 0.8 - 0.03 * k)))
+    out, _ = run("select.detection_points", {"detections": Detections("cam0", "m", tuple(frames))},
+                 {"tracker": "bytetrack"})
+    got = out["points"].frames
+    assert got[0].points == ()  # a new object gets its id from its second box in a row
+    first = {p.track_id: p.x for p in got[1].points}
+    last = {p.track_id: p.x for p in got[-1].points}
+    assert set(first) == set(last) == {"jar-1", "jar-2"}
+    left = min(first, key=first.__getitem__)
+    assert last[left] > 0.5  # the one that started left ended right: same id throughout
+    assert got[-1].points[0].box is not None  # points carry the box for pictures
+
+
+@needs_trackers
+def test_bytetrack_forgets_an_unseen_object_and_gives_the_next_id():
+    seen = [frame(k * 0.1, moving(k * 0.1, 0.2)) for k in range(3)]
+    gap = [frame(0.3 + k * 0.1) for k in range(1, 21)]  # 2 s with no box
+    back = [frame(2.5 + k * 0.1, moving(2.5 + k * 0.1, 0.2)) for k in range(3)]
+    out, _ = run("select.detection_points",
+                 {"detections": Detections("cam0", "m", tuple(seen + gap + back))},
+                 {"tracker": "bytetrack", "forget_s": 1.0})
+    ids = [p.track_id for f in out["points"].frames for p in f.points]
+    assert ids[:2] == ["jar-1", "jar-1"] and ids[-1] == "jar-2"
+
+
+@needs_trackers
+def test_bytetrack_restart_keeps_counting_ids_up():
+    a = Detections("cam0", "m", tuple(frame(5 + k * 0.1, moving(0, 0.2)) for k in range(3)))
+    b = Detections("cam0", "m", tuple(frame(k * 0.1, moving(0, 0.2)) for k in range(3)))
+    out, ctx = run("select.detection_points", {"detections": a}, {"tracker": "bytetrack"})
+    again, _ = run("select.detection_points", {"detections": b}, {"tracker": "bytetrack"},
+                   state=ctx.state)
+    assert out["points"].frames[-1].points[0].track_id == "jar-1"
+    assert again["points"].frames[-1].points[0].track_id == "jar-2"
+
+
+@needs_trackers
+def test_bytetrack_weak_boxes_only_keep_an_id():
+    weak = [frame(k * 0.1, moving(k * 0.1, 0.2, score=0.3)) for k in range(4)]
+    out, _ = run("select.detection_points", {"detections": Detections("cam0", "m", tuple(weak))},
+                 {"tracker": "bytetrack", "new_track_score": 0.5})
+    assert all(f.points == () for f in out["points"].frames)
+    sure_then_weak = [frame(0.0, moving(0, 0.2)), frame(0.1, moving(0, 0.2)),
+                      frame(0.2, moving(0, 0.2, score=0.3))]
+    out, _ = run("select.detection_points",
+                 {"detections": Detections("cam0", "m", tuple(sure_then_weak))},
+                 {"tracker": "bytetrack", "new_track_score": 0.5})
+    assert out["points"].frames[-1].points[0].track_id == "jar-1"
+
+
+@pytest.mark.skipif(importlib.util.find_spec("trackers") is not None,
+                    reason="checks the message when the ml extra is missing")
+def test_bytetrack_without_the_extra_says_how_to_install():
+    dets = Detections("cam0", "m", (frame(0.0, moving(0.0, 0.2)),))
+    with pytest.raises(RuntimeError, match="uv sync --extra ml"):
+        run("select.detection_points", {"detections": dets}, {"tracker": "bytetrack"})
+
+
+def test_simple_tracker_points_also_carry_the_box():
+    dets = Detections("cam0", "m", (frame(0.0, moving(0.0, 0.2)),))
+    out, _ = run("select.detection_points", {"detections": dets}, {})
+    assert out["points"].frames[0].points[0].box == pytest.approx((0.2, 0.4, 0.3, 0.5))
+
+
 def test_florence_boxes_without_scores_still_count():
     dets = Detections("cam0", "m", (frame(0.0, Detection("glasses", None, (0.1, 0.1, 0.3, 0.3))),))
     out, _ = run("select.detection_points", {"detections": dets}, {"min_score": 0.5})
@@ -184,6 +316,35 @@ def test_owlv2_finds_a_drawn_object_when_available():
     assert boxes, "no box for an obvious red circle"
     x0, y0, x1, y1 = max(boxes, key=lambda b: b.score or 0).box
     assert x0 < 0.5 < x1 and y0 < 0.5 < y1
+
+
+YOLOE_FILES = ("yoloe-26s-seg.pt", "mobileclip2_b.ts")
+
+
+def _yoloe_ready() -> bool:
+    from app.core.settings import get_settings
+
+    folder = get_settings().models_dir
+    return (importlib.util.find_spec("ultralytics") is not None
+            and all((folder / name).exists() for name in YOLOE_FILES))
+
+
+@pytest.mark.skipif(importlib.util.find_spec("torch") is None, reason="needs the ml extra")
+@pytest.mark.skipif(not _yoloe_ready(), reason="needs the yoloe extra and downloaded weights")
+def test_yoloe_finds_a_drawn_object_when_available():
+    import cv2
+
+    from app.models.detect.yoloe import YoloeDetector
+
+    image = np.full((480, 640, 3), 255, np.uint8)
+    cv2.circle(image, (320, 240), 120, (0, 0, 255), -1)  # a big red ball, BGR
+    detector = YoloeDetector("yoloe-26s", device="auto")
+    boxes = detector.detect(image, ["red ball", "cup"], 0.05)
+    assert boxes, "no box for an obvious red ball"
+    best = max(boxes, key=lambda b: b.score or 0)
+    x0, y0, x1, y1 = best.box
+    assert best.label in ("red ball", "cup") and x0 < 0.5 < x1 and y0 < 0.5 < y1
+    assert detector.detect(image, ["red ball"], 0.05)  # new names, new prompt embeddings
 
 
 def test_bench_labels_skip_empty_rows_and_refuse_bad_values(tmp_path):

@@ -175,6 +175,9 @@ class TrackedPoint:
     x: float
     y: float
     confidence: float
+    # The object's box (x0, y0, x1, y1, shares of the camera frame) when the point comes from
+    # one, so a picture can follow the object; None for hands and body points.
+    box: "Box | None" = None
 
 
 @dataclass(frozen=True, slots=True)
