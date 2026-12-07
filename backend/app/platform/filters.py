@@ -11,7 +11,12 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
-from app.platform.types import FILTER_TEXT_LIMITS, EventCategory, check_filter_text
+from app.platform.types import (
+    FILTER_TEXT_LIMITS,
+    EventCategory,
+    VerificationStatus,
+    check_filter_text,
+)
 
 PATTERN_FIELDS = ("subject", "track_id", "zone_id", "action", "camera_id")
 _ATTRIBUTE = {"action": "observed_action"}  # filter field -> event attribute
@@ -38,6 +43,8 @@ class EventLike(Protocol):
     def observed_action(self) -> str | None: ...
     @property
     def camera_id(self) -> str: ...
+    @property
+    def verification(self) -> VerificationStatus: ...
 
 
 class EventFilter(BaseModel):
@@ -50,6 +57,9 @@ class EventFilter(BaseModel):
     zone_id: str | None = Field(default=None, description="Where, e.g. tray or entrance*.")
     action: str | None = Field(default=None, description="Step or action id.")
     camera_id: str | None = Field(default=None, description="Camera, e.g. cam0.")
+    verification: list[VerificationStatus] = Field(
+        default_factory=list, description="Any of these results, e.g. deviation for a check "
+                                          "that failed; empty matches all.")
 
     @field_validator(*PATTERN_FIELDS)
     @classmethod
@@ -68,6 +78,8 @@ class EventFilter(BaseModel):
 
     def matches(self, event: EventLike) -> bool:
         if self.categories and event.category not in self.categories:
+            return False
+        if self.verification and event.verification not in self.verification:
             return False
         for attribute, pattern in self.patterns().items():
             value = getattr(event, attribute)

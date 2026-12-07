@@ -1,6 +1,6 @@
 // Shared form fields: a text input that commits on blur, and the event filter editor.
 import { useEffect, useState } from "react";
-import { cleanFilter, filterSummary, patternProblem, readFilter, TEXT_LABELS, TEXT_LIMITS, type EventFilterValue, type TextKey } from "../lib/eventFilter";
+import { cleanFilter, filterSummary, patternProblem, readFilter, TEXT_LABELS, TEXT_LIMITS, VERIFICATIONS, type EventFilterValue, type TextKey } from "../lib/eventFilter";
 
 /** Text input committed on blur/Enter, so typing does not create one undo step per key. */
 export function TextField({ value, placeholder, invalid, onCommit, id, multiline }: {
@@ -80,7 +80,19 @@ export function EventFilterField({ id, value, categories, readOnly, onChange }: 
       {text("zone_id")}
       <details className="text-xs">
         <summary className="cursor-pointer text-muted">More</summary>
-        <div className="flex flex-col gap-1 pt-1">{text("track_id")}{text("action")}{text("camera_id")}</div>
+        <div className="flex flex-col gap-1 pt-1">
+          {text("track_id")}{text("action")}{text("camera_id")}
+          <div className="flex items-center gap-2">
+            <label htmlFor={`${id}-verification`} className="w-14 shrink-0 text-xs text-muted" title="Result of a check, e.g. deviation: the answer was not the expected one">Result</label>
+            <select id={`${id}-verification`} className="field w-full" disabled={readOnly}
+              value={filter.verification?.length === 1 ? filter.verification[0] : filter.verification?.length ? "__many__" : ""}
+              onChange={(e) => e.target.value !== "__many__" && update({ ...filter, verification: e.target.value ? [e.target.value] : [] })}>
+              <option value="">any</option>
+              {(filter.verification?.length ?? 0) > 1 && <option value="__many__">{filter.verification!.join(", ")}</option>}
+              {VERIFICATIONS.map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </div>
+        </div>
       </details>
     </div>
   );

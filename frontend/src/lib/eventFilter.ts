@@ -7,7 +7,10 @@ export type EventFilterValue = {
   zone_id?: string;
   action?: string;
   camera_id?: string;
+  verification?: string[]; // any of these results, e.g. deviation for a failed check
 };
+/** Backend VerificationStatus. */
+export const VERIFICATIONS = ["verified", "deviation", "unknown", "insufficient_evidence", "unsupported", "not_applicable"] as const;
 export const TEXT_KEYS = ["subject", "zone_id", "track_id", "action", "camera_id"] as const;
 export type TextKey = (typeof TEXT_KEYS)[number];
 export const TEXT_LABELS: Record<TextKey, string> = { subject: "Subject", zone_id: "Zone", track_id: "Track", action: "Action", camera_id: "Camera" };
@@ -18,6 +21,7 @@ export function readFilter(value: unknown): EventFilterValue {
   const v = value as Record<string, unknown>;
   const out: EventFilterValue = {};
   if (Array.isArray(v.categories)) out.categories = v.categories.filter((c): c is string => typeof c === "string");
+  if (Array.isArray(v.verification)) out.verification = v.verification.filter((c): c is string => typeof c === "string");
   for (const k of TEXT_KEYS) if (typeof v[k] === "string" && v[k]) out[k] = v[k] as string;
   return out;
 }
@@ -27,6 +31,7 @@ export function readFilter(value: unknown): EventFilterValue {
 export function cleanFilter(f: EventFilterValue): EventFilterValue {
   const out: EventFilterValue = {};
   if (f.categories?.length) out.categories = [...new Set(f.categories)];
+  if (f.verification?.length) out.verification = [...new Set(f.verification)];
   for (const k of TEXT_KEYS) if (f[k]) out[k] = f[k];
   return out;
 }
@@ -47,5 +52,6 @@ export function patternProblem(text: string, limit = Infinity): string | null {
 export function filterSummary(f: EventFilterValue): string {
   const parts = [...(f.categories ?? [])];
   for (const k of TEXT_KEYS) if (f[k]) parts.push(`${TEXT_LABELS[k].toLowerCase()} ${f[k]}`);
+  if (f.verification?.length) parts.push(`result ${f.verification.join("/")}`);
   return parts.length ? parts.join(" · ") : "all events";
 }

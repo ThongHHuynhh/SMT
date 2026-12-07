@@ -9,7 +9,7 @@ from app import cli
 from app.core.settings import Settings
 from app.main import create_app
 from app.platform.filters import EventFilter
-from app.platform.types import Event, EventCategory
+from app.platform.types import Event, EventCategory, VerificationStatus
 from app.storage.db import downgrade_database, make_engine, upgrade_database
 from app.storage.events import EventStore, glob_to_like
 
@@ -22,6 +22,8 @@ EVENTS = [
     Event(C.ACTION_COMPLETED, 5.0, "cam0", observed_action="tighten"),
     Event(C.MOTION_STARTED, 6.0, "cam0"),  # no subject, track or zone
     Event(C.ZONE_ENTERED, 7.0, "cam2", subject="object:cart_%1", zone_id="aisle_5"),
+    Event(C.STATE_CHECKED, 8.0, "cam0", verification=VerificationStatus.DEVIATION),
+    Event(C.STATE_CHECKED, 9.0, "cam0", verification=VerificationStatus.VERIFIED),
 ]
 FILTERS = [
     EventFilter(),
@@ -40,6 +42,8 @@ FILTERS = [
     EventFilter(subject="object:cart?%1"),
     EventFilter(zone_id="aisle_?"),
     EventFilter(subject="*"),  # any set subject; events without one do not match
+    EventFilter(categories=[C.STATE_CHECKED], verification=[VerificationStatus.DEVIATION]),
+    EventFilter(verification=[VerificationStatus.VERIFIED, VerificationStatus.DEVIATION]),
 ]
 
 

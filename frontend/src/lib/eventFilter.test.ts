@@ -45,3 +45,11 @@ describe("count lanes", () => {
     expect(lane).toEqual({ kind: "count", key: "c.count", points: [{ ts: 1, value: 2 }, { ts: 2, value: 4 }, { ts: 3, value: 6 }], max: 6 });
   });
 });
+
+describe("verification in filters", () => {
+  it("is kept when reading and cleaning, and summarised", () => {
+    expect(readFilter({ categories: ["state_checked"], verification: ["deviation"] })).toEqual({ categories: ["state_checked"], verification: ["deviation"] });
+    expect(cleanFilter({ verification: [] })).toEqual({});
+    expect(filterSummary({ categories: ["state_checked"], verification: ["deviation"] })).toBe("state_checked · result deviation");
+  });
+});

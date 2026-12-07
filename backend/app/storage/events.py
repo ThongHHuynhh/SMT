@@ -267,6 +267,8 @@ class EventStore:
         out: list[ColumnElement[bool]] = []
         if where.categories:
             out.append(EventRow.category.in_([c.value for c in where.categories]))
+        if where.verification:
+            out.append(EventRow.verification.in_([v.value for v in where.verification]))
         postgres = self._engine.dialect.name == "postgresql"
         for attribute, pattern in where.patterns().items():
             column = getattr(EventRow, attribute)
