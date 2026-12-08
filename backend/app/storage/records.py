@@ -35,9 +35,28 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from app.platform.observations import Observation, StateUpdate, Transition, short_hash, value_text
+from app.platform.observations import (
+    Observation,
+    OccurrenceUpdate,
+    RawResult,
+    StateUpdate,
+    Transition,
+    short_hash,
+    value_text,
+)
 from app.platform.types import Event, EventCategory
 from app.storage.events import Base
+from app.storage.occurrences import (
+    OccurrenceRevisionRow,
+    OccurrenceRow,
+    RawResultRow,
+    correct_occurrence,
+    get_occurrence,
+    list_occurrences,
+    occurrence_rows,
+    occurrences_between,
+    raw_rows,
+)
 
 log = logging.getLogger(__name__)
 
@@ -400,8 +419,64 @@ class RecordStore:
                 InspectionRevisionRow.inspection_id.in_(old))).rowcount
             insp = connection.execute(delete(InspectionRow).where(
                 InspectionRow.opened_at < results_before, InspectionRow.status != OPEN)).rowcount
+            done = select(OccurrenceRow.occurrence_id).where(
+                OccurrenceRow.recorded_at < results_before)
+            occ_revs = connection.execute(delete(OccurrenceRevisionRow).where(
+                OccurrenceRevisionRow.occurrence_id.in_(done))).rowcount
+            occ = connection.execute(delete(OccurrenceRow).where(
+                OccurrenceRow.recorded_at < results_before)).rowcount
+            raws = connection.execute(delete(RawResultRow).where(
+                RawResultRow.recorded_at < observations_before)).rowcount
         return {"observations": max(obs, 0), "state_transitions": max(trans, 0),
-                "inspections": max(insp, 0), "inspection_revisions": max(revs, 0)}
+                "inspections": max(insp, 0), "inspection_revisions": max(revs, 0),
+                "occurrences": max(occ, 0), "occurrence_revisions": max(occ_revs, 0),
+                "raw_results": max(raws, 0)}
+
+    # -- occurrences and raw answers (plan Part 2, C6) ----------------------------------------
+
+    def write_occurrences(self, updates: Sequence[OccurrenceUpdate], *, station_id: str,
+                          deployment_revision: int | None) -> int:
+        """Decided occurrences, once per id: a resend (or a later decision of the same id)
+        never overwrites what is stored or a person's correction."""
+        return self._insert_ignore(OccurrenceRow,
+                                   occurrence_rows(updates, station_id, deployment_revision),
+                                   "occurrence_id")
+
+    def write_raw_results(self, results: Sequence[RawResult], *, station_id: str) -> int:
+        return self._insert_ignore(RawResultRow, raw_rows(results, station_id), "request_id")
+
+    def occurrences(self, *, station_id: str | None = None, status: str | None = None,
+                    action: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        return list_occurrences(self._engine, station_id=station_id, status=status,
+                                action=action, limit=limit)
+
+    def occurrence(self, occurrence_id: str) -> dict[str, Any]:
+        return get_occurrence(self._engine, occurrence_id, self._observation_records)
+
+    def correct_occurrence(self, occurrence_id: str, *, status: str, reason: str,
+                           reviewer: str, base_revision: int) -> dict[str, Any]:
+        try:
+            correct_occurrence(self._engine, occurrence_id, status=status, reason=reason,
+                               reviewer=reviewer, base_revision=base_revision)
+        except ValueError as exc:
+            if "revision" in str(exc):
+                raise RevisionConflict(str(exc)) from exc
+            raise
+        return self.occurrence(occurrence_id)
+
+    def occurrences_between(self, start: datetime, end: datetime, *,
+                            station_id: str | None = None, limit: int = 1_000_000
+                            ) -> tuple[list[dict[str, Any]], bool]:
+        return occurrences_between(self._engine, start, end, station_id=station_id,
+                                   limit=limit)
+
+    def _observation_records(self, ids: list[str]) -> list[dict[str, Any]]:
+        if not ids:
+            return []
+        with Session(self._engine) as session:
+            rows = session.scalars(select(ObservationRow).where(
+                ObservationRow.observation_id.in_(ids)).order_by(ObservationRow.t_end)).all()
+            return [r.record for r in rows]
 
 
 class RecordPruner:

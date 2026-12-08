@@ -1,0 +1,13 @@
+{
+  "name": "release-reporting-delay",
+  "title": "Release reporting delay (p95)",
+  "where": {
+    "categories": [
+      "occurrence_confirmed"
+    ],
+    "action": "release"
+  },
+  "measure": "p95",
+  "field_name": "reporting_delay_s",
+  "period": "hour"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "releases",
+  "title": "Releases into finished output (confirmed, after corrections)",
+  "source": "occurrences",
+  "where": {
+    "categories": [
+      "occurrence_confirmed"
+    ],
+    "action": "release"
+  },
+  "measure": "count",
+  "period": "hour"
+}

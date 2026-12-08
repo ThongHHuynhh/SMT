@@ -1,0 +1,12 @@
+{
+  "name": "skipped-footage",
+  "title": "Footage not analysed (s)",
+  "where": {
+    "categories": [
+      "coverage_gap"
+    ]
+  },
+  "measure": "sum",
+  "field_name": "seconds",
+  "period": "hour"
+}

@@ -43,9 +43,11 @@ class MetricSpec(BaseModel):
         "For rate: the share (%) of the events above that also match this, e.g. inspections "
         "with result deviation = failure rate."),
         json_schema_extra={"x-widget": "event_filter"})
-    source: Literal["events", "inspections"] = Field(default="events", description=(
-        "events: stored events. inspections: resolved inspections with their current "
-        "(corrected) result, placed by when they were resolved."))
+    source: Literal["events", "inspections", "occurrences"] = Field(
+        default="events", description=(
+            "events: stored events. inspections: resolved inspections with their current "
+            "(corrected) result, placed by when they were resolved. occurrences: decided "
+            "actions with their current (corrected) status."))
 
     @model_validator(mode="after")
     def _rate_needs_filter(self) -> "MetricSpec":

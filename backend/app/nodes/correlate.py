@@ -10,7 +10,12 @@ from app.logic.correlate import Deduper, InspectionPolicy, Inspector
 from app.nodes.logic import FILTER_WIDGET, SafeName
 from app.platform.context import NodeContext
 from app.platform.filters import EventFilter
-from app.platform.observations import ObservationBatch, StateBatch
+from app.platform.observations import (
+    ObservationBatch,
+    OccurrenceBatch,
+    RawResultBatch,
+    StateBatch,
+)
 from app.platform.registry import Port, SideEffect, Stage, node
 from app.platform.types import Event, EventCategory, PortType
 
@@ -123,6 +128,8 @@ class StoreRecordsParams(BaseModel):
                                                         "update).")
     inspections: bool = Field(default=True, description=(
         "Store inspections from inspection_started / inspection_resolved events."))
+    occurrences: bool = Field(default=True, description="Store decided actions.")
+    raw_results: bool = Field(default=True, description="Store raw-prompt answers.")
 
 
 @node("result.store_records", stage=Stage.RESULT, title="Store observations",
@@ -130,7 +137,11 @@ class StoreRecordsParams(BaseModel):
       inputs=(Port("observations", PortType.OBSERVATIONS, required=False),
               Port("states", PortType.STATES, required=False),
               Port("events", PortType.EVENTS, required=False,
-                   description="Inspection events (others are ignored).")))
+                   description="Inspection events (others are ignored)."),
+              Port("occurrences", PortType.OCCURRENCES, required=False,
+                   description="Decided actions (from Confirm actions)."),
+              Port("raw_results", PortType.RAW_RESULTS, required=False,
+                   description="Raw-prompt answers, for review and replay.")))
 def store_records(ctx: NodeContext, inputs: dict, params: StoreRecordsParams) -> dict:
     """Stores observations, state transitions and inspections with their provenance, for
     review, corrections and metrics. Skipped in preview. Writing the same record twice keeps
@@ -141,7 +152,10 @@ def store_records(ctx: NodeContext, inputs: dict, params: StoreRecordsParams) ->
     events: list[Event] = [e for e in inputs.get("events") or []
                            if e.category in (EventCategory.INSPECTION_STARTED,
                                              EventCategory.INSPECTION_RESOLVED)]
-    if not ((observations and observations.items) or (states and states.items) or events):
+    occurrences: OccurrenceBatch | None = inputs.get("occurrences")
+    raws: RawResultBatch | None = inputs.get("raw_results")
+    if not ((observations and observations.items) or (states and states.items) or events
+            or (occurrences and occurrences.items) or (raws and raws.items)):
         return {}
     if records is None:
         raise RuntimeError("no record store in this runtime")
@@ -154,4 +168,9 @@ def store_records(ctx: NodeContext, inputs: dict, params: StoreRecordsParams) ->
     if params.inspections and events:
         records.write_inspection_events(events, station_id=ctx.services.station_id,
                                         deployment_revision=revision)
+    if params.occurrences and occurrences and occurrences.items:
+        records.write_occurrences(occurrences.items, station_id=ctx.services.station_id,
+                                  deployment_revision=revision)
+    if params.raw_results and raws and raws.items:
+        records.write_raw_results(raws.items, station_id=ctx.services.station_id)
     return {}

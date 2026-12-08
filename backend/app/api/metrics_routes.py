@@ -46,10 +46,11 @@ def _values(request: Request, spec: MetricSpec, start: datetime | None,
             end: datetime | None, station_id: str | None) -> dict[str, Any]:
     calendar = _calendar(request)
     begin, finish = _range(start, end)
-    if spec.source == "inspections":  # current (corrected) results, by resolution time
+    if spec.source in ("inspections", "occurrences"):  # current (corrected) results
         records: RecordStore = request.app.state.records
-        found, truncated = records.inspections_between(begin, finish, station_id=station_id,
-                                                       limit=MAX_EVENTS)
+        between = (records.inspections_between if spec.source == "inspections"
+                   else records.occurrences_between)
+        found, truncated = between(begin, finish, station_id=station_id, limit=MAX_EVENTS)
         rows = [r for r in found if (e := probe(r)) is not None and spec.where.matches(e)]
     else:
         events: EventStore = request.app.state.events

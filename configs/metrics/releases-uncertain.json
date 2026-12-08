@@ -1,0 +1,13 @@
+{
+  "name": "releases-uncertain",
+  "title": "Releases seen but not confirmed",
+  "source": "occurrences",
+  "where": {
+    "categories": [
+      "occurrence_uncertain"
+    ],
+    "action": "release"
+  },
+  "measure": "count",
+  "period": "hour"
+}

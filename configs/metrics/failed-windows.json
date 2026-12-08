@@ -1,0 +1,12 @@
+{
+  "name": "failed-windows",
+  "title": "Windows the model failed on",
+  "where": {
+    "categories": [
+      "coverage_report"
+    ]
+  },
+  "measure": "sum",
+  "field_name": "failed",
+  "period": "hour"
+}

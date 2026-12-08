@@ -16,7 +16,7 @@ from app import __version__
 from app.api.alert_routes import alert_router
 from app.api.assist_routes import router as assist_router
 from app.api.control_routes import router as control_router
-from app.api.inspection_routes import inspection_router
+from app.api.inspection_routes import inspection_router, occurrence_router
 from app.api.learning_routes import router as learning_router
 from app.api.library_routes import router as library_router
 from app.api.live_routes import router as live_router
@@ -156,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(router)
     api.include_router(alert_router)
     api.include_router(inspection_router)
+    api.include_router(occurrence_router)
     api.include_router(pack_router)
     api.include_router(library_router)
     api.include_router(live_router)

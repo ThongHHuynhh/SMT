@@ -1,0 +1,12 @@
+{
+  "name": "analysis-coverage",
+  "title": "Footage analysed (%)",
+  "where": {
+    "categories": [
+      "coverage_report"
+    ]
+  },
+  "measure": "mean",
+  "field_name": "coverage_share",
+  "period": "hour"
+}
