@@ -4,7 +4,7 @@ import {
   type Connection, type EdgeChange, type IsValidConnection, type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent } from "react";
-import { api, ApiError, errorText, type DeploymentSummary, type Graph, type GraphListItem, type Issue, type PackAdded } from "../api";
+import { api, ApiError, errorText, type DeploymentSummary, type EditorRun, type Graph, type GraphListItem, type Issue, type PackAdded } from "../api";
 import { useCatalog } from "../catalog";
 import { Button, Empty, isTyping, SectionTitle, StatusLine, Toolbar, type Tone } from "../components/ui";
 import { Latest } from "../lib/async";
@@ -19,6 +19,7 @@ import { nodeTypes } from "../editor/NodeCard";
 import { GraphPicker, nameProblem } from "../editor/GraphPicker";
 import { DRAG_MIME, Palette } from "../editor/Palette";
 import { useEdgeColors } from "../editor/edgeColors";
+import { RunContext, Viewer, type RunView } from "../editor/runView";
 
 const LAST_KEY = "vi-editor-graph";
 
@@ -50,6 +51,14 @@ function Editor() {
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [addingMonitor, setAddingMonitor] = useState(false);
+  // The editor's own run of the canvas (nothing stored): node lights, pictures, Viewer.
+  const [run, setRun] = useState<EditorRun | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [pinned, setPinned] = useState<string | null>(null);
+  const runView = useMemo<RunView>(() => ({
+    run, expanded, pinned, pin: setPinned,
+    toggle: (id) => setExpanded((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; }),
+  }), [run, expanded, pinned]);
   const stRef = useRef(st);
   stRef.current = st; // read-only mirror for callbacks
   const opens = useRef(new Latest());
@@ -204,6 +213,40 @@ function Editor() {
       return false;
     }
   };
+
+  const play = async (mode: "once" | "continuous") => {
+    const { id, doc: d } = stRef.current;
+    try {
+      setRun(await api.editorRun(docGraph(d), mode));
+      setStatus({ text: mode === "once" ? "Running once…" : "Running continuously · nothing is stored", tone: "muted" }, id);
+    } catch (e) {
+      if (e instanceof ApiError && e.issues.length) setIssues(e.issues, id);
+      setStatus({ text: `Run: ${errorText(e)}`, tone: "danger" }, id);
+    }
+  };
+  const stopRun = async () => {
+    try { setRun(await api.editorStop()); } catch (e) { setStatus({ text: `Stop: ${errorText(e)}`, tone: "danger" }); }
+  };
+  const running = Boolean(run?.running);
+  useEffect(() => { // a run that is still going (another tab, a reload)
+    api.editorStatus().then((r) => { if (r.running) setRun(r); }, () => {});
+  }, []);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => { api.editorStatus().then(setRun, () => {}); }, 500);
+    return () => clearInterval(t);
+  }, [running]);
+  const runError = run?.error ?? null;
+  useEffect(() => {
+    if (runError) setStatus({ text: `Run stopped: ${runError}`, tone: "danger" });
+    else if (run && !run.running && run.seq) setStatus({ text: `Run finished · ${run.seq} tick${run.seq > 1 ? "s" : ""} · nothing stored`, tone: "ok" });
+  }, [runError, run?.running]);
+  // Another document: its node ids are not the run's.
+  const docId = st.id;
+  useEffect(() => {
+    setPinned(null);
+    setRun((r) => { if (r?.running) void api.editorStop(); return null; });
+  }, [docId]);
 
   const createGraph = async (name: string) => {
     if (!guardDiscard()) return false;
@@ -406,8 +449,18 @@ function Editor() {
         <Button large onClick={() => setDrafting(true)} title="Draft a graph from a written goal with an LLM; it opens unsaved for review">Draft</Button>
         <Button large disabled={current === null} onClick={() => setAddingMonitor(true)} title="Add a ready monitor (restricted zone, count, check, procedure …) to this graph">Add monitor</Button>
         <Button large disabled={current === null || busy || !dirty} onClick={() => void save()} title="Save draft (Ctrl+S); invalid graphs are allowed">Save</Button>
+        <div className="inline-flex overflow-hidden rounded-lg border border-line" role="group" aria-label="Test run">
+          <button type="button" className="h-[34px] px-3 text-[15px] hover:bg-raised disabled:opacity-45" disabled={current === null || running}
+            onClick={() => void play("once")} title="Run the canvas once on its inputs; nothing is stored" data-testid="run-once">▶ Once</button>
+          <button type="button" aria-pressed={running && run?.mode === "continuous"} disabled={current === null}
+            className={`h-[34px] border-l border-line px-3 text-[15px] disabled:opacity-45 ${running && run?.mode === "continuous" ? "bg-accent text-accent-fg" : "hover:bg-raised"}`}
+            onClick={() => void (running && run?.mode === "continuous" ? stopRun() : play("continuous"))}
+            title="Keep running the canvas on its inputs (Video / image nodes, or Live's cameras); nothing is stored" data-testid="run-continuous">↻ Continuous</button>
+          <button type="button" className="h-[34px] w-10 border-l border-line text-[15px] hover:bg-raised disabled:opacity-45" disabled={!running}
+            onClick={() => void stopRun()} title="Stop the test run" aria-label="Stop the test run" data-testid="run-stop">■</button>
+        </div>
         <div className="flex-1" />
-        <input className="field w-40" style={{ height: 36 }} placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} title="Deployment note" aria-label="Deployment note" />
+        <input className="field w-28" style={{ height: 36 }} placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} title="Deployment note" aria-label="Deployment note" />
         {/* Deployed: nothing to send, so the button rests greyed with a check (the edge stays green). */}
         <span title={deployState.tip} className="inline-flex rounded-lg" data-testid="deploy-edge"
           style={deployState.color ? { boxShadow: `0 0 0 2px var(--panel), 0 0 0 4px ${deployState.color}` } : undefined}>
@@ -422,7 +475,9 @@ function Editor() {
         <aside className="flex min-h-0 flex-col border-r border-line bg-panel" data-testid="editor-left">
           {catalog ? <Palette catalog={catalog} onAdd={(t) => addNode(t)} /> : <div className="p-3 text-muted">{catalogError ?? "Loading nodes…"}</div>}
         </aside>
-        <div ref={wrapper} className="relative min-h-0 min-w-0" data-testid="canvas" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}>
+        <RunContext.Provider value={runView}>
+        <div className="flex min-h-0 min-w-0 flex-col">
+        <div ref={wrapper} className="relative min-h-0 min-w-0 flex-1" data-testid="canvas" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}>
           <ReactFlow
             nodes={shownNodes}
             edges={shownEdges}
@@ -448,6 +503,9 @@ function Editor() {
             <div className="pointer-events-none absolute inset-0"><Empty>{graphs.length ? "Select a graph" : "No graphs"}</Empty></div>
           )}
         </div>
+        <Viewer titleOf={(nid) => byType.get(doc.nodes.find((n) => n.id === nid)?.data.type ?? "")?.title ?? nid} />
+        </div>
+        </RunContext.Provider>
         <aside className="flex min-h-0 flex-col border-l border-line bg-panel" data-testid="inspector">
           <SectionTitle>Inspector</SectionTitle>
           {selected ? (

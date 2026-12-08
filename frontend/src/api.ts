@@ -295,6 +295,12 @@ export type CameraSetup = {
   scan: { scanned_at: string; found: FoundCamera[]; providers: ProviderReport[] } | null;
 };
 
+export type EditorNode = { status: string; ms: number; message: string; summary: Record<string, unknown>; picture: boolean };
+export type EditorRun = {
+  running: boolean; run_id: string | null; mode: "once" | "continuous" | null; seq: number; tick_ts?: number | null;
+  started_at?: number; error: string | null; sources: Record<string, string>; nodes: Record<string, EditorNode>;
+};
+
 export type LiveCamera = { id: string; source: string; max_side: number | null };
 export type LiveConfig = {
   source: string; max_side: number | null; stride_s: number; autostart: boolean;
@@ -419,6 +425,12 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, res.status === 404 ? "No picture" : `HTTP ${res.status}`);
     return { blob: await res.blob(), kind: res.headers.get("X-Picture") ?? "", at: Number(res.headers.get("X-Picture-At") ?? 0) };
   },
+  /** The editor's own run of the canvas (preview mode: nothing is stored). */
+  editorRun: async (graph: Graph, mode: "once" | "continuous", stride_s = 0.5) =>
+    (await request<EditorRun>("POST", "/editor/run", { graph, mode, stride_s })).data,
+  editorStop: async () => (await request<EditorRun>("POST", "/editor/stop")).data,
+  editorStatus: (signal?: AbortSignal) => get<EditorRun>("/editor/run", signal),
+  editorPictureUrl: (node: string, side: number, seq: number) => `${BASE}/editor/picture/${enc(node)}?side=${side}&seq=${seq}`,
   dashboardTree: () => get<Tree>("/dashboard/tree"),
   dashboardLayout: (level: Level, key: string) => get<{ layout: Layout; saved: boolean }>(`/dashboard/layout?level=${level}&key=${enc(key)}`),
   saveDashboardLayout: async (level: Level, key: string, layout: Layout) =>

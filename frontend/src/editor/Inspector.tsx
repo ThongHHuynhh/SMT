@@ -9,6 +9,7 @@ import { parseZones } from "../lib/zones";
 import { PolicyRulesField, StepRulesField } from "./RuleLists";
 import { ListField, MultiField, TableField } from "./ListFields";
 import { RegionEditor, type Region } from "./RegionEditor";
+import { VideoField } from "./VideoField";
 import { ZoneEditor } from "./ZoneEditor";
 
 const NULL = "__null__";
@@ -161,6 +162,8 @@ function ParamField({ field, params, onChange, readOnly }: {
     control = <RecipeField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
   } else if (field.widget === "prototypes") {
     control = <PrototypesField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
+  } else if (field.widget === "video") {
+    control = <VideoField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
   } else if (field.widget === "zones") {
     control = <ZonesField id={id} value={effective} readOnly={readOnly} onChange={(z) => onChange(field.key, z)} />;
   } else if (field.widget === "list") {

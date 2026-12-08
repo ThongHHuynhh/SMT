@@ -7,6 +7,7 @@ import type { VNode } from "../lib/graphFlow";
 import { portColor } from "../lib/ports";
 import { NodeIcon } from "./nodeIcons";
 import { isModel, ModelBadge } from "./Palette";
+import { NodePeek, ProbePanel, StatusLight, useRunView } from "./runView";
 
 function PortRow({ port, side, connectable }: { port: Port; side: "in" | "out"; connectable: boolean }) {
   const color = portColor(port.type);
@@ -37,6 +38,10 @@ function groupColor(name: string): string {
 export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps<VNode>) {
   const { byType } = useCatalog();
   const edges = useEdges();
+  const { run, expanded, toggle } = useRunView();
+  const ran = run?.nodes[id];
+  const probe = data.type === "result.probe";
+  const open = expanded.has(id);
   const spec = byType.get(data.type);
   const connectable = !data.readOnly;
   // Unknown type: show the ports its wires use so they still render.
@@ -55,19 +60,27 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
     <div className={`w-[224px] rounded-lg border bg-panel text-fg shadow-sm ${outline}`} data-testid={`node-${id}`}>
       <div className="flex h-10 items-center gap-2 border-b border-line px-3" title={spec?.description ?? "Unknown node type"}>
         <NodeIcon type={data.type} stage={spec?.stage} size={20} className="text-accent" />
-        <span className="truncate text-[15px] font-medium">{spec?.title ?? data.type}</span>
+        <span className="min-w-0 truncate text-[15px] font-medium">{spec?.title ?? data.type}</span>
         {isModel(data.type) && <ModelBadge />}
         {spec?.side_effect === "external" && (
-          <span className="ml-auto text-[10px] text-warn" title="Writes outside the run; skipped in preview">
+          <span className="text-[10px] text-warn" title="Writes outside the run; skipped in preview">
             ext
           </span>
         )}
         {spec?.deprecated && (
-          <span className="ml-auto text-[10px] text-warn" title="Deprecated">
+          <span className="text-[10px] text-warn" title="Deprecated">
             old
           </span>
         )}
-        {!spec && <span className="ml-auto text-[10px] text-danger">unknown</span>}
+        {!spec && <span className="text-[10px] text-danger">unknown</span>}
+        <span className="ml-auto" />
+        <StatusLight node={ran} />
+        {!probe && (
+          <button type="button" className="nodrag -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-fg"
+            onClick={() => toggle(id)} aria-expanded={open} title={open ? "Hide what passes here" : "Show what passes here"} data-testid={`expand-${id}`}>
+            {open ? "▾" : "▸"}
+          </button>
+        )}
         {data.issues.length > 0 && (
           // Fixed-size badge so validation never changes the node's size; messages in the tooltip.
           <span
@@ -75,7 +88,7 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
             role="img"
             aria-label={`${data.issues.length} issue${data.issues.length > 1 ? "s" : ""}`}
             title={data.issues.map((i) => `${i.severity}: ${i.message}`).join("\n")}
-            className={`flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${spec?.side_effect === "external" || spec?.deprecated || !spec ? "" : "ml-auto"} ${errors.length ? "bg-danger" : "bg-warn"}`}
+            className={`flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${errors.length ? "bg-danger" : "bg-warn"}`}
           >
             {data.issues.length}
           </span>
@@ -96,6 +109,8 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
           </div>
         ))}
       </div>
+      {probe && <ProbePanel id={id} node={ran} seq={run?.seq ?? 0} />}
+      {!probe && open && <NodePeek id={id} node={ran} seq={run?.seq ?? 0} />}
     </div>
   );
 });
