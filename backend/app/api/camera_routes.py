@@ -1,8 +1,8 @@
 """HTTP API v1 for this edge PC's cameras and stations (camera setup). Edge only."""
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.runtime.cameras import (
@@ -10,8 +10,10 @@ from app.runtime.cameras import (
     CameraSetup,
     CameraSetupError,
     CameraStore,
+    Picture,
     Station,
     live_sources,
+    small_picture,
 )
 
 router = APIRouter(prefix="/v1/camera-setup")
@@ -100,3 +102,31 @@ def put_station(request: Request, station_id: str, body: StationBody) -> dict[st
 def delete_station(request: Request, station_id: str) -> dict[str, Any]:
     store = _store(request)
     return _run(store, lambda: store.delete_station(station_id))
+
+
+@router.get("/picture")
+def picture(request: Request,
+            source: Annotated[str, Query(min_length=1, max_length=2048)]) -> Response:
+    """A camera's small picture (JPEG). From Live's newest frame while Live uses the source;
+    otherwise see CameraStore.picture. Header X-Picture says which: live, scan, video, stream."""
+    store = _store(request)
+    live = request.app.state.live
+    status = live.status() if live is not None else {}
+    if source in live_sources(status):
+        cameras = status["config"].get("cameras") or []
+        camera = next((c["id"] for c in cameras if c["source"] == source), None)
+        frame = live.latest_frame(camera)
+        if frame is not None and (shot := small_picture(frame.image)) is not None:
+            return _jpeg(shot, "live")
+    kind = "scan" if source.isdigit() else "video" if source.startswith("video:") else "stream"
+    shot = store.picture(source, request.app.state.videos.path)
+    if shot is None:
+        raise HTTPException(404, detail="no picture: Scan for USB cameras" if kind == "scan"
+                            else "no picture")
+    return _jpeg(shot, kind)
+
+
+def _jpeg(shot: Picture, kind: str) -> Response:
+    return Response(shot.jpeg, media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store", "X-Picture": kind,
+                             "X-Picture-At": f"{shot.taken_at:.3f}"})

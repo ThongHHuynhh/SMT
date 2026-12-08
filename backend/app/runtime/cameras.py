@@ -8,24 +8,35 @@ runs a workflow).
 
 Finding cameras probes USB indices with OpenCV (a camera Live is using is reported, never
 opened) and lists library videos; streams are added by URL, never guessed.
+
+Each camera has a small picture: a USB camera's comes from its last scan (never a new open,
+so it cannot take the camera from another program between scans), a video's is read from
+the file, a stream's is grabbed on request (at most every STREAM_PICTURE_S).
 """
 
 import threading
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import cv2
+import numpy as np
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.core.files import replace_atomic
 from app.core.names import check_safe_name
 from app.runtime.live import valid_source
+from app.runtime.sources import OPEN_TIMEOUT_MS, READ_TIMEOUT_MS
 
 USB_PROBE_MAX = 6  # indices 0..5
 USB_MISSES_TO_STOP = 2  # consecutive absent indices end the probe
+PICTURE_SIDE = 320  # longest side of a camera's small picture
+PICTURE_QUALITY = 80
+STREAM_PICTURE_S = 30.0  # a stream is opened for a new picture at most this often
+VIDEO_PICTURE_AT_S = 1.0  # a video's picture: the frame this far in (black first frames)
 
 
 class CameraSetupError(ValueError):
@@ -114,20 +125,54 @@ class Discovery(BaseModel):
     providers: list[ProviderReport]
 
 
-Probe = Callable[[int], tuple[bool, int, int] | None]
+@dataclass(frozen=True, slots=True)
+class Probed:
+    """A USB index that opened; frame is None when it gave no picture (another program
+    holds it)."""
+    frame: np.ndarray | None
 
 
-def probe_usb(index: int) -> tuple[bool, int, int] | None:
-    """None: no camera at this index. (False, 0, 0): it opens but gives no picture (another
-    program holds it). (True, w, h): it works."""
+@dataclass(frozen=True, slots=True)
+class Picture:
+    jpeg: bytes
+    taken_at: float  # wall time
+
+
+Probe = Callable[[int], Probed | None]
+
+
+def probe_usb(index: int) -> Probed | None:
+    """None: no camera at this index."""
     cap = cv2.VideoCapture(index)
     try:
         if not cap.isOpened():
             return None
         ok, frame = cap.read()
-        if not ok or frame is None:
-            return False, 0, 0
-        return True, int(frame.shape[1]), int(frame.shape[0])
+        return Probed(frame if ok and frame is not None else None)
+    finally:
+        cap.release()
+
+
+def small_picture(frame: np.ndarray) -> Picture | None:
+    h, w = frame.shape[:2]
+    scale = PICTURE_SIDE / max(h, w)
+    if scale < 1:
+        frame = cv2.resize(frame, (max(1, round(w * scale)), max(1, round(h * scale))),
+                           interpolation=cv2.INTER_AREA)
+    ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, PICTURE_QUALITY])
+    return Picture(data.tobytes(), time.time()) if ok else None
+
+
+def _grab(target: str | int, *params: int, at_s: float = 0.0) -> np.ndarray | None:
+    cap = (cv2.VideoCapture(target, cv2.CAP_FFMPEG, list(params)) if params
+           else cv2.VideoCapture(target))
+    try:
+        if not cap.isOpened():
+            return None
+        if at_s:
+            cap.set(cv2.CAP_PROP_POS_MSEC, at_s * 1000)
+        ok, frame = cap.read()
+        return frame if ok and frame is not None else None
     finally:
         cap.release()
 
@@ -142,6 +187,8 @@ class CameraStore:
         self._lock = threading.Lock()
         self._scan_lock = threading.Lock()  # one probe at a time: two would fight over a device
         self._last: Discovery | None = None
+        self._pictures: dict[str, Picture] = {}  # source -> its small picture
+        self._pictures_lock = threading.Lock()
 
     def get(self) -> CameraSetup:
         try:
@@ -203,7 +250,7 @@ class CameraStore:
                 setup = CameraSetup()
             owner = {c.source: c.id for c in setup.cameras}
             found: list[Found] = []
-            reports = [self._usb(found, in_use), self._videos(found, videos)]
+            reports = [self._usb(found, in_use), self._videos(found, videos, in_use)]
             for f in found:
                 f.camera = owner.get(f.source)
             self._last = Discovery(scanned_at=datetime.now(UTC).isoformat(), found=found,
@@ -221,15 +268,19 @@ class CameraStore:
                     count, misses = count + 1, 0
                     continue
                 result = self._probe(index)
+                self._forget(source)
                 if result is None:
                     misses += 1
                     if misses >= USB_MISSES_TO_STOP:
                         break
                     continue
-                works, w, h = result
+                frame = result.frame
                 found.append(Found(source=source, kind="usb", label=f"USB camera {index}",
-                                   state="free" if works else "busy",
-                                   width=w or None, height=h or None))
+                                   state="busy" if frame is None else "free",
+                                   width=None if frame is None else int(frame.shape[1]),
+                                   height=None if frame is None else int(frame.shape[0])))
+                if frame is not None:
+                    self._keep(source, small_picture(frame))
                 count, misses = count + 1, 0
         except Exception as exc:  # a driver error must not hide the other providers
             return ProviderReport(name="USB", status="error", count=count,
@@ -237,14 +288,51 @@ class CameraStore:
         return ProviderReport(name="USB", status="ok", count=count, duration_ms=_ms(start))
 
     @staticmethod
-    def _videos(found: list[Found], videos: Iterable[tuple[str, str]]) -> ProviderReport:
+    def _videos(found: list[Found], videos: Iterable[tuple[str, str]],
+                in_use: set[str]) -> ProviderReport:
         start, count = time.monotonic(), 0
         for video_id, filename in videos:
-            found.append(Found(source=f"video:{video_id}", kind="video", label=filename,
-                               state="free"))
+            source = f"video:{video_id}"
+            found.append(Found(source=source, kind="video", label=filename,
+                               state="in_use" if source in in_use else "free"))
             count += 1
         return ProviderReport(name="Library videos", status="ok", count=count,
                               duration_ms=_ms(start))
+
+
+    # --- small pictures ---------------------------------------------------------------
+
+    def _keep(self, source: str, picture: Picture | None) -> None:
+        if picture is not None:
+            with self._pictures_lock:
+                self._pictures[source] = picture
+
+    def _forget(self, source: str) -> None:
+        with self._pictures_lock:
+            self._pictures.pop(source, None)
+
+    def picture(self, source: str, video_path: Callable[[str], Path]) -> Picture | None:
+        """The camera's small picture: USB from the last scan (None before one), a video's
+        from its file, a stream's grabbed now unless one is younger than STREAM_PICTURE_S."""
+        with self._pictures_lock:
+            kept = self._pictures.get(source)
+        if source.isdigit() or (kept and source.startswith("video:")):
+            return kept
+        if kept and time.time() - kept.taken_at < STREAM_PICTURE_S:
+            return kept
+        if source.startswith("video:"):
+            try:
+                path = video_path(source.removeprefix("video:"))
+            except LookupError:  # the video was deleted
+                return None
+            frame = _grab(str(path), at_s=VIDEO_PICTURE_AT_S)
+        else:
+            with self._scan_lock:  # never two opens of one device at once
+                frame = _grab(source, cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, OPEN_TIMEOUT_MS,
+                              cv2.CAP_PROP_READ_TIMEOUT_MSEC, READ_TIMEOUT_MS)
+        picture = small_picture(frame) if frame is not None else None
+        self._keep(source, picture)
+        return picture if picture is not None else kept
 
 
 def _ms(start: float) -> int:

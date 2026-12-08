@@ -411,6 +411,12 @@ export const api = {
   putStation: async ({ id, ...body }: SetupStation) => (await request<CameraSetup>("PUT", `/camera-setup/stations/${enc(id)}`, body)).data,
   deleteStation: async (id: string) => (await request<CameraSetup>("DELETE", `/camera-setup/stations/${enc(id)}`)).data,
 
+  /** A camera's small picture: live (Live uses it), scan (USB, at the last scan), video or stream. */
+  cameraPicture: async (source: string, signal?: AbortSignal) => {
+    const res = await fetch(`${BASE}/camera-setup/picture?source=${enc(source)}`, { signal, cache: "no-store" });
+    if (!res.ok) throw new ApiError(res.status, res.status === 404 ? "No picture" : `HTTP ${res.status}`);
+    return { blob: await res.blob(), kind: res.headers.get("X-Picture") ?? "", at: Number(res.headers.get("X-Picture-At") ?? 0) };
+  },
   live: (signal?: AbortSignal) => get<LiveStatus>("/live", signal),
   setLiveConfig: async (config: LiveConfig) => (await request<LiveStatus>("PUT", "/live/config", config)).data,
   liveStart: async () => (await request<LiveStatus>("POST", "/live/start")).data,

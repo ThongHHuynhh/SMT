@@ -1,6 +1,6 @@
 // Cameras of this PC (Devices) and the stations they belong to (Stations).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, type CameraSetup, type SetupCamera } from "../api";
+import { api, ApiError, errorText, type CameraSetup, type SetupCamera } from "../api";
 import { PageBar } from "../components/subtabs";
 import { Button, Empty, fmtDate, StatusLine, useConfirm, type Tone } from "../components/ui";
 import { deviceRows, STATE_LABEL, suggestId, type DeviceRow } from "../lib/cameraRows";
@@ -51,6 +51,42 @@ function StateCell({ row }: { row: DeviceRow }) {
   return <span className={TONE_CLASS[s.tone]} title={s.tip}>{s.text}</span>;
 }
 
+const REFRESH_MS: Record<string, number | null> = { live: 1000, stream: 30_000, scan: null, video: null };
+const KIND_TIP: Record<string, string> = { live: "Live picture", scan: "Picture from the last scan", video: "Picture from the video", stream: "Picture from the stream" };
+
+/** A camera's raw picture in a fixed 96x54 box: live while Live uses it, otherwise the last
+ * scan's (USB), the video's or the stream's. `version` changes when a new scan may have one. */
+function CameraThumb({ source, version }: { source: string; version: string }) {
+  const [shot, setShot] = useState<{ url: string; tip: string } | null>(null);
+  const [missing, setMissing] = useState("");
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ctl = new AbortController();
+    const load = async () => {
+      try {
+        const p = await api.cameraPicture(source, ctl.signal);
+        const url = URL.createObjectURL(p.blob);
+        setShot({ url, tip: `${KIND_TIP[p.kind] ?? "Picture"} · ${new Date(p.at * 1000).toLocaleTimeString()}` });
+        setMissing("");
+        const every = REFRESH_MS[p.kind];
+        if (every && !document.hidden) timer = setTimeout(() => void load(), every);
+      } catch (e) {
+        if (ctl.signal.aborted) return;
+        setShot(null);
+        setMissing(e instanceof ApiError && e.status === 404 ? e.message : errorText(e));
+      }
+    };
+    void load();
+    return () => { ctl.abort(); clearTimeout(timer); };
+  }, [source, version]);
+  useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]); // the previous picture, once replaced
+  return (
+    <div className="flex h-[54px] w-24 items-center justify-center overflow-hidden rounded-md border border-line bg-black/80 text-[10px] text-muted" title={shot?.tip ?? missing} data-testid={`thumb-${source}`}>
+      {shot ? <img src={shot.url} alt="" className="h-full w-full object-contain" /> : "—"}
+    </div>
+  );
+}
+
 function NameInput({ value, onCommit, label }: { value: string; onCommit: (v: string) => void; label: string }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
@@ -89,7 +125,8 @@ export function DevicesPage() {
   const scanTip = scanInfo?.providers.map((p) => `${p.name}: ${p.status === "ok" ? `${p.count} found` : p.message} · ${p.duration_ms} ms`).join("\n") ?? "";
 
   const row = (r: DeviceRow) => (
-    <tr key={r.source} className="h-9 border-b border-line" data-testid={`device-${r.camera?.id ?? r.source}`}>
+    <tr key={r.source} className="h-16 border-b border-line" data-testid={`device-${r.camera?.id ?? r.source}`}>
+      <td className="px-2"><CameraThumb source={r.source} version={`${scanInfo?.scanned_at ?? ""}|${r.state}`} /></td>
       <td className="truncate px-2 font-medium" title={r.camera?.id ?? "Not set up"}>{r.camera?.id ?? <span className="text-muted">—</span>}</td>
       <td className="px-2">{r.camera ? <NameInput value={r.camera.name} label={`${r.camera.id} name`} onCommit={(name) => void save({ ...r.camera!, name })} /> : <span className="truncate text-muted">{r.label}</span>}</td>
       <td className="truncate px-2 font-mono text-xs" title={r.source}>{r.source}</td>
@@ -133,21 +170,23 @@ export function DevicesPage() {
         <table className="w-full table-fixed text-sm">
           <thead className="sticky top-0 z-10 bg-panel text-left text-xs text-muted">
             <tr className="h-8 border-b border-line">
+              <th className="w-28 px-2" title="Raw picture: live while Live uses the camera, otherwise from the last scan">Picture</th>
               <th className="w-40 px-2" title="Name a station and workflow use">Camera</th>
               <th className="w-56 px-2">Name</th>
               <th className="px-2">Source</th>
-              <th className="w-28 px-2" title="Picture size at the last scan">Picture</th>
+              <th className="w-28 px-2" title="Picture size at the last scan">Size</th>
               <th className="w-24 px-2">State</th>
               <th className="w-48 px-2">Station</th>
               <th className="w-28 px-2" />
             </tr>
           </thead>
           <tbody>
-            {setup === null && <tr className="h-9"><td colSpan={7} className="px-2 text-muted">Loading…</td></tr>}
-            {setup && shown.length === 0 && !stream && <tr className="h-9"><td colSpan={7} className="px-2 text-muted">No cameras · Scan or Add stream</td></tr>}
+            {setup === null && <tr className="h-9"><td colSpan={8} className="px-2 text-muted">Loading…</td></tr>}
+            {setup && shown.length === 0 && !stream && <tr className="h-9"><td colSpan={8} className="px-2 text-muted">No cameras · Scan or Add stream</td></tr>}
             {shown.map(row)}
             {stream && (
               <tr className="h-10 border-b border-line" data-testid="add-stream">
+                <td />
                 <td className="px-2"><input autoFocus className="field h-7 w-full" placeholder="name" aria-label="Stream camera name" value={stream.id} onChange={(e) => setStream({ ...stream, id: e.target.value })} /></td>
                 <td colSpan={3} className="px-2"><input className="field h-7 w-full font-mono text-xs" placeholder="rtsp://…" aria-label="Stream address" value={stream.url}
                   onChange={(e) => setStream({ ...stream, url: e.target.value })} onKeyDown={(e) => e.key === "Enter" && void addStream()} /></td>
@@ -157,7 +196,7 @@ export function DevicesPage() {
             )}
             {videos.length > 0 && (
               <tr className="h-8 border-b border-line">
-                <td colSpan={7} className="px-2">
+                <td colSpan={8} className="px-2">
                   <button type="button" className="flex items-center gap-1 text-xs text-muted hover:text-fg" aria-expanded={showVideos} onClick={() => setShowVideos(!showVideos)}
                     title="Library videos can stand in for a camera">
                     {showVideos ? "▾" : "▸"} Library videos ({videos.length})

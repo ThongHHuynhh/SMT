@@ -1,16 +1,22 @@
+import cv2
+import numpy as np
 from fastapi.testclient import TestClient
 
 from app.core.settings import Role, Settings
 from app.main import create_app
-from app.runtime.cameras import Camera, CameraStore, live_sources
+from app.runtime.cameras import Camera, CameraStore, Probed, live_sources
 
 
-def fake_probe(present: dict[int, tuple[bool, int, int]]):
+def frame(w: int, h: int) -> np.ndarray:
+    return np.full((h, w, 3), 128, np.uint8)
+
+
+def fake_probe(present: dict[int, np.ndarray | None]):
     calls: list[int] = []
 
     def probe(index: int):
         calls.append(index)
-        return present.get(index)
+        return Probed(present[index]) if index in present else None
     return probe, calls
 
 
@@ -63,13 +69,14 @@ def test_a_cloud_server_has_no_camera_setup(tmp_path):
 
 
 def test_scan_probes_usb_until_two_misses_and_never_opens_a_camera_live_uses(tmp_path):
-    probe, calls = fake_probe({0: (True, 1280, 720), 2: (False, 0, 0)})
+    probe, calls = fake_probe({0: frame(1280, 720), 2: None})
     store = CameraStore(tmp_path, probe=probe)
-    found = store.scan([("v1", "line.mp4")], in_use={"1"})
+    found = store.scan([("v1", "line.mp4"), ("v2", "b.mp4")], in_use={"1", "video:v2"})
     assert calls == [0, 2, 3, 4]  # 1 is Live's; 3 and 4 are absent
     assert [(f.source, f.state, f.width) for f in found.found] == [
-        ("0", "free", 1280), ("1", "in_use", None), ("2", "busy", None), ("video:v1", "free", None)]
-    assert [(p.name, p.count) for p in found.providers] == [("USB", 3), ("Library videos", 1)]
+        ("0", "free", 1280), ("1", "in_use", None), ("2", "busy", None), ("video:v1", "free", None),
+        ("video:v2", "in_use", None)]
+    assert [(p.name, p.count) for p in found.providers] == [("USB", 3), ("Library videos", 2)]
     assert store.last_scan() == found
 
 
@@ -82,7 +89,7 @@ def test_a_probe_error_is_reported_and_videos_are_still_listed(tmp_path):
 
 
 def test_scan_marks_sources_already_set_up(tmp_path):
-    probe, _ = fake_probe({0: (True, 640, 480)})
+    probe, _ = fake_probe({0: frame(640, 480)})
     store = CameraStore(tmp_path, probe=probe)
     store.put_camera(Camera(id="webcam", source="0"))
     assert store.scan([], in_use=set()).found[0].camera == "webcam"
@@ -95,3 +102,41 @@ def test_live_sources_are_its_cameras_or_its_one_source_while_running():
     two = [{"source": "2"}, {"source": "video:x"}]
     assert live_sources(status(True, source="0", cameras=two)) == {"2", "video:x"}
     assert live_sources(status(False, source="0")) == set()
+
+
+def test_a_usb_camera_picture_comes_from_its_last_scan_only(tmp_path):
+    probe, calls = fake_probe({0: frame(1280, 720), 1: None})
+    store = CameraStore(tmp_path, probe=probe)
+    no_video = lambda video_id: tmp_path / "none.mp4"  # noqa: E731
+    assert store.picture("0", no_video) is None  # before a scan: nothing, and no open
+    assert calls == []
+    store.scan([], in_use=set())
+    shot = store.picture("0", no_video)
+    picture = cv2.imdecode(np.frombuffer(shot.jpeg, np.uint8), cv2.IMREAD_COLOR)
+    assert picture.shape[:2] == (180, 320)  # longest side 320
+    assert store.picture("1", no_video) is None  # busy: no picture
+    probed = len(calls)
+    store.picture("0", no_video)
+    assert len(calls) == probed  # asking again never opens the camera
+
+
+def test_a_video_picture_is_read_from_its_file(tmp_path, test_video):
+    store = CameraStore(tmp_path, probe=lambda i: None)
+    shot = store.picture("video:abc", lambda video_id: test_video)
+    assert shot is not None and shot.jpeg.startswith(bytes([0xFF, 0xD8]))  # JPEG
+    def gone(video_id: str):
+        raise LookupError(video_id)
+    assert CameraStore(tmp_path, probe=lambda i: None).picture("video:x", gone) is None
+
+
+def test_the_picture_route_says_where_the_picture_came_from(tmp_path):
+    with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
+        probe, _ = fake_probe({0: frame(640, 480)})
+        client.app.state.cameras = CameraStore(tmp_path / "cameras", probe=probe)
+        assert client.get("/v1/camera-setup/picture", params={"source": "0"}).status_code == 404
+        client.post("/v1/camera-setup/scan")
+        r = client.get("/v1/camera-setup/picture", params={"source": "0"})
+        assert r.status_code == 200 and r.headers["X-Picture"] == "scan"
+        assert r.headers["content-type"] == "image/jpeg"
+        missing = client.get("/v1/camera-setup/picture", params={"source": "video:nope"})
+        assert missing.status_code == 404
