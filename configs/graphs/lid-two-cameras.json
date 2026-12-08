@@ -1,0 +1,318 @@
+{
+  "schema_version": 1,
+  "name": "Lid check, two cameras: cross-checked state and closing event",
+  "nodes": [
+    {
+      "id": "window-cam0",
+      "type": "input.window",
+      "params": {
+        "camera_id": "cam0",
+        "seconds": 2.0
+      },
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "evidence-cam0",
+      "type": "select.evidence_window",
+      "params": {
+        "monitor_id": "lid",
+        "trigger": "interval",
+        "every_s": 2.0,
+        "entity": "fixed",
+        "entity_id": "item",
+        "x": 0.25,
+        "y": 0.2,
+        "width": 0.5,
+        "height": 0.6
+      },
+      "position": {
+        "x": 240,
+        "y": 0
+      }
+    },
+    {
+      "id": "observe-cam0",
+      "type": "inference.observe",
+      "params": {
+        "predicate": "lid_closed",
+        "question": "Is the lid of the item closed?",
+        "answer_type": "yes_no"
+      },
+      "position": {
+        "x": 480,
+        "y": 0
+      }
+    },
+    {
+      "id": "validate-cam0",
+      "type": "logic.validate_observations",
+      "params": {},
+      "position": {
+        "x": 720,
+        "y": 0
+      }
+    },
+    {
+      "id": "window-cam1",
+      "type": "input.window",
+      "params": {
+        "camera_id": "cam1",
+        "seconds": 2.0
+      },
+      "position": {
+        "x": 0,
+        "y": 160
+      }
+    },
+    {
+      "id": "evidence-cam1",
+      "type": "select.evidence_window",
+      "params": {
+        "monitor_id": "lid",
+        "trigger": "interval",
+        "every_s": 2.0,
+        "entity": "fixed",
+        "entity_id": "item",
+        "x": 0.25,
+        "y": 0.2,
+        "width": 0.5,
+        "height": 0.6
+      },
+      "position": {
+        "x": 240,
+        "y": 160
+      }
+    },
+    {
+      "id": "observe-cam1",
+      "type": "inference.observe",
+      "params": {
+        "predicate": "lid_closed",
+        "question": "Is the lid of the item closed?",
+        "answer_type": "yes_no"
+      },
+      "position": {
+        "x": 480,
+        "y": 160
+      }
+    },
+    {
+      "id": "validate-cam1",
+      "type": "logic.validate_observations",
+      "params": {},
+      "position": {
+        "x": 720,
+        "y": 160
+      }
+    },
+    {
+      "id": "merge",
+      "type": "logic.merge_observations",
+      "params": {},
+      "position": {
+        "x": 960,
+        "y": 80
+      }
+    },
+    {
+      "id": "same-item",
+      "type": "logic.associate_entity",
+      "params": {
+        "mappings": [
+          {
+            "camera_id": "cam0",
+            "local": "item",
+            "entity_id": "item"
+          },
+          {
+            "camera_id": "cam1",
+            "local": "item",
+            "entity_id": "item"
+          }
+        ]
+      },
+      "position": {
+        "x": 1200,
+        "y": 80
+      }
+    },
+    {
+      "id": "cross-check",
+      "type": "logic.fuse_evidence",
+      "params": {
+        "policy": "all_required_agree",
+        "cameras": [
+          "cam0",
+          "cam1"
+        ],
+        "align_s": 1.0,
+        "max_wait_s": 4.0
+      },
+      "position": {
+        "x": 1440,
+        "y": 80
+      }
+    },
+    {
+      "id": "confirm",
+      "type": "logic.stabilize_state",
+      "params": {
+        "n": 2,
+        "m": 3,
+        "change_n": 2,
+        "change_m": 3,
+        "max_gap_s": 10,
+        "expire_s": 30
+      },
+      "position": {
+        "x": 1680,
+        "y": 80
+      }
+    },
+    {
+      "id": "lid-events",
+      "type": "logic.state_events",
+      "params": {
+        "name": "lid"
+      },
+      "position": {
+        "x": 1920,
+        "y": 80
+      }
+    },
+    {
+      "id": "manager",
+      "type": "result.event_manager",
+      "params": {
+        "rules": [
+          {
+            "name": "lid-closed",
+            "when": {
+              "categories": [
+                "state_changed"
+              ],
+              "action": "lid"
+            },
+            "level": "info"
+          },
+          {
+            "name": "lid-established",
+            "when": {
+              "categories": [
+                "state_established"
+              ],
+              "action": "lid"
+            },
+            "level": "info"
+          },
+          {
+            "name": "lid-unknown",
+            "when": {
+              "categories": [
+                "state_unknown"
+              ],
+              "action": "lid"
+            },
+            "level": "warn",
+            "message": "{action}: state unknown (no confirmed answer)",
+            "cooldown_s": 60
+          },
+          {
+            "name": "lid-conflict",
+            "when": {
+              "categories": [
+                "fusion_conflict"
+              ],
+              "action": "lid"
+            },
+            "level": "warn",
+            "message": "{action}: the cameras disagree",
+            "cooldown_s": 60
+          }
+        ]
+      },
+      "position": {
+        "x": 1920,
+        "y": 240
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "window-cam0",
+      "source_port": "clip",
+      "target": "evidence-cam0",
+      "target_port": "clip"
+    },
+    {
+      "source": "evidence-cam0",
+      "source_port": "evidence",
+      "target": "observe-cam0",
+      "target_port": "evidence"
+    },
+    {
+      "source": "observe-cam0",
+      "source_port": "predictions",
+      "target": "validate-cam0",
+      "target_port": "predictions"
+    },
+    {
+      "source": "window-cam1",
+      "source_port": "clip",
+      "target": "evidence-cam1",
+      "target_port": "clip"
+    },
+    {
+      "source": "evidence-cam1",
+      "source_port": "evidence",
+      "target": "observe-cam1",
+      "target_port": "evidence"
+    },
+    {
+      "source": "observe-cam1",
+      "source_port": "predictions",
+      "target": "validate-cam1",
+      "target_port": "predictions"
+    },
+    {
+      "source": "validate-cam0",
+      "source_port": "observations",
+      "target": "merge",
+      "target_port": "a"
+    },
+    {
+      "source": "validate-cam1",
+      "source_port": "observations",
+      "target": "merge",
+      "target_port": "b"
+    },
+    {
+      "source": "merge",
+      "source_port": "observations",
+      "target": "same-item",
+      "target_port": "observations"
+    },
+    {
+      "source": "same-item",
+      "source_port": "observations",
+      "target": "cross-check",
+      "target_port": "observations"
+    },
+    {
+      "source": "cross-check",
+      "source_port": "observations",
+      "target": "confirm",
+      "target_port": "observations"
+    },
+    {
+      "source": "confirm",
+      "source_port": "states",
+      "target": "lid-events",
+      "target_port": "states"
+    }
+  ],
+  "ui": {}
+}

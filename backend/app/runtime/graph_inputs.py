@@ -24,3 +24,10 @@ def window_seconds(compiled: CompiledGraph, default: float = 2.0) -> float:
     seconds = [float(node.params.seconds) for node in compiled.nodes
                if node.spec.type == WINDOW_NODE and hasattr(node.params, "seconds")]
     return max(seconds) if seconds else default
+
+
+def window_cameras(compiled: CompiledGraph) -> list[str]:
+    """Every camera the graph's window nodes read, in graph order (``cam0`` when none)."""
+    cameras = [str(node.params.camera_id) for node in compiled.nodes
+               if node.spec.type == WINDOW_NODE and hasattr(node.params, "camera_id")]
+    return list(dict.fromkeys(cameras)) or ["cam0"]

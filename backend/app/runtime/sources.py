@@ -135,9 +135,13 @@ class CameraSource:
     """
 
     def __init__(self, source: str, *, camera_id: str = "cam0", max_side: int | None = None,
-                 max_backoff_s: float = 10.0) -> None:
+                 max_backoff_s: float = 10.0, session_prefix: str = "") -> None:
         self.source = source.strip()
         self.camera_id = camera_id
+        # Frames carry a source session that changes on every (re)connect, so nothing taken
+        # before a reconnect is mixed with frames after it.
+        self.session_prefix = session_prefix
+        self._connects = 0
         self._max_side = max_side
         self._max_backoff_s = max_backoff_s
         self._cap: cv2.VideoCapture | None = None
@@ -157,6 +161,11 @@ class CameraSource:
     @property
     def nominal_fps(self) -> float:
         return self._fps
+
+    @property
+    def session(self) -> str:
+        """Changes on every connect: ``<prefix><camera>#<connects>``."""
+        return f"{self.session_prefix}{self.camera_id}#{self._connects}"
 
     def open(self) -> None:
         """Arm the source. The camera itself opens on the first ``read``."""
@@ -192,7 +201,8 @@ class CameraSource:
                 self._pace_file()
             self._seq += 1
             self.status.frames += 1
-            return Frame(self.camera_id, self._seq, self._next_ts(), self._shaped(image))
+            return Frame(self.camera_id, self._seq, self._next_ts(), self._shaped(image),
+                         self.session)
         return None
 
     def close(self) -> None:
@@ -233,6 +243,7 @@ class CameraSource:
             return False
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         self._cap, self._fps = cap, fps if math.isfinite(fps) and fps > 0 else 30.0
+        self._connects += 1
         self._file_clock = None
         if not self.status.connected:
             first = self.status.connected is None

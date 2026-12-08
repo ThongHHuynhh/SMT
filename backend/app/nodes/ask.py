@@ -343,7 +343,8 @@ def _failed(ctx: NodeContext, inputs: dict, params: AskImageParams, reason: str)
       params=AskImageParams, inputs=(Port("crops", PortType.CROPS),),
       outputs=(Port("answers", PortType.ANSWERS,
                     description="The model's answer per picture, or why there is none."),),
-      asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0, on_failure=_failed))
+      asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0, on_failure=_failed),
+      warmup=lambda params: default_catalog.get("ask_image", params.model).build(params))
 def ask_image(ctx: NodeContext, inputs: dict, params: AskImageParams) -> dict:
     """Asks the chosen vision model the question about each picture, in the background.
 

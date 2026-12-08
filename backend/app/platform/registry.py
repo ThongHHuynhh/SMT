@@ -136,6 +136,9 @@ class NodeSpec:
     # What the node shows on the Live page now, from its state: ``view(state, params)``
     # returns JSON (e.g. a procedure's current step). Called after a tick, never during one.
     view: Callable[[Any, BaseModel], Any] | None = None
+    # Loads what the node needs (a model) before the first tick, when the runtime asks for
+    # warm-up; ``warmup(params)`` may take long and raises when the model is unavailable.
+    warmup: Callable[[Any], None] | None = None
 
     def input(self, name: str) -> Port | None:
         return next((port for port in self.inputs if port.name == name), None)
@@ -158,6 +161,7 @@ class NodeSpec:
             "every_tick": self.every_tick,
             "async": self.asynchronous.to_dict() if self.asynchronous else None,
             "all_events": self.all_events,
+            "warmup": self.warmup is not None,
         }
 
 
@@ -203,7 +207,8 @@ class Registry:
              description: str = "", every_tick: bool = False,
              asynchronous: AsyncPolicy | None = None,
              all_events: bool = False,
-             view: Callable[[Any, BaseModel], Any] | None = None) -> Callable[[Handler], Handler]:
+             view: Callable[[Any, BaseModel], Any] | None = None,
+             warmup: Callable[[Any], None] | None = None) -> Callable[[Handler], Handler]:
         """Decorator that registers ``handler`` as node type ``node_type``.
 
         ``state`` is a factory ``(params) -> state`` for nodes that remember
@@ -222,7 +227,7 @@ class Registry:
                 inputs=inputs, outputs=outputs, params=params, handler=handler,
                 side_effect=side_effect, state_factory=state, deprecated=deprecated,
                 every_tick=every_tick, asynchronous=asynchronous, all_events=all_events,
-                view=view,
+                view=view, warmup=warmup,
             ))
             return handler
 

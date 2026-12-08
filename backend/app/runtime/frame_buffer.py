@@ -34,7 +34,8 @@ class FrameBuffer:
             if self._frames and frame.ts <= self._frames[-1].ts:
                 raise ValueError(f"frame ts {frame.ts} is not after {self._frames[-1].ts}")
             if frame.image.base is not None:  # a view: the caller could still write through it
-                frame = Frame(frame.camera_id, frame.seq, frame.ts, frame.image.copy())
+                frame = Frame(frame.camera_id, frame.seq, frame.ts, frame.image.copy(),
+                              frame.session)
             frame.image.flags.writeable = False
             self._frames.append(frame)
             self.frames_in += 1
@@ -63,13 +64,16 @@ class FrameBuffer:
         """Frames with ``end_ts - seconds < ts <= end_ts``, optionally thinned to ``sample_fps``.
 
         ``end_ts`` defaults to the newest frame. Returns None when no frame falls
-        in the window. Only frames already received are used.
+        in the window. Only frames already received are used. Frames of an older source
+        session than the newest frame in the window (before a reconnect) are left out.
         """
         with self._lock:
             if not self._frames:
                 return None
             end = self._frames[-1].ts if end_ts is None else end_ts
             selected = [f for f in self._frames if end - seconds < f.ts <= end]
+        if selected and selected[0].session != selected[-1].session:
+            selected = [f for f in selected if f.session == selected[-1].session]
         if sample_fps is not None:
             selected = _thin(selected, 1.0 / sample_fps)
         if not selected:
@@ -78,6 +82,7 @@ class FrameBuffer:
             camera_id=self.camera_id,
             frames=np.stack([f.image for f in selected]),
             timestamps=np.array([f.ts for f in selected], dtype=np.float64),
+            session=selected[-1].session,
         )
 
 

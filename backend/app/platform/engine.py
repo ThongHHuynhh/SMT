@@ -114,6 +114,10 @@ class Engine:
     def pending_jobs(self) -> int:
         return self._async.pending()
 
+    def async_stats(self) -> dict[str, dict[str, Any]]:
+        """Queue length, oldest age, counts and run / wait times per async node."""
+        return self._async.stats()
+
     def tick(self, tick_ts: float) -> TickResult:
         with self._lock:
             return self._tick(tick_ts)

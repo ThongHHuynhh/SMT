@@ -347,7 +347,8 @@ def _observe_failed(ctx: NodeContext, inputs: dict, params: ObserveParams, reaso
       params=ObserveParams, inputs=(Port("evidence", PortType.EVIDENCE),),
       outputs=(Port("predictions", PortType.PREDICTIONS, description=(
           "The model's raw answer per piece of evidence, or why there is none.")),),
-      asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0, on_failure=_observe_failed))
+      asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0, on_failure=_observe_failed),
+      warmup=lambda params: default_catalog.get("ask_image", params.model).build(params))
 def observe(ctx: NodeContext, inputs: dict, params: ObserveParams) -> dict:
     """Asks the chosen vision model one focused question per piece of evidence.
 

@@ -28,6 +28,7 @@ from app.platform.context import NodeContext, NodeSkip
 from app.platform.registry import AsyncPolicy
 
 MAX_STUCK_JOBS = 2
+LATENCY_SAMPLES = 200  # recent job run times kept per node for the status
 
 Run = Callable[["Job"], dict[str, Any]]
 Report = Callable[["Job", str], dict[str, Any] | None]
@@ -55,6 +56,27 @@ class Job:
     reason: str = ""  # why it was refused
     reported: bool = False  # refused at admission: its problem is already in a tick status
     discarded: bool = False  # abandoned, reset or closed: a late result is thrown away
+    queued: float = 0.0  # monotonic, when the tick handed it over
+
+
+@dataclass(slots=True)
+class NodeStats:
+    """Counters per async node since the engine started (written by the tick thread)."""
+
+    submitted: int = 0
+    completed: int = 0
+    rejected: int = 0  # refused at admission (queue full, stuck calls)
+    timeouts: int = 0
+    failed: int = 0
+    run_s: deque[float] = field(default_factory=lambda: deque(maxlen=LATENCY_SAMPLES))
+    wait_s: deque[float] = field(default_factory=lambda: deque(maxlen=LATENCY_SAMPLES))
+
+
+def _quantile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return round(ordered[min(len(ordered) - 1, int(q * len(ordered)))], 3)
 
 
 @dataclass(slots=True)
@@ -117,6 +139,32 @@ class AsyncJobs:
         self._worker: _Worker | None = None
         self._abandoned: list[Job] = []  # timed out, still running on a retired worker
         self._jobs: dict[str, deque[Job]] = {}
+        self._stats: dict[str, NodeStats] = {}
+
+    def stats(self) -> dict[str, dict[str, Any]]:
+        """Per async node: queue length and oldest age, counts, run and wait times."""
+        now = time.monotonic()
+        with self._cond:
+            ages = {node: [now - j.queued for j in queue
+                           if j.state in (JobState.WAITING, JobState.RUNNING)]
+                    for node, queue in self._jobs.items()}
+        out: dict[str, dict[str, Any]] = {}
+        for node, s in list(self._stats.items()):
+            run, wait = list(s.run_s.copy()), list(s.wait_s.copy())  # copy is atomic
+            waiting = ages.get(node, [])
+            out[node] = {"pending": len(waiting),
+                         "oldest_age_s": round(max(waiting), 3) if waiting else None,
+                         "submitted": s.submitted, "completed": s.completed,
+                         "rejected": s.rejected, "timeouts": s.timeouts, "failed": s.failed,
+                         "run_s_p50": _quantile(run, 0.5), "run_s_p95": _quantile(run, 0.95),
+                         "wait_s_p50": _quantile(wait, 0.5), "wait_s_p95": _quantile(wait, 0.95)}
+        return out
+
+    def _node_stats(self, node_id: str) -> NodeStats:
+        stats = self._stats.get(node_id)
+        if stats is None:
+            stats = self._stats[node_id] = NodeStats()
+        return stats
 
     @property
     def closed(self) -> bool:
@@ -250,7 +298,8 @@ class AsyncJobs:
             self._settle(kind, job, step, fail)
         if inputs is not None:
             step.submitted = True
-            job = Job(node_id, ctx, inputs, timeout_s)
+            job = Job(node_id, ctx, inputs, timeout_s, queued=time.monotonic())
+            self._node_stats(node_id).submitted += 1
             if self.inline:
                 self._run_inline(job, step, fail)
             else:
@@ -262,7 +311,11 @@ class AsyncJobs:
     def _settle(self, kind: str, job: Job, step: Step,
                 fail: Callable[[Job, str, Exception | None], None]) -> None:
         """Turn a taken job into outputs, a skip or a reported problem (lock not held)."""
+        stats = self._node_stats(job.node_id)
+        if job.started is not None:
+            stats.wait_s.append(max(0.0, job.started - job.queued))
         if kind == "timeout":
+            stats.timeouts += 1
             fail(job, f"timed out after {job.timeout_s:g} s", None)
         elif kind == JobState.REFUSED.value:
             if job.reported:
@@ -273,14 +326,18 @@ class AsyncJobs:
         else:
             assert job.started is not None and job.finished is not None
             error = job.error
+            stats.run_s.append(job.finished - job.started)
             if job.finished - job.started > job.timeout_s:
+                stats.timeouts += 1
                 fail(job, f"timed out after {job.timeout_s:g} s", None)
             elif isinstance(error, NodeSkip):
                 step.skips.append(str(error))
             elif error is not None:
+                stats.failed += 1
                 fail(job, f"failed: {type(error).__name__}: {error}", error)
             else:
                 assert job.outputs is not None
+                stats.completed += 1
                 step.outputs.append(job.outputs)
                 step.succeeded = True
         job.inputs = job.outputs = job.error = None  # release frames and tracebacks
@@ -293,6 +350,7 @@ class AsyncJobs:
                 queue.append(job)
                 self._submit([job])
                 return
+        self._node_stats(job.node_id).rejected += 1
         step.problems.append((reason, None))  # in this tick's status at once
         outputs = report(job, reason)
         job.inputs = None
@@ -317,6 +375,7 @@ class AsyncJobs:
         except Exception as exc:
             fail(job, f"failed: {type(exc).__name__}: {exc}", exc)
         else:
+            self._node_stats(job.node_id).completed += 1
             step.outputs.append(outputs)
             step.succeeded = True
         job.inputs = None

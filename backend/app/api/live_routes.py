@@ -24,8 +24,8 @@ def _live(request: Request) -> LiveManager:
     return live
 
 
-def _jpeg(live: LiveManager) -> bytes | None:
-    frame = live.latest_frame()
+def _jpeg(live: LiveManager, camera: str | None = None) -> bytes | None:
+    frame = live.latest_frame(camera)
     if frame is None:
         return None
     ok, data = cv2.imencode(".jpg", frame.image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
@@ -62,16 +62,19 @@ def ticks(request: Request, after: Annotated[int, Query(ge=0)] = 0,
     return {**page, "last_seq": page["ticks"][-1]["seq"] if page["ticks"] else after}
 
 
+Camera = Annotated[str | None, Query(max_length=64, description="Camera id (default: the first).")]
+
+
 @router.get("/frame.jpg")
-def frame(request: Request) -> Response:
-    data = _jpeg(_live(request))
+def frame(request: Request, camera: Camera = None) -> Response:
+    data = _jpeg(_live(request), camera)
     if data is None:
         raise HTTPException(404, detail="no frame yet")
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/stream")
-async def stream(request: Request) -> StreamingResponse:
+async def stream(request: Request, camera: Camera = None) -> StreamingResponse:
     """The camera as MJPEG (multipart JPEG), about STREAM_FPS frames a second, for other
     viewers. It ends when monitoring stops, and after STREAM_MAX_S (viewers reconnect).
     The Live page polls frame.jpg instead, so no page holds a response open (an open
@@ -82,7 +85,7 @@ async def stream(request: Request) -> StreamingResponse:
         loop = asyncio.get_running_loop()
         end = loop.time() + STREAM_MAX_S
         while live.running and loop.time() < end and not await request.is_disconnected():
-            data = await asyncio.to_thread(_jpeg, live)
+            data = await asyncio.to_thread(_jpeg, live, camera)
             if data is not None:
                 yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                        + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")

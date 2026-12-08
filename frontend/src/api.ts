@@ -279,7 +279,14 @@ async function request<T>(method: string, path: string, body?: unknown, init?: R
   return { status: res.status, data: data as T };
 }
 
-export type LiveConfig = { source: string; max_side: number | null; stride_s: number; autostart: boolean };
+export type LiveCamera = { id: string; source: string; max_side: number | null };
+export type LiveConfig = {
+  source: string; max_side: number | null; stride_s: number; autostart: boolean;
+  cameras?: LiveCamera[]; // several cameras of one station; empty: the single source above
+  warmup?: boolean; // load the graph's models at start
+};
+export type LiveCameraStatus = { id: string; connected: boolean; frames: number; reconnects: number; error: string | null; fps: number; last_frame_age_s?: number | null; session?: string | null };
+export type AsyncNodeStats = { pending: number; oldest_age_s: number | null; submitted: number; completed: number; rejected: number; timeouts: number; failed: number; run_s_p50: number | null; run_s_p95: number | null; wait_s_p50: number | null; wait_s_p95: number | null };
 export type LiveStatus = {
   running: boolean;
   want_running: boolean; // Start pressed (or autostart) and not stopped: retried when down
@@ -288,7 +295,10 @@ export type LiveStatus = {
   revision: number | null;
   started_at: number | null;
   error: string | null;
-  camera: { id: string; connected: boolean; frames: number; reconnects: number; error: string | null; fps: number } | null;
+  camera: LiveCameraStatus | null; // the first camera
+  cameras?: LiveCameraStatus[];
+  async?: Record<string, AsyncNodeStats>; // per async node (vision models)
+  models?: Record<string, string>; // warm-up: node id -> loading / ready / error
   stats: { frames: number; ticks: number; ticks_with_failures: number; ticks_dropped: number; tick_ms_p50: number | null; tick_ms_max: number | null; error: string | null } | null;
   last_seq: number;
   config: LiveConfig;
