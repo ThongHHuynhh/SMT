@@ -1,0 +1,83 @@
+{
+ "id": "raw-prompt-explore",
+ "title": "Raw prompt (explore)",
+ "monitor": "action",
+ "default_name": "explore",
+ "description": "Ask your own prompt every 2 s and keep the answers; nothing is counted.",
+ "details": "For trying questions before building a monitor. Answers are stored with the frames they are about (Store observations) and never become events. Switch to JSON mode with a schema and add Map observation to turn a field into a standard observation.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 6.0,
+    "sample_fps": null
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": false
+  },
+  {
+   "id": "windows",
+   "type": "select.continuous_window",
+   "params": {
+    "monitor_id": "{name}",
+    "window_s": 2.0,
+    "stride_s": 2.0,
+    "frames": 2,
+    "min_frames": 1,
+    "policy": "live"
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   }
+  },
+  {
+   "id": "ask",
+   "type": "inference.raw_prompt",
+   "params": {
+    "prompt": "Describe what the worker is doing in one sentence.",
+    "mode": "text",
+    "max_tokens": 64
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "store",
+   "type": "result.store_records",
+   "params": {},
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "windows",
+   "target_port": "clip"
+  },
+  {
+   "source": "windows",
+   "source_port": "evidence",
+   "target": "ask",
+   "target_port": "evidence"
+  },
+  {
+   "source": "ask",
+   "source_port": "raw_results",
+   "target": "store",
+   "target_port": "raw_results"
+  }
+ ],
+ "rules": []
+}

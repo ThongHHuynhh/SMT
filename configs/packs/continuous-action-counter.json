@@ -1,0 +1,179 @@
+{
+ "id": "continuous-action-counter",
+ "title": "Continuous action counter",
+ "monitor": "action",
+ "default_name": "release",
+ "description": "Count each confirmed release into the output area, no trigger needed.",
+ "details": "Every 2 s a 4 s window of the region (overlapping) goes to the vision model with the action definitions (Observe actions). Track actions joins the same release seen in several windows into one; Confirm actions counts it once when two distinct windows saw it completed, otherwise reports it uncertain. Coverage reports say how much footage was analysed. A release count is not a product count unless you checked that. Measure first: vi bench-continuous.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 6.0,
+    "sample_fps": null
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": false
+  },
+  {
+   "id": "windows",
+   "type": "select.continuous_window",
+   "params": {
+    "monitor_id": "{name}",
+    "entity_id": "{name}-area",
+    "window_s": 4.0,
+    "stride_s": 2.0,
+    "frames": 6,
+    "policy": "live",
+    "x": 0.5,
+    "y": 0.3,
+    "width": 0.5,
+    "height": 0.7
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   }
+  },
+  {
+   "id": "observe",
+   "type": "inference.observe_actions",
+   "params": {
+    "name": "{name}"
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "validate",
+   "type": "logic.validate_observations",
+   "params": {},
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "track",
+   "type": "logic.track_occurrences",
+   "params": {
+    "report_s": 60
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  },
+  {
+   "id": "confirm",
+   "type": "logic.finalize_occurrences",
+   "params": {
+    "confirm_n": 2,
+    "settle_s": 6
+   },
+   "position": {
+    "x": 1200,
+    "y": 0
+   }
+  },
+  {
+   "id": "store",
+   "type": "result.store_records",
+   "params": {},
+   "position": {
+    "x": 1200,
+    "y": 160
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "windows",
+   "target_port": "clip"
+  },
+  {
+   "source": "windows",
+   "source_port": "evidence",
+   "target": "observe",
+   "target_port": "evidence"
+  },
+  {
+   "source": "observe",
+   "source_port": "predictions",
+   "target": "validate",
+   "target_port": "predictions"
+  },
+  {
+   "source": "validate",
+   "source_port": "observations",
+   "target": "track",
+   "target_port": "observations"
+  },
+  {
+   "source": "windows",
+   "source_port": "events",
+   "target": "track",
+   "target_port": "events"
+  },
+  {
+   "source": "track",
+   "source_port": "occurrences",
+   "target": "confirm",
+   "target_port": "occurrences"
+  },
+  {
+   "source": "validate",
+   "source_port": "observations",
+   "target": "store",
+   "target_port": "observations"
+  },
+  {
+   "source": "confirm",
+   "source_port": "occurrences",
+   "target": "store",
+   "target_port": "occurrences"
+  }
+ ],
+ "rules": [
+  {
+   "name": "confirmed",
+   "when": {
+    "categories": [
+     "occurrence_confirmed"
+    ]
+   },
+   "level": "info"
+  },
+  {
+   "name": "uncertain",
+   "when": {
+    "categories": [
+     "occurrence_uncertain"
+    ]
+   },
+   "level": "warn",
+   "message": "{action}: seen but not confirmed",
+   "cooldown_s": 60
+  },
+  {
+   "name": "coverage",
+   "when": {
+    "categories": [
+     "coverage_report",
+     "coverage_gap"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  }
+ ]
+}

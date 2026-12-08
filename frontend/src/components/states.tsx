@@ -10,6 +10,11 @@ type StateRow = {
 };
 type StatesView = { kind: "states"; states: StateRow[] };
 type InspectionsView = { kind: "inspections"; open: { inspection_id: string; entity_id: string; deadline_ts: number }[]; late: number };
+type WindowsView = { kind: "windows"; made: number; sent: number; waiting: number; dropped: number; skipped_s: number };
+type ActionsView = { kind: "occurrences"; live: { occurrence_id: string; action: string; status: string; completed_windows: number; ambiguous: boolean }[]; fenced: number };
+
+const ofKind = <T,>(kind: string) => (v: unknown): v is T =>
+  typeof v === "object" && v !== null && (v as { kind?: unknown }).kind === kind;
 
 function word(v: unknown): string {
   if (v === true) return "yes";
@@ -29,7 +34,9 @@ function isInspections(v: unknown): v is InspectionsView {
 export function StatesPanel({ views }: { views: Record<string, unknown> }) {
   const states = Object.values(views).filter(isStates).flatMap((v) => v.states);
   const inspections = Object.values(views).filter(isInspections);
-  if (states.length === 0 && inspections.length === 0) return null;
+  const windows = Object.values(views).filter(ofKind<WindowsView>("windows"));
+  const actions = Object.values(views).filter(ofKind<ActionsView>("occurrences")).flatMap((v) => v.live);
+  if (states.length === 0 && inspections.length === 0 && windows.length === 0 && actions.length === 0) return null;
   return (
     <>
       <SectionTitle>States</SectionTitle>
@@ -46,6 +53,21 @@ export function StatesPanel({ views }: { views: Record<string, unknown> }) {
             </div>
           );
         })}
+        {windows.map((w, i) => (
+          <div key={`w${i}`} className="flex h-8 items-center justify-between rounded-md bg-raised px-2 text-xs" data-testid="windows-row"
+            title={`windows made ${w.made} · sent to the model ${w.sent} · waiting ${w.waiting} · not analysed ${w.dropped} (${w.skipped_s} s)`}>
+            <span className="text-muted">Windows</span>
+            <span className={`tabular-nums ${w.dropped ? "text-warn" : ""}`}>{w.sent} sent · {w.dropped} skipped</span>
+          </div>
+        ))}
+        {actions.slice(-4).map((a) => (
+          <div key={a.occurrence_id} className="flex h-8 items-center gap-2 rounded-md bg-raised px-2 text-xs" data-testid="action-row"
+            title={`${a.occurrence_id}${a.ambiguous ? " · ambiguous" : ""}`}>
+            <span className="min-w-0 flex-1 truncate text-muted">{a.action}</span>
+            <span className={a.ambiguous ? "text-warn" : ""}>{a.status}</span>
+            <span className="w-8 text-right tabular-nums text-muted" title="Distinct confirmations">{a.completed_windows}</span>
+          </div>
+        ))}
         {inspections.map((v, i) => (
           <div key={i} className="flex h-8 items-center justify-between rounded-md bg-raised px-2 text-xs"
             title={[...v.open.map((o) => `${o.entity_id} · due ${o.deadline_ts.toFixed(1)}`), v.late ? `${v.late} late answers ignored` : ""].filter(Boolean).join("\n")}>

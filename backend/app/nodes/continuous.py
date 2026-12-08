@@ -202,7 +202,8 @@ def _view(state: ContinuousState, params: BaseModel) -> Any:
 @node("select.continuous_window", stage=Stage.PREPROCESS, title="Continuous windows",
       params=ContinuousParams, state=lambda params: ContinuousState(), view=_view,
       inputs=(Port("clip", PortType.CLIP, description=(
-          "Camera window at least window + context seconds long.")),),
+          "Camera window at least window + context seconds long, not thinned (Camera "
+          "window: Sample fps empty), so overlapping windows pick the same frames.")),),
       outputs=(Port("evidence", PortType.EVIDENCE, description=(
           "One window per tick at most, with window and frame ids and capture times.")),
                Port("events", PortType.EVENTS, description=(

@@ -21,7 +21,9 @@ def test_the_packs_are_there():
     assert set(PACKS) == {"restricted-zone", "do-not-touch", "forbidden-action", "count-pieces",
                           "check-at-exit", "taught-procedure", "zone-procedure",
                           "count-objects", "check-object-at-exit", "condition-single-camera",
-                          "cross-check-two-cameras", "exit-inspection", "three-step-procedure"}
+                          "cross-check-two-cameras", "exit-inspection", "three-step-procedure",
+                          "continuous-action-counter", "continuous-state",
+                          "raw-prompt-explore"}
     assert {p.monitor for p in PACKS.values()} == {"safety", "action", "procedure"}
 
 
@@ -43,7 +45,7 @@ def test_all_packs_together_share_one_pose_detector_and_manager():
     assert types["inference.pose"] == types["select.pose_points"] == 1
     assert types["inference.detect"] == types["result.event_manager"] == 1
     # the taught procedure needs its own 2 s window; the cross-check reads a second camera
-    assert types["input.window"] == 3
+    assert types["input.window"] == 6  # + an unthinned window per continuous pack
     [manager] = [n for n in graph.nodes if n.type == "result.event_manager"]
     names = [r["name"] for r in manager.params["rules"]]
     assert len(names) == len(set(names))
@@ -168,7 +170,7 @@ def test_names_are_checked():
 def test_packs_api(tmp_path):
     with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
         listed = client.get("/v1/packs").json()
-        assert len(listed) == 13 and {"id", "title", "description", "details"} <= set(listed[0])
+        assert len(listed) == 16 and {"id", "title", "description", "details"} <= set(listed[0])
         reply = client.post("/v1/packs/count-pieces/add",
                             json={"graph": {"nodes": [], "edges": []}, "name": "tray"})
         assert reply.status_code == 200, reply.text

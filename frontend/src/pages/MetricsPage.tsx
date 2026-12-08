@@ -265,8 +265,8 @@ export function MetricsPage() {
                 <option value="hour">hour</option><option value="shift">shift</option><option value="day">day</option>
               </select>
               <label htmlFor="m-source" className="text-muted" title="events: stored events. inspections: resolved inspections with their current (corrected) result">From</label>
-              <select id="m-source" className="field" value={spec.source ?? "events"} onChange={(e) => set("source", e.target.value as "events" | "inspections")}>
-                <option value="events">events</option><option value="inspections">inspections</option>
+              <select id="m-source" className="field" value={spec.source ?? "events"} onChange={(e) => set("source", e.target.value as "events" | "inspections" | "occurrences")}>
+                <option value="events">events</option><option value="inspections">inspections</option><option value="occurrences">occurrences</option>
               </select>
               <label htmlFor="m-group" className="text-muted" title="Also split values by this (table)">Split by</label>
               <select id="m-group" className="field" value={spec.group_by} onChange={(e) => set("group_by", e.target.value as MetricGroup)}>

@@ -200,7 +200,8 @@ def bench_graph(block: str, model: str, window_s: float, stride_s: float, frames
     """Camera window → Continuous windows (complete) → the block → Validate answers."""
     return {"nodes": [
         {"id": "win", "type": "input.window",
-         "params": {"camera_id": camera, "seconds": min(30.0, window_s + 1.0)}},
+         "params": {"camera_id": camera, "seconds": min(30.0, window_s + 1.0),
+                    "sample_fps": None}},
         {"id": "windows", "type": "select.continuous_window",
          "params": {"window_s": window_s, "stride_s": stride_s, "frames": frames,
                     "min_frames": min(frames, 2 if BLOCKS[block].endswith("actions") else 1),

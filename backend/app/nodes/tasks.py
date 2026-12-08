@@ -198,7 +198,7 @@ def check_condition(ctx: NodeContext, inputs: dict, params: CheckConditionParams
 
 class ObserveStateParams(ModelParams):
     name: str = Field(default="state", min_length=1, max_length=48, description="Predicate name.")
-    states: list[StateDef] = Field(default_factory=lambda: StateTask().states, min_length=2,
+    states: list[StateDef] = Field(default=StateTask().states, min_length=2,
                                    max_length=12, json_schema_extra=TABLE,
                                    description="Allowed states with what each means.")
     examples: list[str] = Field(default_factory=list, max_length=6,
@@ -230,7 +230,7 @@ def observe_state(ctx: NodeContext, inputs: dict, params: ObserveStateParams) ->
 class ObserveActionsParams(ModelParams):
     name: str = Field(default="actions", min_length=1, max_length=48,
                       description="Name of this action set.")
-    actions: list[ActionDef] = Field(default_factory=lambda: ActionTask().actions, min_length=1,
+    actions: list[ActionDef] = Field(default=ActionTask().actions, min_length=1,
                                      max_length=8, json_schema_extra=TABLE, description=(
                                          "Actions with definition, when completed, and what "
                                          "is not it."))

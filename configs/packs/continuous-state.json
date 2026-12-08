@@ -1,0 +1,167 @@
+{
+ "id": "continuous-state",
+ "title": "Continuous condition",
+ "monitor": "action",
+ "default_name": "sealed",
+ "description": "Check a condition every few seconds; act on confirmed changes only.",
+ "details": "Every 2 s two pictures of the region go to the vision model (Check condition: true, false or unknown). Confirm state needs 2 of the last 3 answers from different frames; State events gives one event per confirmed change. Change the condition text and region.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 6.0,
+    "sample_fps": null
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": false
+  },
+  {
+   "id": "windows",
+   "type": "select.continuous_window",
+   "params": {
+    "monitor_id": "{name}",
+    "entity_id": "{name}-item",
+    "window_s": 2.0,
+    "stride_s": 2.0,
+    "frames": 2,
+    "min_frames": 1,
+    "policy": "live",
+    "x": 0.5,
+    "y": 0.3,
+    "width": 0.5,
+    "height": 0.7
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   }
+  },
+  {
+   "id": "check",
+   "type": "inference.check_condition",
+   "params": {
+    "name": "{name}",
+    "condition": "The package is sealed."
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "validate",
+   "type": "logic.validate_observations",
+   "params": {},
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "confirm",
+   "type": "logic.stabilize_state",
+   "params": {
+    "monitors": [
+     "{name}"
+    ]
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  },
+  {
+   "id": "events",
+   "type": "logic.state_events",
+   "params": {
+    "name": "{name}"
+   },
+   "position": {
+    "x": 1200,
+    "y": 0
+   }
+  },
+  {
+   "id": "store",
+   "type": "result.store_records",
+   "params": {},
+   "position": {
+    "x": 1200,
+    "y": 160
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "windows",
+   "target_port": "clip"
+  },
+  {
+   "source": "windows",
+   "source_port": "evidence",
+   "target": "check",
+   "target_port": "evidence"
+  },
+  {
+   "source": "check",
+   "source_port": "predictions",
+   "target": "validate",
+   "target_port": "predictions"
+  },
+  {
+   "source": "validate",
+   "source_port": "observations",
+   "target": "confirm",
+   "target_port": "observations"
+  },
+  {
+   "source": "confirm",
+   "source_port": "states",
+   "target": "events",
+   "target_port": "states"
+  },
+  {
+   "source": "validate",
+   "source_port": "observations",
+   "target": "store",
+   "target_port": "observations"
+  },
+  {
+   "source": "confirm",
+   "source_port": "states",
+   "target": "store",
+   "target_port": "states"
+  }
+ ],
+ "rules": [
+  {
+   "name": "changed",
+   "when": {
+    "categories": [
+     "state_changed"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  },
+  {
+   "name": "unknown",
+   "when": {
+    "categories": [
+     "state_unknown"
+    ],
+    "action": "{name}"
+   },
+   "level": "warn",
+   "message": "{action}: state unknown",
+   "cooldown_s": 60
+  }
+ ]
+}

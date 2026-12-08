@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "name": "Release counter: confirmed transfers into the finished-output area",
+  "nodes": [
+    {
+      "id": "release-window",
+      "type": "input.window",
+      "params": {
+        "camera_id": "cam0",
+        "seconds": 6.0,
+        "sample_fps": null
+      },
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "ui": {}
+    },
+    {
+      "id": "release-windows",
+      "type": "select.continuous_window",
+      "params": {
+        "monitor_id": "release",
+        "entity_id": "release-area",
+        "window_s": 4.0,
+        "stride_s": 2.0,
+        "frames": 6,
+        "policy": "live",
+        "x": 0.5,
+        "y": 0.3,
+        "width": 0.5,
+        "height": 0.7
+      },
+      "position": {
+        "x": 240.0,
+        "y": 0.0
+      },
+      "ui": {}
+    },
+    {
+      "id": "release-observe",
+      "type": "inference.observe_actions",
+      "params": {
+        "name": "release"
+      },
+      "position": {
+        "x": 480.0,
+        "y": 0.0
+      },
+      "ui": {}
+    },
+    {
+      "id": "release-validate",
+      "type": "logic.validate_observations",
+      "params": {},
+      "position": {
+        "x": 720.0,
+        "y": 0.0
+      },
+      "ui": {}
+    },
+    {
+      "id": "release-track",
+      "type": "logic.track_occurrences",
+      "params": {
+        "report_s": 60
+      },
+      "position": {
+        "x": 960.0,
+        "y": 0.0
+      },
+      "ui": {}
+    },
+    {
+      "id": "release-confirm",
+      "type": "logic.finalize_occurrences",
+      "params": {
+        "confirm_n": 2,
+        "settle_s": 6
+      },
+      "position": {
+        "x": 1200.0,
+        "y": 0.0
+      },
+      "ui": {}
+    },
+    {
+      "id": "release-store",
+      "type": "result.store_records",
+      "params": {},
+      "position": {
+        "x": 1200.0,
+        "y": 160.0
+      },
+      "ui": {}
+    },
+    {
+      "id": "manager",
+      "type": "result.event_manager",
+      "params": {
+        "rules": [
+          {
+            "name": "release-confirmed",
+            "when": {
+              "categories": [
+                "occurrence_confirmed"
+              ]
+            },
+            "level": "info"
+          },
+          {
+            "name": "release-uncertain",
+            "when": {
+              "categories": [
+                "occurrence_uncertain"
+              ]
+            },
+            "level": "warn",
+            "message": "{action}: seen but not confirmed",
+            "cooldown_s": 60
+          },
+          {
+            "name": "release-coverage",
+            "when": {
+              "categories": [
+                "coverage_report",
+                "coverage_gap"
+              ],
+              "action": "release"
+            },
+            "level": "info"
+          }
+        ]
+      },
+      "position": {
+        "x": -260.0,
+        "y": 0.0
+      },
+      "ui": {}
+    }
+  ],
+  "edges": [
+    {
+      "source": "release-window",
+      "source_port": "clip",
+      "target": "release-windows",
+      "target_port": "clip"
+    },
+    {
+      "source": "release-windows",
+      "source_port": "evidence",
+      "target": "release-observe",
+      "target_port": "evidence"
+    },
+    {
+      "source": "release-observe",
+      "source_port": "predictions",
+      "target": "release-validate",
+      "target_port": "predictions"
+    },
+    {
+      "source": "release-validate",
+      "source_port": "observations",
+      "target": "release-track",
+      "target_port": "observations"
+    },
+    {
+      "source": "release-windows",
+      "source_port": "events",
+      "target": "release-track",
+      "target_port": "events"
+    },
+    {
+      "source": "release-track",
+      "source_port": "occurrences",
+      "target": "release-confirm",
+      "target_port": "occurrences"
+    },
+    {
+      "source": "release-validate",
+      "source_port": "observations",
+      "target": "release-store",
+      "target_port": "observations"
+    },
+    {
+      "source": "release-confirm",
+      "source_port": "occurrences",
+      "target": "release-store",
+      "target_port": "occurrences"
+    }
+  ],
+  "ui": {}
+}

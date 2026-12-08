@@ -327,7 +327,7 @@ export type MetricSpec = {
   name: string; title: string; where: Record<string, unknown>; measure: MetricMeasure;
   field_name: string; period: MetricPeriod; group_by: MetricGroup;
   rate_of?: Record<string, unknown> | null; // rate: share of the events that also match this
-  source?: "events" | "inspections"; // inspections: current (corrected) results
+  source?: "events" | "inspections" | "occurrences"; // current (corrected) results
 };
 export type InspectionStatus = "open" | "passed" | "failed" | "unknown" | "missed";
 export type Inspection = {
@@ -345,6 +345,15 @@ export type ObservationRecord = {
   sources?: { camera_id: string; role: string; value: unknown }[]; outcome?: string | null; synthetic?: boolean;
 };
 export type InspectionDetail = Inspection & { revisions: InspectionRevision[]; observations: ObservationRecord[] };
+export type OccurrenceStatus = "confirmed" | "uncertain" | "expired" | "interrupted" | "rejected";
+export type Occurrence = {
+  occurrence_id: string; station_id: string; monitor_id: string; entity_id: string; action: string; camera_id: string;
+  status: OccurrenceStatus; machine_status: OccurrenceStatus; first_ts: number; last_ts: number; completed_ts: number | null;
+  reason: string; revision: number; synthetic: boolean; recorded_at: string;
+  record: { phases?: string[]; completed_windows?: number; cameras?: string[]; frame_ids?: string[]; ambiguous?: boolean; late?: number; provenance?: { model_id?: string | null; task_version?: string | null; graph_hash?: string | null; prompt_version?: string | null } };
+};
+export type OccurrenceRevision = { occurrence_id: string; revision: number; status: OccurrenceStatus; previous_status: OccurrenceStatus; reason: string; reviewer: string; created_at: string };
+export type OccurrenceDetail = Occurrence & { revisions: OccurrenceRevision[]; observations: (ObservationRecord & { phase?: string | null; prompt?: string; raw?: string; window_id?: string | null })[] };
 /** kind "none": events without the split value; "other": the folded tail. */
 export type MetricGroupValue = { name: string; kind: "value" | "none" | "other"; value: number | null };
 export type MetricBucket = { start: string; end: string; label: string; value: number | null; groups: MetricGroupValue[]; events: number };
@@ -436,6 +445,11 @@ export const api = {
   inspection: (id: string) => get<InspectionDetail>(`/inspections/${enc(id)}`),
   correctInspection: async (id: string, body: { status: InspectionStatus; reason: string; reviewer: string; base_revision: number }) =>
     (await request<InspectionDetail>("POST", `/inspections/${enc(id)}/revisions`, body)).data,
+  occurrences: async (status: OccurrenceStatus | "", signal?: AbortSignal) =>
+    (await get<{ occurrences: Occurrence[] }>(`/occurrences?limit=500${status ? `&status=${status}` : ""}`, signal)).occurrences,
+  occurrence: (id: string) => get<OccurrenceDetail>(`/occurrences/${enc(id)}`),
+  correctOccurrence: async (id: string, body: { status: "confirmed" | "rejected" | "uncertain"; reason: string; reviewer: string; base_revision: number }) =>
+    (await request<OccurrenceDetail>("POST", `/occurrences/${enc(id)}/revisions`, body)).data,
   setAlert: async (id: string, action: "acknowledge" | "close") =>
     (await request<Alert>("POST", `/alerts/${enc(id)}/${action}`)).data,
   alertClipUrl: (id: string) => `${BASE}/alerts/${enc(id)}/clip`,
