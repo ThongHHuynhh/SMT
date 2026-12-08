@@ -77,7 +77,8 @@ class Engine:
         self._nodes = {node.id: node for node in graph.nodes}
         self._async = AsyncJobs(self._run_job, inline=async_inline)
         # Preview must not reach outside the run, even from a node not flagged external.
-        self.services = (dataclasses.replace(services, events=None, alerts=None, evidence=None)
+        self.services = (dataclasses.replace(services, events=None, alerts=None, evidence=None,
+                                             records=None)
                          if mode is ExecutionMode.PREVIEW else services)
         if self.services.graph_hash is None:  # provenance of what nodes produce
             self.services = dataclasses.replace(self.services, graph_hash=graph.hash)

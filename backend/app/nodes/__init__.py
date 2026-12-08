@@ -3,6 +3,7 @@
 from app.nodes import (
     actions,
     ask,
+    correlate,
     detect,
     events,
     examples,
@@ -19,5 +20,6 @@ from app.nodes import (
     zones,
 )
 
-__all__ = ["actions", "ask", "detect", "events", "examples", "flow", "fusion", "logic", "manager",
+__all__ = ["actions", "ask", "correlate", "detect", "events", "examples", "flow", "fusion",
+           "logic", "manager",
            "models", "observe", "pose", "process", "state", "video", "zones"]

@@ -1,0 +1,14 @@
+{
+  "name": "lid-confirmation-delay",
+  "title": "Lid confirmation delay (p95)",
+  "where": {
+    "categories": [
+      "state_changed",
+      "state_established"
+    ],
+    "action": "lid"
+  },
+  "measure": "p95",
+  "field_name": "confirmation_delay_s",
+  "period": "hour"
+}

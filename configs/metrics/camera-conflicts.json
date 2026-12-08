@@ -1,0 +1,11 @@
+{
+  "name": "camera-conflicts",
+  "title": "Camera disagreements",
+  "where": {
+    "categories": [
+      "fusion_conflict"
+    ]
+  },
+  "measure": "count",
+  "period": "hour"
+}

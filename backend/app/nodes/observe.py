@@ -47,6 +47,7 @@ from app.platform.observations import (
     Validity,
     ValueType,
     evidence_id,
+    inspection_id_for,
     new_id,
     policy_version,
     short_hash,
@@ -165,7 +166,8 @@ def _take(ctx: NodeContext, clip: Clip, state: EvidenceState, params: EvidencePa
         camera_id=clip.camera_id, source_session=clip.session, frames=tuple(refs),
         t_start=refs[0].ts, t_end=refs[-1].ts, uncertainty_s=round(uncertainty, 4),
         cycle_id=event.cycle_id if event else None,
-        inspection_id=(event.evidence.get("inspection_id") if event else None),
+        inspection_id=((event.evidence.get("inspection_id") or inspection_id_for(event.event_id))
+                       if event else None),
         trigger_event_id=event.event_id if event else None,
         provenance=Provenance(node_id=ctx.node_id, graph_hash=services.graph_hash,
                               deployment_revision=services.deployment_revision,

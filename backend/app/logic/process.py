@@ -15,14 +15,23 @@ Pure code, no models: it reads ``action_started`` and ``action_completed`` event
   every required step was done. Required steps still open at the end are reported
   missing. A timeout with required steps open is ``process_interrupted`` instead.
 - ``product_completed`` is ``verified`` when the cycle had no deviation, else ``deviation``.
-- Each camera has its own cycle: steps seen by two cameras never make one product.
+- Each camera has its own cycle by default: steps seen by two cameras never make one
+  product. ``cycle_key`` can key cycles by entity (the event's track id or entity), track,
+  zone or subject instead, e.g. one cycle per item seen by two cameras. Events without the
+  key share one cycle.
+- With ``visibility_gaps`` on, a camera disconnect, a state turning unknown or too little
+  evidence for the key opens a visibility gap; a step skipped during a gap is reported as
+  ``possible_missing_step`` with verification ``insufficient_evidence`` (unverified, not
+  proof it was skipped), and a product whose only problems are unverified is ``unknown``.
+- With ``restart_unverified`` on, the first cycle after a (re)start that begins mid-recipe
+  reports the earlier steps as unverified: work open before the restart is not known.
 
 Raw step predictions stay as they are; these are extra events next to them.
 """
 
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from app.platform.types import Event, EventCategory, VerificationStatus
 
@@ -44,6 +53,7 @@ class Cycle:
     id: str
     started_ts: float
     camera_id: str
+    unverified: list[str] = field(default_factory=list)  # steps not seen during a gap
     position: int = -1  # index of the furthest recipe step reached
     last_ts: float = 0.0  # time of the last step event in this cycle
     runs: list[int] = field(default_factory=list)  # starts per step
@@ -53,8 +63,29 @@ class Cycle:
     deviations: list[str] = field(default_factory=list)
 
 
+GAP_CATEGORIES = frozenset({EventCategory.CAMERA_DISCONNECTED, EventCategory.STATE_UNKNOWN,
+                            EventCategory.INSUFFICIENT_EVIDENCE})
+CycleKey = Literal["camera", "entity", "track", "zone", "subject"]
+
+
+def cycle_key_of(event: Event, mode: str) -> str:
+    if mode == "camera":
+        return event.camera_id
+    if mode == "entity":
+        value = event.track_id or event.evidence.get("entity_id")
+    elif mode == "track":
+        value = f"{event.subject}#{event.track_id}" if event.track_id else None
+    elif mode == "zone":
+        value = event.zone_id
+    else:
+        value = event.subject
+    return str(value) if value else ""
+
+
 class CycleManager:
-    def __init__(self, steps: list[RecipeStep], *, recipe_id: str, timeout_s: float) -> None:
+    def __init__(self, steps: list[RecipeStep], *, recipe_id: str, timeout_s: float,
+                 cycle_key: str = "camera", visibility_gaps: bool = False,
+                 restart_unverified: bool = False) -> None:
         if not steps:
             raise ValueError("a recipe needs at least one step")
         if len({s.id for s in steps}) != len(steps):
@@ -63,8 +94,13 @@ class CycleManager:
         self.index = {s.id: i for i, s in enumerate(steps)}
         self.recipe_id = recipe_id
         self.timeout_s = timeout_s
-        self.cycles: dict[str, Cycle] = {}  # open cycle per camera
-        self.cycle: Cycle | None = None  # the open cycle of the camera being handled
+        self.cycle_key = cycle_key
+        self.visibility_gaps = visibility_gaps
+        self.fresh = restart_unverified  # no cycle opened since the (re)start yet
+        self.gaps: dict[str, float] = {}  # key -> since when visibility was lost
+        self.cycles: dict[str, Cycle] = {}  # open cycle per key (camera by default)
+        self.cycle: Cycle | None = None  # the open cycle of the key being handled
+        self._key = ""
         self._out: list[Event] = []
         self.completed = 0  # products completed since start
         self.verified = 0  # ... of them without a deviation
@@ -76,15 +112,22 @@ class CycleManager:
         """Events for this tick: step events in, process events out (oldest first)."""
         self._out = []
         for event in sorted(events, key=lambda e: e.ts):
+            key = cycle_key_of(event, self.cycle_key)
+            if self.visibility_gaps and event.category in GAP_CATEGORIES:
+                self.gaps.setdefault(key, event.ts)
+                while len(self.gaps) > 1024:
+                    del self.gaps[next(iter(self.gaps))]
+                continue
             if event.category not in (STEP_STARTED, STEP_COMPLETED) or not event.observed_action:
                 continue
             self._expire_all(event.ts)
-            self._use(event.camera_id)
+            self._use(key)
             if event.category is STEP_STARTED:
                 self._started(event)
             else:
                 self._completed(event)
-            self._keep(event.camera_id)
+            self._keep(key)
+            self.gaps.pop(key, None)  # a step was seen: visibility is back
         self._expire_all(now)
         return self._out
 
@@ -98,7 +141,8 @@ class CycleManager:
         return {
             "recipe": self.recipe_id,
             "steps": [{"id": s.id, "optional": s.optional} for s in self.steps],
-            "cycles": [{"camera_id": camera_id, "cycle_id": c.id, "started_ts": c.started_ts,
+            "cycles": [{"camera_id": c.camera_id, "key": camera_id, "cycle_id": c.id,
+                        "started_ts": c.started_ts,
                         "last_ts": c.last_ts, "current": c.last_started,
                         "done": [s.id for k, s in enumerate(self.steps) if c.runs[k]],
                         "missing": [d.removeprefix("missing ") for d in c.deviations
@@ -113,6 +157,7 @@ class CycleManager:
         }
 
     def _use(self, camera_id: str) -> None:
+        self._key = camera_id
         self.cycle = self.cycles.get(camera_id)
 
     def _keep(self, camera_id: str) -> None:
@@ -145,9 +190,12 @@ class CycleManager:
             self._close(event.ts, event.camera_id, reason="next cycle")
             cycle = None
         if cycle is None:
+            after_restart, self.fresh = self.fresh, False
             cycle = self._open(event)
             for k in range(j):
-                self._missing(k, event, reason="cycle started later in the recipe")
+                self._missing(k, event, reason="cycle started later in the recipe",
+                              unverified="started after a restart: earlier work unknown"
+                              if after_restart else None)
             self._enter(cycle, j, step)
             return
         cycle.last_ts = event.ts
@@ -199,9 +247,18 @@ class CycleManager:
         cycle.sequence.append(step)
 
     def _missing(self, k: int, at: Event | None, *, reason: str, ts: float | None = None,
-                 camera_id: str | None = None) -> None:
+                 camera_id: str | None = None, unverified: str | None = None) -> None:
         cycle = self.cycle
         if cycle is None or self.steps[k].optional or cycle.runs[k]:
+            return
+        if unverified is None and self._key in self.gaps:
+            unverified = "not visible: the step may have happened unseen"
+        if unverified is not None:
+            cycle.unverified.append(self.steps[k].id)
+            self._emit(EventCategory.POSSIBLE_MISSING_STEP, at, observed=None,
+                       expected=self.steps[k].id,
+                       evidence={"reason": reason, "unverified": unverified}, ts=ts,
+                       camera_id=camera_id, verification=VerificationStatus.INSUFFICIENT_EVIDENCE)
             return
         cycle.deviations.append(f"missing {self.steps[k].id}")
         self._emit(EventCategory.POSSIBLE_MISSING_STEP, at, observed=None,
@@ -216,6 +273,7 @@ class CycleManager:
         self._emit(EventCategory.PRODUCT_COMPLETED, None, observed=None, expected=None,
                    ts=ts, camera_id=camera_id,
                    verification=VerificationStatus.DEVIATION if cycle.deviations
+                   else VerificationStatus.UNKNOWN if cycle.unverified
                    else VerificationStatus.VERIFIED,
                    evidence=self._summary(cycle, ts, reason))
         self.cycle = None
@@ -237,8 +295,11 @@ class CycleManager:
         self.cycle = None
 
     def _summary(self, cycle: Cycle, ts: float, reason: str) -> dict[str, Any]:
-        return {"seconds": round(ts - cycle.started_ts, 3), "steps": list(cycle.sequence),
-                "deviations": list(cycle.deviations), "ended_by": reason}
+        out = {"seconds": round(ts - cycle.started_ts, 3), "steps": list(cycle.sequence),
+               "deviations": list(cycle.deviations), "ended_by": reason}
+        if cycle.unverified:
+            out["unverified"] = list(cycle.unverified)
+        return out
 
     def _next_required(self) -> str | None:
         start = self.cycle.position + 1 if self.cycle is not None else 0

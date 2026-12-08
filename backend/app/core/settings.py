@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     alert_webhook: str = ""
     alert_webhook_levels: list[Literal["warn", "alert"]] = ["alert"]
     evidence_keep: int = Field(default=500, ge=0, le=100_000)
+    # Observations are kept this many days; state transitions and inspections this many.
+    keep_observations_days: int = Field(default=30, ge=1, le=3650)
+    keep_results_days: int = Field(default=365, ge=1, le=3650)
 
     @property
     def models_dir(self) -> Path:

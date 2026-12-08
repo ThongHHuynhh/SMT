@@ -16,6 +16,7 @@ from app import __version__
 from app.api.alert_routes import alert_router
 from app.api.assist_routes import router as assist_router
 from app.api.control_routes import router as control_router
+from app.api.inspection_routes import inspection_router
 from app.api.learning_routes import router as learning_router
 from app.api.library_routes import router as library_router
 from app.api.live_routes import router as live_router
@@ -48,6 +49,7 @@ from app.storage.alerts import AlertStore
 from app.storage.db import make_engine, upgrade_database
 from app.storage.events import EventStore
 from app.storage.queue import open_job_queue
+from app.storage.records import RecordPruner, RecordStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,6 +61,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     data = settings.data_dir
     events = EventStore(engine)
     alerts = AlertStore(engine)
+    records = RecordStore(engine, keep_observations_days=settings.keep_observations_days,
+                          keep_results_days=settings.keep_results_days)
     evidence = (EvidenceWriter(data / "evidence" / "alerts", keep=settings.evidence_keep)
                 if settings.evidence_keep else None)
     webhook = (AlertWebhook(settings.alert_webhook, alerts, data / "alerts" / "webhook.json",
@@ -69,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     runs = RunManager(data / "runs", videos=videos, registry=default_registry, events=events,
                       station_id=settings.station_id, prototypes_dir=data / "prototypes",
                       examples_dir=data / "examples", gpu_lock=gpu_lock, alerts=alerts,
-                      evidence=evidence)
+                      evidence=evidence, records=records)
     labels = LabelStore(data / "labels")
     procedures = ProcedureStore(data / "procedures")
     graphs = GraphLibrary(data / "graphs", seed_dir=REPO_ROOT / "configs" / "graphs")
@@ -88,7 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     live = None if settings.role is Role.CLOUD else LiveManager(
         data / "live", deployments=deployments, registry=default_registry, events=events,
         videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes",
-        examples_dir=data / "examples", alerts=alerts, evidence=evidence)
+        examples_dir=data / "examples", alerts=alerts, evidence=evidence, records=records)
     # The edge's link to the cloud: idle until `vi edge enroll` has run.
     sync = None if settings.role is Role.CLOUD else EdgeSync(
         data / "edge", deployments=deployments, events=events, registry=default_registry,
@@ -98,6 +102,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        pruner = RecordPruner(records)
+        pruner.start()
         if evidence is not None:
             evidence.start()
         if webhook is not None:
@@ -119,11 +125,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             webhook.stop()
         if evidence is not None:
             evidence.stop()
+        pruner.stop()
 
     api = FastAPI(title="Visual Intelligence", version=__version__, lifespan=lifespan)
     api.state.registry = default_registry
     api.state.events = events
     api.state.alerts = alerts
+    api.state.records = records
     api.state.evidence = evidence
     api.state.deployments = deployments
     api.state.live = live
@@ -147,6 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         api.state.calendar, api.state.calendar_error = None, str(exc)
     api.include_router(router)
     api.include_router(alert_router)
+    api.include_router(inspection_router)
     api.include_router(pack_router)
     api.include_router(library_router)
     api.include_router(live_router)

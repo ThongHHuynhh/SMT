@@ -7,9 +7,10 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.metrics.calendar import Calendar, CalendarError
-from app.metrics.compute import MetricSpec, compute
+from app.metrics.compute import MetricSpec, compute, probe
 from app.metrics.library import MetricInvalid, MetricLibrary, MetricNotFound
 from app.storage.events import EventStore
+from app.storage.records import RecordStore
 
 router = APIRouter(prefix="/v1/metrics")
 MAX_RANGE = timedelta(days=93)
@@ -45,9 +46,15 @@ def _values(request: Request, spec: MetricSpec, start: datetime | None,
             end: datetime | None, station_id: str | None) -> dict[str, Any]:
     calendar = _calendar(request)
     begin, finish = _range(start, end)
-    events: EventStore = request.app.state.events
-    rows, truncated = events.between(begin, finish, where=spec.where, station_id=station_id,
-                                     limit=MAX_EVENTS)
+    if spec.source == "inspections":  # current (corrected) results, by resolution time
+        records: RecordStore = request.app.state.records
+        found, truncated = records.inspections_between(begin, finish, station_id=station_id,
+                                                       limit=MAX_EVENTS)
+        rows = [r for r in found if (e := probe(r)) is not None and spec.where.matches(e)]
+    else:
+        events: EventStore = request.app.state.events
+        rows, truncated = events.between(begin, finish, where=spec.where,
+                                         station_id=station_id, limit=MAX_EVENTS)
     try:
         result = compute(spec, rows, begin, finish, calendar)
     except CalendarError as exc:

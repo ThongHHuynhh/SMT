@@ -1,0 +1,12 @@
+{
+  "name": "lid-closings",
+  "title": "Lid closings (confirmed changes to closed)",
+  "where": {
+    "categories": [
+      "state_changed"
+    ],
+    "action": "lid"
+  },
+  "measure": "count",
+  "period": "hour"
+}

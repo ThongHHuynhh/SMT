@@ -52,6 +52,7 @@ from app.runtime.sources import CameraSource
 from app.runtime.station import CameraFeed, StationRunner
 from app.storage.alerts import AlertStore
 from app.storage.events import EventStore
+from app.storage.records import RecordStore
 
 log = logging.getLogger(__name__)
 
@@ -121,12 +122,14 @@ class LiveManager:
                  events: EventStore, videos: VideoLibrary, station_id: str,
                  prototypes_dir: Path | None = None, examples_dir: Path | None = None,
                  alerts: AlertStore | None = None,
-                 evidence: EvidenceWriter | None = None) -> None:
+                 evidence: EvidenceWriter | None = None,
+                 records: RecordStore | None = None) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self.deployments, self.registry, self.events = deployments, registry, events
         self.alerts = alerts
         self.evidence = evidence
+        self.records = records
         self.videos, self.station_id, self.prototypes_dir = videos, station_id, prototypes_dir
         self.examples_dir = examples_dir
         self._lock = threading.RLock()  # start, stop, config; held while threads join
@@ -261,7 +264,15 @@ class LiveManager:
         services = Services(station_id=self.station_id, deployment_revision=deployment.revision,
                             frames=dict(buffers), events=self.events, alerts=self.alerts,
                             evidence=self.evidence,
-                            prototypes_dir=self.prototypes_dir, examples_dir=self.examples_dir)
+                            prototypes_dir=self.prototypes_dir, examples_dir=self.examples_dir,
+                            records=self.records)
+        if self.records is not None:  # work open before this start can no longer be judged
+            try:
+                closed = self.records.close_open(self.station_id, "monitoring restarted")
+                if closed:
+                    log.info("%d open inspections marked missed (restart)", closed)
+            except Exception:
+                log.exception("could not close open inspections")
         # Async nodes (slow models) run on a worker so the camera tick never waits.
         engine = Engine(compiled, services, ExecutionMode.DEPLOYED, async_inline=False)
         with self._tick_lock:

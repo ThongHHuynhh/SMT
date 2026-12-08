@@ -1,0 +1,15 @@
+{
+  "name": "lid-closed-time",
+  "title": "Time the lid was confirmed closed (unknown excluded)",
+  "where": {
+    "categories": [
+      "state_established",
+      "state_changed",
+      "state_unknown"
+    ],
+    "action": "lid"
+  },
+  "measure": "state_time",
+  "field_name": "true",
+  "period": "hour"
+}

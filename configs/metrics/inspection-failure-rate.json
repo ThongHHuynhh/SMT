@@ -1,0 +1,17 @@
+{
+  "name": "inspection-failure-rate",
+  "title": "Inspections failed (after corrections)",
+  "source": "inspections",
+  "where": {
+    "categories": [
+      "inspection_resolved"
+    ]
+  },
+  "measure": "rate",
+  "rate_of": {
+    "verification": [
+      "deviation"
+    ]
+  },
+  "period": "shift"
+}

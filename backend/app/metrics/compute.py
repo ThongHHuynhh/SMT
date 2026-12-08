@@ -8,20 +8,21 @@ were recorded (``recorded_at``), on the site's calendar.
 
 import math
 import statistics
+import time
 from collections import Counter as Tally
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from app.core.names import check_safe_name
 from app.logic.rules import measure as number_of
 from app.metrics.calendar import Bucket, Calendar, Period, Placer
 from app.platform.filters import EventFilter
-from app.platform.types import Event, EventCategory
+from app.platform.types import Event, EventCategory, VerificationStatus
 
 Measure = Literal["count", "distinct_tracks", "sum", "mean", "p50", "p95", "max",
-                  "share_of_time"]
+                  "share_of_time", "rate", "state_time"]
 MetricGroup = Literal["none", "zone", "subject", "track", "action", "camera", "station"]
 NUMBER_MEASURES = {"sum", "mean", "p50", "p95", "max", "share_of_time"}
 MAX_GROUPS = 8  # more groups fold into "other"
@@ -38,13 +39,28 @@ class MetricSpec(BaseModel):
                                         "score, or a number in the event's evidence.")
     period: Period = Field(default="hour", description="Hour, shift or day.")
     group_by: MetricGroup = Field(default="none", description="Also split by this.")
+    rate_of: EventFilter | None = Field(default=None, description=(
+        "For rate: the share (%) of the events above that also match this, e.g. inspections "
+        "with result deviation = failure rate."),
+        json_schema_extra={"x-widget": "event_filter"})
+    source: Literal["events", "inspections"] = Field(default="events", description=(
+        "events: stored events. inspections: resolved inspections with their current "
+        "(corrected) result, placed by when they were resolved."))
+
+    @model_validator(mode="after")
+    def _rate_needs_filter(self) -> "MetricSpec":
+        if self.measure == "rate" and self.rate_of is None:
+            raise ValueError("measure rate needs rate_of")
+        return self
 
 
 def unit_of(spec: MetricSpec) -> str:
     if spec.measure in ("count", "distinct_tracks"):
         return ""
-    if spec.measure == "share_of_time":
+    if spec.measure in ("share_of_time", "rate"):
         return "%"
+    if spec.measure == "state_time":
+        return "s"
     return "s" if spec.field_name == "seconds" else ""
 
 
@@ -55,19 +71,80 @@ def _group(row: dict[str, Any], group_by: MetricGroup) -> str:
     return str(value) if value else ""
 
 
-def _number(row: dict[str, Any], field_name: str) -> float | None:
+def probe(row: dict[str, Any]) -> Event | None:
+    """A stored row as an event, for filters and numbers; None for a kind this release does
+    not know (from a newer one)."""
     try:
         category = EventCategory(row["category"])
-    except ValueError:  # a category from a newer release: it has no number for this one
+        verification = VerificationStatus(row.get("verification") or "not_applicable")
+    except ValueError:
         return None
-    probe = Event(category, float(row["ts"]), str(row["camera_id"]),
-                  score=row.get("score"), evidence=row.get("evidence") or {})
-    return number_of(probe, field_name)
+    try:
+        return Event(category, float(row["ts"]), str(row["camera_id"]),
+                     event_id=str(row.get("event_id") or "x"), verification=verification,
+                     score=row.get("score"), evidence=row.get("evidence") or {},
+                     cycle_id=row.get("cycle_id"), observed_action=row.get("observed_action"),
+                     subject=row.get("subject"), track_id=row.get("track_id"),
+                     zone_id=row.get("zone_id"))
+    except ValueError:
+        return None
+
+
+def _number(row: dict[str, Any], field_name: str) -> float | None:
+    event = probe(row)
+    return None if event is None else number_of(event, field_name)
+
+
+STATE_STARTS = {"state_established", "state_changed"}
+STATE_KINDS = STATE_STARTS | {"state_unknown"}
+
+
+def state_intervals(rows: list[dict[str, Any]], value: str, end_ts: float
+                    ) -> list[tuple[float, float, dict[str, Any]]]:
+    """Confirmed periods of ``value`` (as text: true, false, a choice) per monitor, entity
+    and predicate, from state events: each starts at a state event with that value and ends
+    at the key's next state event (an unknown state ends at its last support). Unknown time
+    is never counted."""
+    out: list[tuple[float, float, dict[str, Any]]] = []
+    open_: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+    for row in sorted((r for r in rows if r.get("category") in STATE_KINDS),
+                      key=lambda r: float(r["ts"])):
+        ev = row.get("evidence") or {}
+        key = (ev.get("monitor_id"), row.get("track_id"), row.get("subject"))
+        ts = float(row["ts"])
+        if key in open_:
+            start, first = open_.pop(key)
+            end = ts
+            if row["category"] == "state_unknown" and \
+                    isinstance(ev.get("last_supported_ts"), int | float):
+                end = min(ts, float(ev["last_supported_ts"]))
+            if end > start:
+                out.append((start, end, first))
+        if row["category"] in STATE_STARTS and _text(ev.get("to")).lower() == value.lower():
+            open_[key] = (ts, row)
+    for start, first in open_.values():
+        if end_ts > start:
+            out.append((start, end_ts, first))
+    return out
+
+
+def _text(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return "" if value is None else str(value)
 
 
 def _value(spec: MetricSpec, rows: list[dict[str, Any]], seconds: float) -> float | None:
     if spec.measure == "count":
         return float(len(rows))
+    if spec.measure == "rate":
+        assert spec.rate_of is not None
+        events = [e for r in rows if (e := probe(r)) is not None]
+        if not events:
+            return None
+        return 100 * sum(1 for e in events if spec.rate_of.matches(e)) / len(events)
     if spec.measure == "distinct_tracks":
         return float(len({r["track_id"] for r in rows if r.get("track_id")}))
     numbers = [n for r in rows if (n := _number(r, spec.field_name)) is not None]
@@ -127,6 +204,8 @@ def compute(spec: MetricSpec, rows: list[dict[str, Any]], start: datetime, end: 
         return ({"value": 0, "none": 1, "other": 2}[kind], order.get(name, 0))
 
     t0, t1 = start.timestamp(), end.timestamp()
+    if spec.measure == "state_time":
+        return _state_time(spec, rows, buckets, t0, t1, grouping, key_of, sort_key)
     out = []
     for b, in_bucket in zip(buckets, by_bucket, strict=True):
         seconds = min(b.end.timestamp(), t1) - max(b.start.timestamp(), t0)
@@ -143,3 +222,31 @@ def compute(spec: MetricSpec, rows: list[dict[str, Any]], start: datetime, end: 
                     "events": len(in_bucket)})
     return {"spec": spec.model_dump(mode="json"), "unit": unit_of(spec), "buckets": out,
             "total": _round(_value(spec, rows, t1 - t0)), "events_read": len(rows)}
+
+
+def _state_time(spec: MetricSpec, rows: list[dict[str, Any]], buckets: list[Bucket], t0: float,
+                t1: float, grouping: bool, key_of: Any, sort_key: Any) -> dict[str, Any]:
+    """Seconds a state was confirmed per period, from state event times (live: wall clock).
+    ``field_name`` is the state value; periods before the first state event in the range
+    count nothing."""
+    intervals = state_intervals(rows, spec.field_name, min(t1, time.time()))
+
+    def overlap(items: list[tuple[float, float, dict[str, Any]]], a: float, b: float) -> float:
+        return sum(max(0.0, min(e, b) - max(s, a)) for s, e, _ in items)
+
+    out = []
+    for b in buckets:
+        a, z = max(b.start.timestamp(), t0), min(b.end.timestamp(), t1)
+        groups: list[dict[str, Any]] = []
+        if grouping:
+            split: dict[tuple[str, str], list[tuple[float, float, dict[str, Any]]]] = {}
+            for item in intervals:
+                split.setdefault(key_of(item[2]), []).append(item)
+            groups = [{"name": name, "kind": kind,
+                       "value": _round(overlap(split[(kind, name)], a, z))}
+                      for kind, name in sorted(split, key=sort_key)]
+        out.append({"start": b.start.isoformat(), "end": b.end.isoformat(), "label": b.label,
+                    "value": _round(overlap(intervals, a, z)), "groups": groups,
+                    "events": sum(1 for s, e, _ in intervals if s < z and e > a)})
+    return {"spec": spec.model_dump(mode="json"), "unit": unit_of(spec), "buckets": out,
+            "total": _round(overlap(intervals, t0, t1)), "events_read": len(rows)}

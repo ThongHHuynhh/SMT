@@ -174,6 +174,8 @@ def test_model_matches_migrations_and_downgrade_works(tmp_path):
     from alembic.autogenerate import compare_metadata
     from alembic.migration import MigrationContext
 
+    import app.storage.alerts  # noqa: F401 - every table model on Base
+    import app.storage.records  # noqa: F401
     from app.storage.events import Base
 
     engine = make_engine(f"sqlite:///{(tmp_path / 'vi.db').as_posix()}")

@@ -175,6 +175,7 @@ def state_events(ctx: NodeContext, inputs: dict, params: StateEventsParams) -> d
             "monitor_id": u.monitor_id, "entity_id": u.entity_id, "predicate": u.predicate,
             "transition": u.transition.value, "from": u.previous, "to": u.state,
             "effective_ts": u.effective_ts, "confirmed_ts": u.confirmed_ts,
+            "last_supported_ts": u.last_supported_ts,
             "confirmation_delay_s": delay, "unknown_for_s": u.gap_s,
             "cameras": list(u.cameras), "supporting": list(u.supporting),
             "evidence_ids": list(u.evidence_ids), "reason": u.reason,

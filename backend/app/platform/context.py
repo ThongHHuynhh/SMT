@@ -39,6 +39,19 @@ class ObservationReader(Protocol):
     def due(self, reader_id: str, until_ts: float) -> Sequence[Any]: ...
 
 
+class RecordWriter(Protocol):
+    """Stores observations, state transitions and inspections (``app.storage.records``)."""
+
+    def write_observations(self, observations: Sequence[Any], *, station_id: str,
+                           deployment_revision: int | None) -> int: ...
+
+    def write_transitions(self, updates: Sequence[Any], *,
+                          deployment_revision: int | None) -> int: ...
+
+    def write_inspection_events(self, events: Sequence[Event], *, station_id: str,
+                                deployment_revision: int | None) -> int: ...
+
+
 class AlertWriter(Protocol):
     def raise_alerts(self, ops: Sequence["AlertOp"]) -> list[str]: ...
 
@@ -79,6 +92,7 @@ class Services:
     evidence: EvidenceSink | None = None  # alert clips; new fields go last: positional callers
     observations: ObservationReader | None = None  # recorded observations (replay only)
     graph_hash: str | None = None  # of the running graph; the engine fills it in
+    records: RecordWriter | None = None  # observations, transitions, inspections
 
 
 @dataclass(slots=True)

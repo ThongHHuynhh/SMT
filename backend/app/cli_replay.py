@@ -147,6 +147,7 @@ def add_replay_commands(sub: Any) -> None:
     cmd.add_argument("--all-states", action="store_true",
                      help="print every state update, not only transitions")
     cmd.set_defaults(func=cmd_replay_observations)
+    add_prune_command(sub)
 
     station = sub.add_parser("run-station", help=(
         "replay recordings of one station's cameras on one timeline through a graph"))
@@ -164,3 +165,25 @@ def add_replay_commands(sub: Any) -> None:
                          help="write every camera observation to this file (JSON lines) for "
                               "vi replay-observations")
     station.set_defaults(func=cmd_run_station)
+
+
+def cmd_db_prune(args: argparse.Namespace, settings: Settings) -> int:
+    """Delete observations, transitions and inspections past their retention."""
+    from app.storage.records import RecordStore
+
+    engine = make_engine(args.database or settings.resolved_database_url)
+    upgrade_database(engine)
+    store = RecordStore(engine, keep_observations_days=settings.keep_observations_days,
+                        keep_results_days=settings.keep_results_days)
+    print(json.dumps({"pruned": store.prune(),
+                      "keep_observations_days": settings.keep_observations_days,
+                      "keep_results_days": settings.keep_results_days}))
+    return 0
+
+
+def add_prune_command(sub: Any) -> None:
+    prune = sub.add_parser("db-prune", help=(
+        "delete observations older than VI_KEEP_OBSERVATIONS_DAYS and transitions and "
+        "inspections older than VI_KEEP_RESULTS_DAYS"))
+    prune.add_argument("--database", default=None, help="SQLAlchemy URL (default: settings)")
+    prune.set_defaults(func=cmd_db_prune)

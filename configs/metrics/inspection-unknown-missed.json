@@ -1,0 +1,18 @@
+{
+  "name": "inspection-unknown-missed",
+  "title": "Inspections unknown or missed",
+  "source": "inspections",
+  "where": {
+    "categories": [
+      "inspection_resolved"
+    ]
+  },
+  "measure": "rate",
+  "rate_of": {
+    "verification": [
+      "unknown",
+      "missed"
+    ]
+  },
+  "period": "shift"
+}

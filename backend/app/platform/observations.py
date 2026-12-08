@@ -92,6 +92,12 @@ def short_hash(payload: Any, length: int = 16) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()[:length]
 
 
+def inspection_id_for(trigger_event_id: str) -> str:
+    """The inspection a trigger event opens: the same id wherever it is computed (Evidence
+    window, Correlate events), so asynchronous answers find their inspection."""
+    return f"insp-{short_hash(trigger_event_id, 24)}"
+
+
 def policy_version(params: BaseModel) -> str:
     """Version of a node's settings: changes whenever any setting changes."""
     return short_hash(params.model_dump(mode="json"))

@@ -12,7 +12,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from app.core.names import check_safe_name
-from app.logic.process import CycleManager, RecipeStep
+from app.logic.process import CycleKey, CycleManager, RecipeStep
 from app.platform.context import NodeContext
 from app.platform.filters import EventFilter
 from app.platform.registry import Port, Stage, node
@@ -36,6 +36,14 @@ class ProcessParams(BaseModel):
     name: SafeName = Field(default="process", description="Recipe name on its events.")
     timeout_s: float = Field(default=300.0, gt=0, le=86400,
                              description="No step for this long ends the cycle.")
+    cycle_key: CycleKey = Field(default="camera", description=(
+        "One cycle per camera (as before), or per entity, track, zone or subject (e.g. one "
+        "item seen by two cameras)."))
+    visibility_gaps: bool = Field(default=False, description=(
+        "A camera drop, an unknown state or too little evidence makes steps skipped meanwhile "
+        "unverified, not missing."))
+    restart_unverified: bool = Field(default=False, description=(
+        "After a restart, a cycle that starts mid-recipe reports earlier steps as unverified."))
 
     @field_validator("steps")
     @classmethod
@@ -50,7 +58,9 @@ class ProcessParams(BaseModel):
 
 def _manager(params: ProcessParams) -> CycleManager:
     return CycleManager([RecipeStep(s.id, s.optional, s.max_repeats) for s in params.steps],
-                        recipe_id=params.name, timeout_s=params.timeout_s)
+                        recipe_id=params.name, timeout_s=params.timeout_s,
+                        cycle_key=params.cycle_key, visibility_gaps=params.visibility_gaps,
+                        restart_unverified=params.restart_unverified)
 
 
 @dataclass(slots=True)

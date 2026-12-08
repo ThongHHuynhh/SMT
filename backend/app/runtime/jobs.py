@@ -49,6 +49,7 @@ from app.runtime.runner import OfflineRunner
 from app.runtime.sources import VideoFileSource
 from app.storage.alerts import AlertStore
 from app.storage.events import EventStore
+from app.storage.records import RecordStore
 
 log = logging.getLogger(__name__)
 
@@ -218,7 +219,8 @@ class RunManager:
                  examples_dir: Path | None = None,
                  gpu_lock: "threading.Lock | None" = None,
                  alerts: AlertStore | None = None,
-                 evidence: EvidenceWriter | None = None) -> None:
+                 evidence: EvidenceWriter | None = None,
+                 records: RecordStore | None = None) -> None:
         """``gpu_lock`` is held while a run works; teach and benchmark jobs share it, so
         their models never load on the GPU at the same time as a run's."""
         self.root = root
@@ -227,6 +229,7 @@ class RunManager:
         self.videos, self.registry, self.events = videos, registry, events
         self.alerts = alerts
         self.evidence = evidence
+        self.records = records
         self.station_id = station_id
         self.gpu_lock = gpu_lock or threading.Lock()
         self._queue: queue.Queue[str | None] = queue.Queue()
@@ -332,7 +335,7 @@ class RunManager:
                                 events=self.events, alerts=self.alerts,
                                 evidence=self.evidence,
                                 prototypes_dir=self.prototypes_dir,
-                                examples_dir=self.examples_dir)
+                                examples_dir=self.examples_dir, records=self.records)
             engine = Engine(compiled, services, mode)
 
             def on_tick(result: TickResult) -> None:
