@@ -3,13 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, type Deployment, type EventRow, type LiveConfig, type LiveStatus, type LiveStay, type LiveTick, type ProcedureView } from "../api";
 import { useCatalog } from "../catalog";
 import { AlertBanner, beep, useOpenAlerts } from "../components/alerts";
-import { PoseOverlay, ZonesOverlay } from "../components/media";
+import { PoseOverlay, RegionsOverlay, ZonesOverlay } from "../components/media";
 import { modelsText, queueText, StatesPanel } from "../components/states";
 import { ProcedurePanel, recipesOf } from "../components/procedure";
 import { Button, Empty, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
 import { boxTracks, fpsGaps, lastBoxTracks } from "../lib/boxes";
 import { poseTracks } from "../lib/pose";
+import { cameraOf, regionsFromGraph } from "../lib/regions";
 import { staysOccupancy, zonesFromGraph } from "../lib/zones";
 
 const STATUS_MS = 2000;
@@ -201,6 +202,10 @@ export function LivePage() {
   const cameras = status?.cameras ?? [];
   const shownCamera = cameraId || cameras[0]?.id || "";
   const camera = cameras.length > 1 ? cameras.find((c) => c.id === shownCamera) ?? status?.camera : status?.camera;
+  const viewCamera = shownCamera || status?.camera?.id || "cam0";
+  const regions = useMemo(() => (deployment ? regionsFromGraph(deployment.graph, byType, viewCamera) : []), [deployment, byType, viewCamera]);
+  const shownZones = useMemo(() => (deployment && cameras.length > 1
+    ? zones.filter((z) => (cameraOf(deployment.graph, z.nodeId) ?? "cam0") === viewCamera) : zones), [deployment, zones, cameras.length, viewCamera]);
   const failing = Object.entries(status?.failing_nodes ?? {});
   const dirty = Boolean(draft && status && JSON.stringify(draft) !== JSON.stringify(status.config));
   const wanted = Boolean(status?.want_running);
@@ -269,7 +274,8 @@ export function LivePage() {
             )}
             {running && frameUrl && showOverlay && (
               <>
-                {zones.length > 0 && <ZonesOverlay videoRef={imgRef} zones={zones} occupancy={occupancy} time={lastTs} />}
+                {regions.length > 0 && <RegionsOverlay videoRef={imgRef} regions={regions} />}
+                {shownZones.length > 0 && <ZonesOverlay videoRef={imgRef} zones={shownZones} occupancy={occupancy} time={lastTs} />}
                 {(tracks.length > 0 || boxes.length > 0) && <PoseOverlay videoRef={imgRef} tracks={tracks} boxes={boxes} time={poseTime} />}
               </>
             )}
@@ -284,7 +290,7 @@ export function LivePage() {
                 ))}
               </div>
             )}
-            <span className={zones.length || tracks.length || boxes.length ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw zones, hands, body and objects over the camera" /></span>
+            <span className={zones.length || regions.length || tracks.length || boxes.length ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw inspected regions (dashed), zones, hands, body and objects over the camera" /></span>
             <AlertBanner alerts={open.alerts} onAcknowledged={open.refresh} />
             <Toggle checked={sound} onChange={(v) => { setSound(v); saveSound(v); if (v) beep(); }} label="Sound" title="Beep on each new alert-level alert" />
           </div>

@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode,
 import { boxFrameAt, drawBoxes, labelColors, type BoxTrack } from "../lib/boxes";
 import { containRect, drawPose, frameAt, type PoseTrack } from "../lib/pose";
 import { labelColor } from "../lib/timeline";
+import type { InspectedRegion } from "../lib/regions";
 import { occupiedAt, type ZoneDef } from "../lib/zones";
 import { formatTime, timeToX, xToTime } from "../lib/timeline";
 import { Empty, useWidth } from "./ui";
@@ -215,6 +216,40 @@ export function ZonesOverlay({ videoRef, zones, occupancy, time }: {
                 <polygon points={zone.polygon.map(([x, y]) => `${x * rect.w},${y * rect.h}`).join(" ")}
                   fill={color} fillOpacity={active ? 0.35 : 0} stroke={color} strokeWidth={active ? 3 : 2} />
                 <text x={lx * rect.w + 4} y={ly * rect.h - 6} fontSize={13} fill="#fff" stroke="#000" strokeWidth={3} paintOrder="stroke">{zone.id}</text>
+              </g>
+            );
+          })}
+        </svg>
+      )}
+    </div>
+  );
+}
+
+/** Rectangles nodes inspect (e.g. Continuous windows), dashed, labelled by node. */
+export function RegionsOverlay({ videoRef, regions }: { videoRef: MediaRef; regions: InspectedRegion[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const videoSize = useNaturalSize(videoRef);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const rect = containRect(videoSize.w, videoSize.h, size.w, size.h);
+  return (
+    <div ref={box} className="pointer-events-none absolute inset-0" data-testid="regions-overlay">
+      {rect.w > 0 && (
+        <svg className="absolute" style={{ left: rect.x, top: rect.y }} width={rect.w} height={rect.h}>
+          {regions.map((r) => {
+            const color = labelColor(r.nodeId);
+            const top = r.y * rect.h;
+            return (
+              <g key={r.key} data-testid="region-box">
+                <rect x={r.x * rect.w + 1} y={top + 1} width={Math.max(0, r.width * rect.w - 2)} height={Math.max(0, r.height * rect.h - 2)}
+                  fill="none" stroke={color} strokeWidth={2} strokeDasharray="8 5" />
+                <text x={r.x * rect.w + 6} y={top + (top > 18 ? -6 : 16)} fontSize={13} fill="#fff" stroke="#000" strokeWidth={3} paintOrder="stroke">{r.label}</text>
               </g>
             );
           })}

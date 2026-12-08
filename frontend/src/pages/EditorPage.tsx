@@ -4,11 +4,12 @@ import {
   type Connection, type EdgeChange, type IsValidConnection, type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent } from "react";
-import { api, ApiError, errorText, type Graph, type GraphListItem, type Issue, type PackAdded } from "../api";
+import { api, ApiError, errorText, type DeploymentSummary, type Graph, type GraphListItem, type Issue, type PackAdded } from "../api";
 import { useCatalog } from "../catalog";
 import { Button, Empty, isTyping, SectionTitle, StatusLine, Toolbar, useConfirm, type Tone } from "../components/ui";
 import { Latest } from "../lib/async";
 import { useDirty } from "../lib/dirty";
+import { cameraOf } from "../lib/regions";
 import { docGraph, docJson, editorReducer, initialEditor, type Doc } from "../lib/editorDoc";
 import { edgeId, graphToFlow, uniqueNodeId, wireProblem, applyIssues, type VNode } from "../lib/graphFlow";
 import { AddMonitorDialog } from "../editor/AddMonitorDialog";
@@ -61,6 +62,20 @@ function Editor() {
   const graphJson = useMemo(() => docJson(doc), [doc]);
   const dirty = current !== null && graphJson !== st.saved;
   useDirty("editor", dirty, `graph ${current ?? ""}`);
+  // Deploy button edge: what the station runs vs this canvas (hash from validation).
+  const [checked, setChecked] = useState<{ json: string; hash: string } | null>(null);
+  const [active, setActive] = useState<DeploymentSummary | null>(null);
+  const [failed, setFailed] = useState<{ json: string; reason: string } | null>(null);
+  const loadActive = useCallback(() => {
+    api.activeDeployment().then((d) => setActive(d), () => setActive(null));
+  }, []);
+  useEffect(() => {
+    loadActive();
+    const t = setInterval(loadActive, 10_000); // deploys from elsewhere (CLI, another tab)
+    return () => clearInterval(t);
+  }, [loadActive]);
+  const hash = checked?.json === graphJson ? checked.hash : null;
+  const deployState = deployStateOf({ hasGraph: current !== null, dirty, hash, active, failed: failed?.json === graphJson ? failed.reason : null });
 
   const issues = issueState.id === st.id ? issueState.issues : [];
   const status = statusState.id === st.id || statusState.id === ANY_DOC ? statusState.status : { text: "", tone: "muted" as Tone };
@@ -114,6 +129,7 @@ function Editor() {
       if (!validations.current.isCurrent(token) || stRef.current.id !== id) return;
       if (docJson(stRef.current.doc) !== json) return; // edited since; the next validation reports
       setIssues(r.issues, id);
+      if (r.hash) setChecked({ json, hash: r.hash });
       setStatus(r.issues.length ? { text: issuesText(r.issues), tone: r.valid ? "warn" : "danger" } : { text: `Valid · ${r.hash?.slice(0, 12) ?? ""}`, tone: "ok" }, id);
     } catch (e) {
       if (validations.current.isCurrent(token)) setStatus({ text: `Validate: ${errorText(e)}`, tone: "danger" }, id);
@@ -150,13 +166,20 @@ function Editor() {
     try {
       const { status: code, data } = await api.deploy(docGraph(d), sentNote.trim());
       setIssues([], id);
+      setFailed(null);
+      setActive(data);
       setStatus(code === 201 ? { text: `Deployed revision ${data.revision}`, tone: "ok" } : { text: `Unchanged · revision ${data.revision} active`, tone: "muted" }, id);
       if (code === 201 && stRef.current.id === id) setNote((cur) => (cur === sentNote ? "" : cur));
     } catch (e) {
+      const json = docJson(d);
       if (e instanceof ApiError && e.issues.length) {
         setIssues(e.issues, id);
+        setFailed({ json, reason: issuesText(e.issues) });
         setStatus({ text: `Not deployed · ${issuesText(e.issues)}`, tone: "danger" }, id);
-      } else setStatus({ text: `Deploy: ${errorText(e)}`, tone: "danger" }, id);
+      } else {
+        setFailed({ json, reason: errorText(e) });
+        setStatus({ text: `Deploy: ${errorText(e)}`, tone: "danger" }, id);
+      }
     } finally {
       setBusy(false);
     }
@@ -351,7 +374,9 @@ function Editor() {
         </Button>
         <div className="flex-1" />
         <input className="field w-56" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} title="Deployment note" aria-label="Deployment note" />
-        <Button variant="primary" disabled={current === null || busy} onClick={() => void deploy()} title="Deploy this canvas to the station">Deploy</Button>
+        <Button variant="primary" disabled={current === null || busy} onClick={() => void deploy()} title={deployState.tip}
+          data-testid="deploy-button" data-state={deployState.kind}
+          style={deployState.color ? { boxShadow: `0 0 0 2px var(--panel), 0 0 0 4px ${deployState.color}` } : undefined}>Deploy</Button>
       </Toolbar>
       <div className="grid min-h-0 flex-1 grid-cols-[240px_minmax(0,1fr)_300px]">
         <aside className="flex min-h-0 flex-col border-r border-line bg-panel" data-testid="editor-left">
@@ -415,7 +440,7 @@ function Editor() {
               readOnly={false}
               onParam={setParam}
               onParams={setParams}
-              camera={upstreamCamera(doc, selected.id)}
+              camera={cameraOf({ nodes: doc.nodes.map((n) => ({ id: n.id, type: n.data.type, params: n.data.params })), edges: doc.edges }, selected.id)}
               onRename={renameNode}
               note={typeof selected.data.ui?.assist_note === "string" ? selected.data.ui.assist_note : undefined}
               takenIds={new Set(doc.nodes.filter((n) => n.id !== selected.id).map((n) => n.id))}
@@ -446,19 +471,18 @@ export function EditorPage() {
   );
 }
 
-/** The camera a node's pictures come from: the Camera window found upstream of it. */
-function upstreamCamera(doc: { nodes: { id: string; data: { type: string; params: Record<string, unknown> } }[]; edges: { source: string; target: string }[] }, id: string): string | undefined {
-  const seen = new Set<string>();
-  const queue = [id];
-  while (queue.length && seen.size < 64) {
-    const at = queue.shift()!;
-    if (seen.has(at)) continue;
-    seen.add(at);
-    const node = doc.nodes.find((n) => n.id === at);
-    if (node?.data.type === "input.window") {
-      return typeof node.data.params.camera_id === "string" ? node.data.params.camera_id : "cam0";
-    }
-    queue.push(...doc.edges.filter((e) => e.target === at).map((e) => e.source));
-  }
-  return undefined;
+
+type DeployState = { kind: "none" | "checking" | "pending" | "deployed" | "failed"; color: string | null; tip: string };
+
+/** The Deploy button's edge: amber while unsaved or not what the station runs, green when the
+ * saved canvas is the active deployment, red after a failed deploy of this exact canvas. */
+export function deployStateOf({ hasGraph, dirty, hash, active, failed }: {
+  hasGraph: boolean; dirty: boolean; hash: string | null; active: DeploymentSummary | null; failed: string | null;
+}): DeployState {
+  if (!hasGraph) return { kind: "none", color: null, tip: "Open a graph to deploy it" };
+  if (failed) return { kind: "failed", color: "var(--danger)", tip: `Deploy failed: ${failed}` };
+  if (dirty) return { kind: "pending", color: "var(--warn)", tip: "Unsaved changes: save, then deploy" };
+  if (hash === null) return { kind: "checking", color: null, tip: "Deploy this canvas to the station" };
+  if (active?.graph_hash === hash) return { kind: "deployed", color: "var(--ok)", tip: `Deployed: revision ${active.revision} runs this graph` };
+  return { kind: "pending", color: "var(--warn)", tip: active ? `Not deployed: the station runs revision ${active.revision} (another graph or version)` : "Not deployed: nothing runs yet" };
 }
