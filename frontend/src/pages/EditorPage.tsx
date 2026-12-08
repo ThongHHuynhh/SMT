@@ -374,9 +374,15 @@ function Editor() {
         </Button>
         <div className="flex-1" />
         <input className="field w-56" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} title="Deployment note" aria-label="Deployment note" />
-        <Button variant="primary" disabled={current === null || busy} onClick={() => void deploy()} title={deployState.tip}
-          data-testid="deploy-button" data-state={deployState.kind}
-          style={deployState.color ? { boxShadow: `0 0 0 2px var(--panel), 0 0 0 4px ${deployState.color}` } : undefined}>Deploy</Button>
+        {/* Deployed: nothing to send, so the button rests greyed with a check (the edge stays green). */}
+        <span title={deployState.tip} className="inline-flex rounded-lg" data-testid="deploy-edge"
+          style={deployState.color ? { boxShadow: `0 0 0 2px var(--panel), 0 0 0 4px ${deployState.color}` } : undefined}>
+          <Button variant={deployState.kind === "deployed" ? "default" : "primary"} className="w-28"
+            disabled={current === null || busy || deployState.kind === "deployed"} onClick={() => void deploy()}
+            data-testid="deploy-button" data-state={deployState.kind}>
+            {busy ? "Deploying…" : deployState.kind === "deployed" ? "✓ Deployed" : "Deploy"}
+          </Button>
+        </span>
       </Toolbar>
       <div className="grid min-h-0 flex-1 grid-cols-[240px_minmax(0,1fr)_300px]">
         <aside className="flex min-h-0 flex-col border-r border-line bg-panel" data-testid="editor-left">

@@ -49,6 +49,7 @@ export function ZoneEditor({ zones, readOnly, onApply, onClose }: {
   const video = videos?.find((v) => v.id === videoId);
   const rect = containRect(videoSize.w, videoSize.h, slot.w, slot.h);
   const problems = useMemo(() => zoneProblems(draft), [draft]);
+  const changed = JSON.stringify(draft) !== JSON.stringify(zones);
   const toPx = ([x, y]: Corner) => [x * rect.w, y * rect.h] as const;
   const fromEvent = (e: PointerEvent<SVGSVGElement>): Corner => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -171,7 +172,8 @@ export function ZoneEditor({ zones, readOnly, onApply, onClose }: {
             <Button className={`w-24 ${readOnly ? "invisible" : ""}`} disabled={Boolean(drawing) || draft.length >= MAX_ZONES} onClick={() => setDrawing([])} title="Draw a new zone">Add zone</Button>
             <div className="flex-1" />
             <Button className="w-16" onClick={onClose}>{readOnly ? "Close" : "Cancel"}</Button>
-            <Button variant="primary" className={`w-16 ${readOnly ? "invisible" : ""}`} disabled={problems.length > 0 || Boolean(drawing)} title={problems.join("\n") || "Use these zones"}
+            <Button variant="primary" className={`w-16 ${readOnly ? "invisible" : ""}`} disabled={!changed || problems.length > 0 || Boolean(drawing)}
+              title={problems.join("\n") || (changed ? "Use these zones" : "Nothing changed")}
               onClick={() => onApply(draft)}>Apply</Button>
           </div>
         </div>

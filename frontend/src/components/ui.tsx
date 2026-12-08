@@ -17,7 +17,7 @@ export function Button({ variant = "default", small, className = "", type = "but
   return (
     <button
       type={type}
-      className={`${size} ${look} inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45 ${className}`}
+      className={`${size} ${look} inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap transition-[scale,filter] duration-75 enabled:active:scale-[0.96] enabled:active:brightness-90 disabled:cursor-not-allowed disabled:opacity-45 ${className}`}
       {...rest}
     />
   );

@@ -84,6 +84,9 @@ export function DeploymentsPage() {
                     <td className="truncate px-2 font-mono" title={r.graph_hash}>{r.graph_hash?.slice(0, 8) ?? "–"}</td>
                     <td className="truncate px-2" title={r.station_id}>{fmtDate(r.deployed_at)}</td>
                     <td className="px-2 text-right">
+                      {active && (
+                        <Button small className="w-20" disabled title="This revision runs now">✓ Active</Button>
+                      )}
                       {!active && !r.error && (
                         <Button small className="w-20" variant={armed === `rb${r.revision}` ? "primary" : "default"}
                           title={`Deploy revision ${r.revision}'s graph again`}
