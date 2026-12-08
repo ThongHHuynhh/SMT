@@ -56,7 +56,11 @@ def _group(row: dict[str, Any], group_by: MetricGroup) -> str:
 
 
 def _number(row: dict[str, Any], field_name: str) -> float | None:
-    probe = Event(EventCategory(row["category"]), float(row["ts"]), str(row["camera_id"]),
+    try:
+        category = EventCategory(row["category"])
+    except ValueError:  # a category from a newer release: it has no number for this one
+        return None
+    probe = Event(category, float(row["ts"]), str(row["camera_id"]),
                   score=row.get("score"), evidence=row.get("evidence") or {})
     return number_of(probe, field_name)
 

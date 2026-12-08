@@ -8,7 +8,10 @@ First use case: two cameras, one station, one work item. Is its lid closed? Trac
 confirmed state, emit **one** closing event on a supported open → closed change, and give a
 pass / fail / unknown / missed inspection when the item leaves.
 
-Status: plan written 2026-12-08, waiting for the user's go. Nothing built yet.
+Status: user go 2026-12-08. Decisions: one webcam now, the second camera is optional
+(everything must work with one camera; fusion is an extra step); build P0-P5 straight,
+report after each phase, stop before P6; one Codex audit of the whole work at the end (no
+per-phase audit). P0 done.
 
 ```
 evidence ─► prediction ─► validated observation ─► entity (association) ─► fusion

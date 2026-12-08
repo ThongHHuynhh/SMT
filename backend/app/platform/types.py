@@ -26,6 +26,11 @@ class PortType(StrEnum):
     CROPS = "crops"
     ANSWERS = "answers"
     BOX_EMBEDDINGS = "box_embeddings"
+    # Typed VLM observations (app.platform.observations): versioned batches.
+    EVIDENCE = "evidence"
+    PREDICTIONS = "predictions"
+    OBSERVATIONS = "observations"
+    STATES = "states"
     ANY = "any"
 
 
@@ -42,6 +47,14 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
     PortType.CROPS: "Pictures cut from the camera when an event happened, one per event.",
     PortType.ANSWERS: "Answers of a vision model to a question about pictures, one each.",
     PortType.BOX_EMBEDDINGS: "Detector boxes, each with a feature vector of its picture.",
+    PortType.EVIDENCE: "Frames to ask about, with camera, session, frame times, regions and "
+                       "the monitor and entity they belong to.",
+    PortType.PREDICTIONS: "A vision model's raw answers, each tied to its evidence, model and "
+                          "prompt version.",
+    PortType.OBSERVATIONS: "Checked answers: a typed value (or why none) for one question about "
+                           "one entity over a time interval, with lineage.",
+    PortType.STATES: "Confirmed state per monitor, entity and question: value or unknown, "
+                     "candidate and progress, transition.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -62,6 +75,7 @@ class Frame:
     seq: int
     ts: float
     image: np.ndarray  # H x W x 3, uint8, BGR
+    session: str = ""  # source session: changes on each (re)connect; "" when not tracked
 
 
 Region = tuple[float, float, float, float]  # x, y, width, height as shares of the camera frame
@@ -80,6 +94,7 @@ class Clip:
     frames: np.ndarray  # N x H x W x 3, uint8, BGR
     timestamps: np.ndarray  # N, float64 seconds on the source clock
     region: Region = FULL_FRAME
+    session: str = ""  # source session of the frames ("" when the source does not track it)
 
     def __post_init__(self) -> None:
         if self.frames.ndim != 4 or self.frames.shape[0] == 0:
@@ -344,6 +359,14 @@ class EventCategory(StrEnum):
     TOUCHED = "touched"  # a point (e.g. a hand) began touching an object box
     RELEASED = "released"  # ... and stopped touching it
     SCHEDULED = "scheduled"  # a schedule node fired (every N seconds)
+    # Confirmed state (logic.state_events): the first state after a start is not an action.
+    STATE_ESTABLISHED = "state_established"
+    STATE_CHANGED = "state_changed"  # a supported change between two confirmed values
+    STATE_UNKNOWN = "state_unknown"  # expired, cleared, or the source session changed
+    FUSION_CONFLICT = "fusion_conflict"  # cameras disagree and the policy cannot choose
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"  # too few valid sources in time
+    INSPECTION_STARTED = "inspection_started"  # a trigger opened an inspection
+    INSPECTION_RESOLVED = "inspection_resolved"  # passed, failed, unknown or missed
 
 
 class VerificationStatus(StrEnum):
@@ -353,6 +376,7 @@ class VerificationStatus(StrEnum):
     UNKNOWN = "unknown"
     INSUFFICIENT_EVIDENCE = "insufficient_evidence"
     UNSUPPORTED = "unsupported"
+    MISSED = "missed"  # a required check never got its evidence before its deadline
 
 
 @dataclass(frozen=True, slots=True)

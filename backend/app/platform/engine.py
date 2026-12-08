@@ -31,7 +31,12 @@ from typing import Any
 from app.platform.async_jobs import AsyncJobs, Job
 from app.platform.context import ExecutionMode, NodeContext, NodeSkip, Services
 from app.platform.graph import CompiledGraph, CompiledNode
-from app.platform.registry import AsyncPolicy, SideEffect
+from app.platform.registry import (
+    AsyncPolicy,
+    SideEffect,
+    check_async_output,
+    merge_async_outputs,
+)
 from app.platform.types import Event, PortType
 
 log = logging.getLogger(__name__)
@@ -74,6 +79,8 @@ class Engine:
         # Preview must not reach outside the run, even from a node not flagged external.
         self.services = (dataclasses.replace(services, events=None, alerts=None, evidence=None)
                          if mode is ExecutionMode.PREVIEW else services)
+        if self.services.graph_hash is None:  # provenance of what nodes produce
+            self.services = dataclasses.replace(self.services, graph_hash=graph.hash)
         self.mode = mode
         self._lock = threading.Lock()
         self._states: dict[str, Any] = {}
@@ -240,8 +247,9 @@ class Engine:
             result.runs[node.id] = NodeRun(NodeStatus.SKIPPED, _elapsed_ms(node_started),
                                            "the engine is stopping")
             return
-        merged = {port.name: [item for out in step.outputs
-                              for item in out.get(port.name) or ()]
+        merged = {port.name: merge_async_outputs(
+                      port.type, [out[port.name] for out in step.outputs
+                                  if out.get(port.name) is not None])
                   for port in node.spec.outputs
                   if any(out.get(port.name) is not None for out in step.outputs)}
         if merged:  # a port no job filled stays absent, so nodes needing it skip
@@ -283,8 +291,13 @@ def _check_async_outputs(node: CompiledNode, produced: Any) -> None:
     if undeclared:
         raise RuntimeError(f"handler returned undeclared outputs {sorted(undeclared)}")
     for name, value in produced.items():
-        if value is not None and not isinstance(value, list | tuple):
-            raise TypeError(f"async output {name!r} must be a list, got {type(value).__name__}")
+        if value is not None:
+            port = node.spec.output(name)
+            assert port is not None  # undeclared outputs refused above
+            try:
+                check_async_output(port.type, value)
+            except TypeError as exc:
+                raise TypeError(f"async output {name!r}: {exc}") from None
 
 
 def _elapsed_ms(started: float) -> float:

@@ -16,7 +16,11 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.platform.context import NodeContext
+from app.platform.observations import BATCH_TYPES
 from app.platform.types import PORT_TYPE_DOCS, PortType
+
+# Batch port types an async node may output (a model's answers arrive as predictions).
+ASYNC_BATCH_TYPES = frozenset({PortType.PREDICTIONS})
 
 
 class Stage(StrEnum):
@@ -43,8 +47,28 @@ StateFactory = Callable[[Any], Any]
 # (ctx, inputs, params, reason) -> outputs that report a job that was skipped, failed or timed out
 FailureHandler = Callable[[NodeContext, dict[str, Any], Any, str], dict[str, Any]]
 
-# Outputs an async node may have: lists, so results of several jobs finished by one tick join.
-ASYNC_OUTPUT_TYPES = frozenset({PortType.EVENTS, PortType.ANSWERS})
+# Outputs an async node may have, so results of several jobs finished by one tick join: lists
+# (joined end to end) or versioned batches (joined by their own ``merge``).
+ASYNC_OUTPUT_TYPES = frozenset({PortType.EVENTS, PortType.ANSWERS, *ASYNC_BATCH_TYPES})
+
+
+def check_async_output(port_type: PortType, value: Any) -> None:
+    """Raise unless ``value`` is what an async output of ``port_type`` must be."""
+    batch = BATCH_TYPES.get(port_type)
+    if batch is not None:
+        if not isinstance(value, batch):
+            raise TypeError(f"async output of type {port_type.value} must be a "
+                            f"{batch.__name__}, got {type(value).__name__}")
+    elif not isinstance(value, list | tuple):
+        raise TypeError(f"async output must be a list, got {type(value).__name__}")
+
+
+def merge_async_outputs(port_type: PortType, values: list[Any]) -> Any:
+    """Join what several finished jobs gave on one port, oldest first."""
+    batch = BATCH_TYPES.get(port_type)
+    if batch is not None:
+        return batch.merge(values)
+    return [item for value in values for item in value]
 
 
 def valid_timeout(value: object) -> bool:
@@ -220,6 +244,9 @@ class Registry:
         return {
             "stages": [stage.value for stage in Stage],
             "port_types": {port.value: doc for port, doc in PORT_TYPE_DOCS.items()},
+            # Port types whose payload is a versioned batch, with the version they carry.
+            "port_schemas": {port.value: batch().schema_version
+                             for port, batch in BATCH_TYPES.items()},
             "nodes": [spec.to_dict() for spec in specs],
         }
 

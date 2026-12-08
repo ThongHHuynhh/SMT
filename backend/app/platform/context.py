@@ -32,6 +32,13 @@ class EvidenceSink(Protocol):
     def save(self, alert_id: str, clip: Clip) -> bool: ...
 
 
+class ObservationReader(Protocol):
+    """Recorded observations for a replay: those that became available by ``until_ts`` and
+    were not given to ``reader_id`` before (``Observation`` records, oldest first)."""
+
+    def due(self, reader_id: str, until_ts: float) -> Sequence[Any]: ...
+
+
 class AlertWriter(Protocol):
     def raise_alerts(self, ops: Sequence["AlertOp"]) -> list[str]: ...
 
@@ -70,6 +77,8 @@ class Services:
     examples_dir: Path | None = None  # example picture sets (Match examples)
     alerts: AlertWriter | None = None  # alert records (event manager)
     evidence: EvidenceSink | None = None  # alert clips; new fields go last: positional callers
+    observations: ObservationReader | None = None  # recorded observations (replay only)
+    graph_hash: str | None = None  # of the running graph; the engine fills it in
 
 
 @dataclass(slots=True)

@@ -19,6 +19,11 @@ const KNOWN: Record<string, string> = {
   boolean: "#eab308",
   records: "#a855f7",
   image: "#14b8a6",
+  // Typed VLM observations (versioned batches; see backend app/platform/observations.py)
+  evidence: "#0891b2",
+  predictions: "#7c3aed",
+  observations: "#2563eb",
+  states: "#059669",
   any: "#9ca3af",
 };
 

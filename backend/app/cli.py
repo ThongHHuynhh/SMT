@@ -13,6 +13,7 @@ from app.cli_control import add_control_commands
 from app.cli_detect import add_detect_commands
 from app.cli_examples import add_example_commands
 from app.cli_learning import add_learning_commands
+from app.cli_replay import add_replay_commands
 from app.core.settings import Settings, get_settings
 from app.learning.prototypes import PrototypeError, check_prototypes
 from app.models.catalog import default_catalog
@@ -29,6 +30,7 @@ from app.platform.graph import (
 )
 from app.platform.registry import default_registry
 from app.runtime.frame_buffer import FrameBuffer
+from app.runtime.replay import ReplayError
 from app.runtime.runner import OfflineRunner
 from app.runtime.sources import SourceError, VideoFileSource
 from app.storage.alerts import AlertStore
@@ -194,6 +196,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_example_commands(sub)
     add_assist_commands(sub)
     add_control_commands(sub)
+    add_replay_commands(sub)
     return parser
 
 
@@ -205,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     except GraphError as exc:
         print(json.dumps({"error": "invalid graph", "detail": str(exc),
                           "issues": [i.to_dict() for i in exc.issues]}), file=sys.stderr)
-    except (SourceError, DeploymentNotFound, PrototypeError, RuntimeError) as exc:
+    except (SourceError, DeploymentNotFound, PrototypeError, ReplayError, RuntimeError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
     return 2
 
