@@ -248,9 +248,11 @@ class EventStore:
 
 
     def between(self, start: datetime, end: datetime, *, where: EventFilter | None = None,
-                station_id: str | None = None, limit: int = 1_000_000
+                station_id: str | None = None, limit: int = 1_000_000,
+                revisions: Sequence[int] | None = None, node_id: str | None = None
                 ) -> tuple[list[dict[str, Any]], bool]:
-        """Events recorded in [start, end), oldest first, and whether ``limit`` cut it."""
+        """Events recorded in [start, end), oldest first, and whether ``limit`` cut it.
+        ``revisions``: only these deployment revisions; ``node_id``: only this node's."""
         query = (select(EventRow)
                  .where(EventRow.recorded_at >= start.astimezone(UTC),
                         EventRow.recorded_at < end.astimezone(UTC))
@@ -259,6 +261,10 @@ class EventStore:
             query = query.where(*self.conditions(where))
         if station_id:
             query = query.where(EventRow.station_id == station_id)
+        if revisions is not None:
+            query = query.where(EventRow.deployment_revision.in_(list(revisions)))
+        if node_id:
+            query = query.where(EventRow.node_id == node_id)
         with Session(self._engine) as session:
             rows = session.scalars(query.limit(limit + 1)).all()
             out = [{name: _json_value(getattr(row, name)) for name in _COLUMNS}

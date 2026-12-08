@@ -26,7 +26,8 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-Period = Literal["hour", "shift", "day"]
+Period = Literal["5min", "hour", "shift", "day"]
+FIVE_MINUTES = 300.0
 _SHIFT = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -152,6 +153,13 @@ class Calendar:
         last = self.local(end).date() + timedelta(days=2)
         if period == "shift":
             spans = self._shift_spans(first, last)
+        elif period == "5min":  # a fixed length: every zone in use is whole 5 minutes off UTC
+            a = t0 // FIVE_MINUTES * FIVE_MINUTES
+            spans = []
+            while a < t1:
+                label = f"{self.local(datetime.fromtimestamp(a, UTC)):%Y-%m-%d %H:%M}"
+                spans.append((a, a + FIVE_MINUTES, label))
+                a += FIVE_MINUTES
         else:
             cuts = self._cuts(first, last, period)
             spans = [(a, b, label) for (a, label), (b, _) in zip(cuts, cuts[1:], strict=False)]

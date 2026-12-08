@@ -395,6 +395,7 @@ class RecordStore:
             out = [{"event_id": r.inspection_id, "category": "inspection_resolved",
                     "ts": r.trigger_ts, "recorded_at": _row_dict(r)["resolved_at"],
                     "station_id": r.station_id, "camera_id": r.camera_id,
+                    "deployment_revision": r.deployment_revision,
                     "verification": verification.get(r.status, "unknown"),
                     "observed_action": r.action, "subject": f"state:{r.predicate}",
                     "track_id": r.entity_id[:64], "zone_id": None, "score": None,

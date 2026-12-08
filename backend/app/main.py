@@ -17,6 +17,7 @@ from app.api.alert_routes import alert_router
 from app.api.assist_routes import router as assist_router
 from app.api.camera_routes import router as camera_router
 from app.api.control_routes import router as control_router
+from app.api.dashboard_routes import router as dashboard_router
 from app.api.inspection_routes import inspection_router, occurrence_router
 from app.api.learning_routes import router as learning_router
 from app.api.library_routes import router as library_router
@@ -31,6 +32,7 @@ from app.assist.prompt import system_prompt_with_examples
 from app.control.devices import DeviceStore
 from app.control.stations import StationDeployments
 from app.core.settings import Role, Settings, get_settings
+from app.dashboard.store import LayoutStore
 from app.edge.sync import EdgeSync
 from app.learning.jobs import LearningJobs
 from app.learning.service import Library
@@ -138,6 +140,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.deployments = deployments
     api.state.live = live
     api.state.cameras = None if live is None else CameraStore(data / "cameras")
+    api.state.layouts = LayoutStore(data / "dashboards")
     api.state.sync = sync
     api.state.videos = videos
     api.state.procedures = procedures
@@ -164,6 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(library_router)
     api.include_router(live_router)
     api.include_router(camera_router)
+    api.include_router(dashboard_router)
     api.include_router(metrics_router)
     api.include_router(assist_router)
     api.include_router(learning_router)

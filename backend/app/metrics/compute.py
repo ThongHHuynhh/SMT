@@ -23,7 +23,8 @@ from app.platform.types import Event, EventCategory, VerificationStatus
 
 Measure = Literal["count", "distinct_tracks", "sum", "mean", "p50", "p95", "max",
                   "share_of_time", "rate", "state_time"]
-MetricGroup = Literal["none", "zone", "subject", "track", "action", "camera", "station"]
+MetricGroup = Literal["none", "zone", "subject", "track", "action", "camera", "station",
+                      "node", "result"]
 NUMBER_MEASURES = {"sum", "mean", "p50", "p95", "max", "share_of_time"}
 MAX_GROUPS = 8  # more groups fold into "other"
 
@@ -68,7 +69,8 @@ def unit_of(spec: MetricSpec) -> str:
 
 def _group(row: dict[str, Any], group_by: MetricGroup) -> str:
     key = {"zone": "zone_id", "subject": "subject", "track": "track_id",
-           "action": "observed_action", "camera": "camera_id", "station": "station_id"}
+           "action": "observed_action", "camera": "camera_id", "station": "station_id",
+           "node": "node_id", "result": "verification"}
     value = row.get(key[group_by]) if group_by != "none" else ""
     return str(value) if value else ""
 
@@ -222,8 +224,17 @@ def compute(spec: MetricSpec, rows: list[dict[str, Any]], start: datetime, end: 
         out.append({"start": b.start.isoformat(), "end": b.end.isoformat(), "label": b.label,
                     "value": _round(_value(spec, in_bucket, seconds)), "groups": groups,
                     "events": len(in_bucket)})
+    totals: list[dict[str, Any]] = []
+    if grouping:  # each group over the whole range (donut, bar by group)
+        whole: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in rows:
+            whole.setdefault(key_of(row), []).append(row)
+        totals = [{"name": name, "kind": kind, "value": _round(_value(spec, whole[(kind, name)],
+                                                                      t1 - t0))}
+                  for kind, name in sorted(whole, key=sort_key)]
     return {"spec": spec.model_dump(mode="json"), "unit": unit_of(spec), "buckets": out,
-            "total": _round(_value(spec, rows, t1 - t0)), "events_read": len(rows)}
+            "total": _round(_value(spec, rows, t1 - t0)), "group_totals": totals,
+            "events_read": len(rows)}
 
 
 def _state_time(spec: MetricSpec, rows: list[dict[str, Any]], buckets: list[Bucket], t0: float,
