@@ -1,0 +1,393 @@
+{
+ "id": "three-step-procedure",
+ "title": "Three-step procedure",
+ "monitor": "procedure",
+ "default_name": "lid-steps",
+ "description": "Pick, place, then a confirmed lid closing, checked as a recipe.",
+ "details": "Steps 1 and 2 start when a hand enters the pick and place zones; step 3 is the vision model's confirmed change to 'lid closed' (2 of 3 answers). Process recipe flags missed and out-of-order steps; while the lid's state is unknown a skipped step is unverified, not missing, and after a restart earlier steps of the first cycle are unverified too. Draw the zones and set the lid region.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 2.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "pose",
+   "type": "inference.pose",
+   "params": {},
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "points",
+   "type": "select.pose_points",
+   "params": {
+    "parts": [
+     "hand"
+    ]
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   },
+   "share": [
+    "parts"
+   ]
+  },
+  {
+   "id": "zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "{name}-pick",
+      "polygon": [
+       [
+        0.1,
+        0.5
+       ],
+       [
+        0.3,
+        0.5
+       ],
+       [
+        0.3,
+        0.8
+       ],
+       [
+        0.1,
+        0.8
+       ]
+      ]
+     },
+     {
+      "id": "{name}-place",
+      "polygon": [
+       [
+        0.4,
+        0.5
+       ],
+       [
+        0.6,
+        0.5
+       ],
+       [
+        0.6,
+        0.8
+       ],
+       [
+        0.4,
+        0.8
+       ]
+      ]
+     }
+    ],
+    "subject": "hand:*"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "lid-evidence",
+   "type": "select.evidence_window",
+   "params": {
+    "monitor_id": "{name}",
+    "trigger": "interval",
+    "every_s": 2.0,
+    "entity": "fixed",
+    "entity_id": "{name}",
+    "x": 0.25,
+    "y": 0.2,
+    "width": 0.5,
+    "height": 0.6
+   },
+   "position": {
+    "x": 960,
+    "y": 200
+   }
+  },
+  {
+   "id": "lid-observe",
+   "type": "inference.observe",
+   "params": {
+    "predicate": "lid_closed",
+    "question": "Is the lid of the item closed?",
+    "answer_type": "yes_no"
+   },
+   "position": {
+    "x": 1200,
+    "y": 200
+   }
+  },
+  {
+   "id": "lid-validate",
+   "type": "logic.validate_observations",
+   "params": {},
+   "position": {
+    "x": 1440,
+    "y": 200
+   }
+  },
+  {
+   "id": "lid-confirm",
+   "type": "logic.stabilize_state",
+   "params": {
+    "monitors": [
+     "{name}"
+    ]
+   },
+   "position": {
+    "x": 1680,
+    "y": 200
+   }
+  },
+  {
+   "id": "lid-events",
+   "type": "logic.state_events",
+   "params": {
+    "name": "{name}-lid",
+    "emit": [
+     "changed",
+     "unknown"
+    ],
+    "changed_to": [
+     "true"
+    ]
+   },
+   "position": {
+    "x": 1920,
+    "y": 200
+   }
+  },
+  {
+   "id": "merge",
+   "type": "logic.merge_events",
+   "params": {},
+   "position": {
+    "x": 2160,
+    "y": 0
+   }
+  },
+  {
+   "id": "steps",
+   "type": "logic.step_events",
+   "params": {
+    "steps": [
+     {
+      "id": "pick",
+      "start": {
+       "categories": [
+        "zone_entered"
+       ],
+       "zone_id": "{name}-pick"
+      }
+     },
+     {
+      "id": "place",
+      "start": {
+       "categories": [
+        "zone_entered"
+       ],
+       "zone_id": "{name}-place"
+      }
+     },
+     {
+      "id": "close-lid",
+      "start": {
+       "categories": [
+        "state_changed"
+       ],
+       "action": "{name}-lid"
+      }
+     }
+    ]
+   },
+   "position": {
+    "x": 2400,
+    "y": 0
+   }
+  },
+  {
+   "id": "gaps",
+   "type": "logic.merge_events",
+   "params": {},
+   "position": {
+    "x": 2640,
+    "y": 0
+   }
+  },
+  {
+   "id": "process",
+   "type": "logic.process",
+   "params": {
+    "steps": [
+     {
+      "id": "pick"
+     },
+     {
+      "id": "place"
+     },
+     {
+      "id": "close-lid"
+     }
+    ],
+    "name": "{name}",
+    "timeout_s": 120,
+    "visibility_gaps": true,
+    "restart_unverified": true
+   },
+   "position": {
+    "x": 2880,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "pose",
+   "target_port": "clip"
+  },
+  {
+   "source": "pose",
+   "source_port": "pose",
+   "target": "points",
+   "target_port": "pose"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "zones",
+   "target_port": "points"
+  },
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "lid-evidence",
+   "target_port": "clip"
+  },
+  {
+   "source": "lid-evidence",
+   "source_port": "evidence",
+   "target": "lid-observe",
+   "target_port": "evidence"
+  },
+  {
+   "source": "lid-observe",
+   "source_port": "predictions",
+   "target": "lid-validate",
+   "target_port": "predictions"
+  },
+  {
+   "source": "lid-validate",
+   "source_port": "observations",
+   "target": "lid-confirm",
+   "target_port": "observations"
+  },
+  {
+   "source": "lid-confirm",
+   "source_port": "states",
+   "target": "lid-events",
+   "target_port": "states"
+  },
+  {
+   "source": "zones",
+   "source_port": "events",
+   "target": "merge",
+   "target_port": "a"
+  },
+  {
+   "source": "lid-events",
+   "source_port": "events",
+   "target": "merge",
+   "target_port": "b"
+  },
+  {
+   "source": "merge",
+   "source_port": "events",
+   "target": "steps",
+   "target_port": "events"
+  },
+  {
+   "source": "steps",
+   "source_port": "events",
+   "target": "gaps",
+   "target_port": "a"
+  },
+  {
+   "source": "lid-events",
+   "source_port": "events",
+   "target": "gaps",
+   "target_port": "b"
+  },
+  {
+   "source": "gaps",
+   "source_port": "events",
+   "target": "process",
+   "target_port": "events"
+  }
+ ],
+ "rules": [
+  {
+   "name": "unverified-step",
+   "when": {
+    "categories": [
+     "possible_missing_step"
+    ],
+    "verification": [
+     "insufficient_evidence"
+    ]
+   },
+   "level": "warn",
+   "message": "Not seen: {expected}",
+   "shared": true
+  },
+  {
+   "name": "missed-step",
+   "when": {
+    "categories": [
+     "possible_missing_step"
+    ]
+   },
+   "level": "alert",
+   "message": "Missed {expected}",
+   "shared": true
+  },
+  {
+   "name": "wrong-order",
+   "when": {
+    "categories": [
+     "unexpected_action"
+    ]
+   },
+   "level": "warn",
+   "message": "Unexpected {action}, expected {expected}",
+   "shared": true
+  },
+  {
+   "name": "products",
+   "when": {
+    "categories": [
+     "cycle_started",
+     "product_completed"
+    ]
+   },
+   "level": "info",
+   "shared": true
+  }
+ ]
+}

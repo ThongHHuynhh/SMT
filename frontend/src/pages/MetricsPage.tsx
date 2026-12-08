@@ -17,8 +17,10 @@ const MEASURES: { value: MetricMeasure; label: string; tip: string }[] = [
   { value: "p95", label: "95th percentile", tip: "95% of values are at or below this" },
   { value: "max", label: "Max", tip: "Largest value" },
   { value: "share_of_time", label: "Share of time", tip: "Seconds in the events as a share of the period, e.g. idle time" },
+  { value: "rate", label: "Rate", tip: "Share (%) of the events that also match Rate of, e.g. failed inspections" },
+  { value: "state_time", label: "State time", tip: "Seconds a state was confirmed (unknown time not counted); Value = the state, e.g. true" },
 ];
-const NUMBER_MEASURES = new Set<MetricMeasure>(["sum", "mean", "p50", "p95", "max", "share_of_time"]);
+const NUMBER_MEASURES = new Set<MetricMeasure>(["sum", "mean", "p50", "p95", "max", "share_of_time", "state_time"]);
 const RANGES = [{ key: "24h", label: "24 h", hours: 24 }, { key: "7d", label: "7 days", hours: 24 * 7 }, { key: "30d", label: "30 days", hours: 24 * 30 }] as const;
 type RangeKey = (typeof RANGES)[number]["key"];
 const BLANK: MetricSpec = { name: "", title: "", where: {}, measure: "count", field_name: "seconds", period: "hour", group_by: "none" };
@@ -256,11 +258,15 @@ export function MetricsPage() {
               <select id="m-measure" className="field" value={spec.measure} title={MEASURES.find((m) => m.value === spec.measure)?.tip} onChange={(e) => set("measure", e.target.value as MetricMeasure)}>
                 {MEASURES.map((m) => <option key={m.value} value={m.value} title={m.tip}>{m.label}</option>)}
               </select>
-              <label htmlFor="m-field" className={`text-muted ${numberMeasure ? "" : "invisible"}`} title="score, or a number in the events' evidence (e.g. seconds)">Number</label>
+              <label htmlFor="m-field" className={`text-muted ${numberMeasure ? "" : "invisible"}`} title={spec.measure === "state_time" ? "The state value: true, false, a choice" : "score, or a number in the events' evidence (e.g. seconds)"}>{spec.measure === "state_time" ? "Value" : "Number"}</label>
               <input id="m-field" className={`field ${numberMeasure ? "" : "invisible"}`} value={spec.field_name} onChange={(e) => set("field_name", e.target.value)} />
               <label htmlFor="m-period" className="text-muted">Per</label>
               <select id="m-period" className="field" value={spec.period} onChange={(e) => set("period", e.target.value as MetricPeriod)}>
                 <option value="hour">hour</option><option value="shift">shift</option><option value="day">day</option>
+              </select>
+              <label htmlFor="m-source" className="text-muted" title="events: stored events. inspections: resolved inspections with their current (corrected) result">From</label>
+              <select id="m-source" className="field" value={spec.source ?? "events"} onChange={(e) => set("source", e.target.value as "events" | "inspections")}>
+                <option value="events">events</option><option value="inspections">inspections</option>
               </select>
               <label htmlFor="m-group" className="text-muted" title="Also split values by this (table)">Split by</label>
               <select id="m-group" className="field" value={spec.group_by} onChange={(e) => set("group_by", e.target.value as MetricGroup)}>
@@ -270,6 +276,10 @@ export function MetricsPage() {
             <div className="flex min-w-0 flex-col gap-2 text-xs">
               <span className="text-muted" title="Which stored events the metric uses">Events</span>
               <EventFilterField id="m-where" value={spec.where} categories={categories} readOnly={false} onChange={(f) => set("where", (f ?? {}) as Record<string, unknown>)} />
+              <div className={`flex flex-col gap-2 ${spec.measure === "rate" ? "" : "invisible"}`} data-testid="metric-rate-of">
+                <span className="text-muted" title="The share of the events above that also match this">Rate of</span>
+                <EventFilterField id="m-rate-of" value={spec.rate_of ?? {}} categories={categories} readOnly={false} onChange={(f) => set("rate_of", (f ?? {}) as Record<string, unknown>)} />
+              </div>
               <div className="mt-auto flex gap-2">
                 <Button className={`w-20 ${savedName ? "" : "invisible"}`} variant="danger" disabled={busy} onClick={() => void remove()} title="Delete this metric">Delete</Button>
                 <div className="flex-1" />

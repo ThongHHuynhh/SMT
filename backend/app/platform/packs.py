@@ -11,17 +11,19 @@ manager rules it needs. Adding it to a graph under a name:
   a node whose params hold one of the listed values (e.g. a real-time detector model; a
   param left at its default does not match), else the pack adds its own; ``share_min``
   raises numeric params of a reused node to at least the given value (e.g. its fps);
-- the other nodes get ids ``<name>-<id>`` and ``ui.group = <name>`` (the editor colours
-  the group; the engine ignores ``ui``), placed below the graph; a shared node added new
+- the other nodes get ids ``<name>-<id>``, ``ui.group = <name>`` (the editor colours
+  the group) and ``ui.pack = <pack id>@<version>`` (provenance: records made by the node name
+  the pack; the graph hash ignores ``ui``), placed below the graph; a shared node added new
   keeps its own id and no group, since later packs reuse it;
 - a ``camera_id`` param takes the camera of the graph's first camera window, so every
-  window reads the one camera a station runs;
+  window reads the one camera a station runs, unless the node says ``keep_camera`` (the
+  second camera of a two-camera pack);
 - its rules go to the graph's Event manager (one is added when there is none), named
   ``<name>-<rule>``; a rule marked ``shared`` is added once per graph under its own name
   (e.g. one "missed step" rule for every recipe).
 
-The result is a plain graph: nothing records that a pack was used, and it compiles like
-any other. Problems (a zone still to draw, a taught set to pick) show when it is checked.
+The result is a plain graph that compiles like any other; only ``ui.pack`` records which
+pack added a node. Problems (a zone still to draw, a taught set to pick) show when it is checked.
 """
 
 from pathlib import Path
@@ -54,6 +56,8 @@ class PackNode(BaseModel):
         "Reuse only a node whose params hold one of these values."))
     share_min: dict[str, float] = Field(default_factory=dict, description=(
         "Raise these numeric params of a reused node to at least this."))
+    keep_camera: bool = Field(default=False, description=(
+        "Keep this node's own camera_id (a second camera) instead of the graph's first."))
 
 
 class PackRule(BaseModel):
@@ -72,6 +76,7 @@ class Pack(BaseModel):
     details: str = Field(default="", max_length=2000)
     monitor: str = Field(description="safety, action or procedure")
     default_name: str = Field(pattern=r"^[A-Za-z0-9_\-]{1,24}$")
+    version: int = Field(default=1, ge=1, description="Raised when the pack's nodes change.")
     nodes: list[PackNode]
     edges: list[GraphEdge] = Field(default_factory=list)
     rules: list[PackRule] = Field(default_factory=list)
@@ -79,7 +84,7 @@ class Pack(BaseModel):
     def summary(self) -> dict[str, Any]:
         return {"id": self.id, "title": self.title, "description": self.description,
                 "details": self.details, "monitor": self.monitor,
-                "default_name": self.default_name}
+                "default_name": self.default_name, "version": self.version}
 
 
 def load_packs(folder: Path) -> dict[str, Pack]:
@@ -133,7 +138,7 @@ def add_pack(graph: GraphSpec, pack: Pack, name: str) -> tuple[GraphSpec, dict[s
     report: dict[str, list[str]] = {"added": [], "reused": [], "changed": []}
     for item in pack.nodes:
         params = _fill(item.params, name)
-        if camera is not None and "camera_id" in params:
+        if camera is not None and "camera_id" in params and not item.keep_camera:
             params["camera_id"] = camera
         existing = next((n for n in out.nodes if n.type == item.type and all(
             n.params.get(key) in allowed for key, allowed in item.share_when.items())),
@@ -168,7 +173,8 @@ def add_pack(graph: GraphSpec, pack: Pack, name: str) -> tuple[GraphSpec, dict[s
         taken.add(node_id)
         ids[item.id] = node_id
         out.nodes.append(GraphNode(
-            id=node_id, type=item.type, params=params, ui={"group": name} if own else {},
+            id=node_id, type=item.type, params=params,
+            ui={"group": name, "pack": f"{pack.id}@{pack.version}"} if own else {},
             position=NodePosition(x=item.position.x, y=bottom + 200 + item.position.y)))
         report["added"].append(node_id)
     wires = {(e.source, e.source_port, e.target, e.target_port) for e in out.edges}

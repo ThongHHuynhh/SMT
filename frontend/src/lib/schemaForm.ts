@@ -22,6 +22,7 @@ export type FormField = {
   labels?: Record<string, string>; // from "x-option-labels": display names for enum options
   categories?: string[]; // list widgets: event categories their filters may pick
   itemEnums?: Record<string, string[]>; // list widgets: choices per item property
+  columns?: string[]; // "table" widget: the item properties, one column each
 };
 
 const enumOf = (s: JSONSchema): string[] | null =>
@@ -109,6 +110,8 @@ export function schemaToFields(schema: JSONSchema): FormField[] {
         const choices = enumOf(deref(v, schema));
         if (choices) field.itemEnums[k] = choices;
       }
+      if (widget === "multi") field.options = enumOf(item) ?? [];
+      if (widget === "table") field.columns = Object.keys(item.properties ?? {});
     }
     if (widget === "event_filter") {
       // The category choices live in the filter's own schema: categories.items.enum.

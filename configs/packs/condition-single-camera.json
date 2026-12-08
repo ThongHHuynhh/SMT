@@ -1,0 +1,175 @@
+{
+ "id": "condition-single-camera",
+ "title": "Confirmed condition",
+ "monitor": "action",
+ "default_name": "lid",
+ "description": "Ask the vision model every 2 s; act only on a confirmed change.",
+ "details": "Every 2 s a picture of the region goes to the vision model with one focused question (Observe). Strict reading (Validate answers) keeps unclear answers out; Confirm state needs 2 of the last 3 answers from different frames, so one wrong answer changes nothing. State events gives one event per confirmed change (the first state after a start is 'established', not a change). Change the question, predicate and region; observations and transitions are stored for review.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 2.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "evidence",
+   "type": "select.evidence_window",
+   "params": {
+    "monitor_id": "{name}",
+    "trigger": "interval",
+    "every_s": 2.0,
+    "entity": "fixed",
+    "entity_id": "{name}",
+    "x": 0.25,
+    "y": 0.2,
+    "width": 0.5,
+    "height": 0.6
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   }
+  },
+  {
+   "id": "observe",
+   "type": "inference.observe",
+   "params": {
+    "predicate": "lid_closed",
+    "question": "Is the lid of the item closed?",
+    "answer_type": "yes_no"
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "validate",
+   "type": "logic.validate_observations",
+   "params": {},
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "confirm",
+   "type": "logic.stabilize_state",
+   "params": {
+    "monitors": [
+     "{name}"
+    ]
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  },
+  {
+   "id": "events",
+   "type": "logic.state_events",
+   "params": {
+    "name": "{name}"
+   },
+   "position": {
+    "x": 1200,
+    "y": 0
+   }
+  },
+  {
+   "id": "store",
+   "type": "result.store_records",
+   "params": {},
+   "position": {
+    "x": 1200,
+    "y": 160
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "evidence",
+   "target_port": "clip"
+  },
+  {
+   "source": "evidence",
+   "source_port": "evidence",
+   "target": "observe",
+   "target_port": "evidence"
+  },
+  {
+   "source": "observe",
+   "source_port": "predictions",
+   "target": "validate",
+   "target_port": "predictions"
+  },
+  {
+   "source": "validate",
+   "source_port": "observations",
+   "target": "confirm",
+   "target_port": "observations"
+  },
+  {
+   "source": "confirm",
+   "source_port": "states",
+   "target": "events",
+   "target_port": "states"
+  },
+  {
+   "source": "validate",
+   "source_port": "observations",
+   "target": "store",
+   "target_port": "observations"
+  },
+  {
+   "source": "confirm",
+   "source_port": "states",
+   "target": "store",
+   "target_port": "states"
+  }
+ ],
+ "rules": [
+  {
+   "name": "changed",
+   "when": {
+    "categories": [
+     "state_changed"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  },
+  {
+   "name": "established",
+   "when": {
+    "categories": [
+     "state_established"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  },
+  {
+   "name": "unknown",
+   "when": {
+    "categories": [
+     "state_unknown"
+    ],
+    "action": "{name}"
+   },
+   "level": "warn",
+   "message": "{action}: state unknown (no confirmed answer)",
+   "cooldown_s": 60
+  }
+ ]
+}

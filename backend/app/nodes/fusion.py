@@ -44,7 +44,8 @@ class EntityMapping(BaseModel):
 
 
 class AssociateParams(BaseModel):
-    mappings: list[EntityMapping] = Field(default_factory=list, max_length=64, description=(
+    mappings: list[EntityMapping] = Field(default_factory=list, max_length=64,
+                                          json_schema_extra={"x-widget": "table"}, description=(
         "First matching row wins. Fixed station layout only: cameras are not matched by "
         "appearance."))
     unmapped: Literal["drop", "keep"] = Field(default="drop", description=(
@@ -126,8 +127,10 @@ class FuseParams(BaseModel):
             "Positive answer is enough; a negative needs Negative coverage. "
             "preferred_source: the first camera in Preferred with a valid answer decides."))
     cameras: list[str] = Field(default_factory=lambda: ["cam0", "cam1"], min_length=1,
-                               max_length=8, description="Required cameras.")
+                               max_length=8, json_schema_extra={"x-widget": "list"},
+                               description="Required cameras.")
     preferred: list[str] = Field(default_factory=list, max_length=8,
+                                 json_schema_extra={"x-widget": "list"},
                                  description="preferred_source: camera order.")
     align_s: float = Field(default=1.0, ge=0, le=30, description=(
         "Observations whose frames lie this close in time are about the same moment."))
@@ -145,7 +148,7 @@ class FuseParams(BaseModel):
     recheck_s: float = Field(default=2.0, ge=0, le=30, description="Length of each recheck.")
     emit: list[Literal["conflict", "insufficient"]] = Field(
         default_factory=lambda: ["conflict", "insufficient"],  # type: ignore[arg-type]
-        description="Events for these outcomes.")
+        json_schema_extra={"x-widget": "multi"}, description="Events for these outcomes.")
 
     @field_validator("cameras", "preferred")
     @classmethod

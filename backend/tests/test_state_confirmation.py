@@ -409,3 +409,18 @@ def test_existing_answer_events_unchanged_beside_observe():
     assert out["events"][0].category is EventCategory.STATE_CHECKED
     assert out["events"][0].evidence["read_as"] == "yes"
 
+
+
+def test_pack_provenance_reaches_the_evidence():
+    from app.platform.graph import GraphSpec
+    from app.platform.packs import add_pack, load_packs
+
+    packs = load_packs(REPO / "configs" / "packs")
+    graph, _ = add_pack(GraphSpec(nodes=[]), packs["condition-single-camera"], "lid")
+    compiled = compile_graph(graph, default_registry)
+    engine = Engine(compiled, Services())
+    assert engine.services.node_packs["lid-evidence"] == "condition-single-camera@1"
+    services = dataclasses.replace(engine.services, node_packs={"n": "condition-single-camera@1"})
+    out, _ = run("select.evidence_window", {"clip": grid_clip(0, 30)},
+                 {"trigger": "interval"}, services=services)  # run() names the node "n"
+    assert out["evidence"].items[0].provenance.pack == "condition-single-camera@1"

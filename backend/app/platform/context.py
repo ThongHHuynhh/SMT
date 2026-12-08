@@ -93,6 +93,8 @@ class Services:
     observations: ObservationReader | None = None  # recorded observations (replay only)
     graph_hash: str | None = None  # of the running graph; the engine fills it in
     records: RecordWriter | None = None  # observations, transitions, inspections
+    # node id -> pack id@version that added it (from the graph's ui; the engine fills it in)
+    node_packs: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

@@ -7,6 +7,7 @@ import { portColor } from "../lib/ports";
 import { EventFilterField, TextField } from "../components/fields";
 import { parseZones } from "../lib/zones";
 import { PolicyRulesField, StepRulesField } from "./RuleLists";
+import { ListField, MultiField, TableField } from "./ListFields";
 import { ZoneEditor } from "./ZoneEditor";
 
 const NULL = "__null__";
@@ -161,6 +162,12 @@ function ParamField({ field, params, onChange, readOnly }: {
     control = <PrototypesField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
   } else if (field.widget === "zones") {
     control = <ZonesField id={id} value={effective} readOnly={readOnly} onChange={(z) => onChange(field.key, z)} />;
+  } else if (field.widget === "list") {
+    control = <ListField id={id} value={effective} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
+  } else if (field.widget === "multi") {
+    control = <MultiField id={id} value={effective} options={field.options.map(String)} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
+  } else if (field.widget === "table") {
+    control = <TableField id={id} value={effective} columns={field.columns ?? []} enums={field.itemEnums ?? {}} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
   } else if (field.widget === "event_filter") {
     control = <EventFilterField id={id} value={set ? raw : field.default} categories={field.options.map(String)} readOnly={readOnly} onChange={(f) => onChange(field.key, f)} />;
   } else if (field.kind === "boolean") {

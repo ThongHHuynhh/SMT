@@ -140,10 +140,12 @@ class StateMachine:
         rows = []
         for t in self.trackers.values():
             candidate, count, needed, _ = self._candidate(t)
+            pending = candidate is not None and candidate != t.state  # gathering support
             rows.append({"monitor_id": t.monitor_id, "entity_id": t.entity_id,
                          "predicate": t.predicate, "state": t.state,
-                         "known": t.state is not None, "candidate": candidate,
-                         "progress": count, "needed": needed,
+                         "known": t.state is not None,
+                         "candidate": candidate if pending else None,
+                         "progress": count if pending else 0, "needed": needed if pending else 0,
                          "confirmed_ts": t.confirmed_ts,
                          "last_supported_ts": t.last_supported_ts,
                          "expires_ts": self._expires(t), "decisions": list(t.decisions),

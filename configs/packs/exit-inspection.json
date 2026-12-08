@@ -1,0 +1,299 @@
+{
+ "id": "exit-inspection",
+ "title": "Exit inspection",
+ "monitor": "action",
+ "default_name": "exit",
+ "description": "Each item leaving the station gets pass, fail, unknown or missed.",
+ "details": "An object found by name (YOLOE, needs the yoloe extra) and followed (ByteTrack) that leaves the zone opens an inspection. Two pictures of that object go to the vision model; the inspection passes or fails on its answer, is unknown when the answers were unclear, and missed when none came within 30 s, so every item has an outcome. A late answer never changes it. Inspections are stored (Results \u2192 Inspections) and can be corrected with a reason.",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 1.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "detect",
+   "type": "inference.detect",
+   "params": {
+    "model": "yoloe-26s",
+    "prompts": [
+     "mug"
+    ],
+    "fps": 10
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   },
+   "share": [
+    "prompts"
+   ],
+   "share_when": {
+    "model": [
+     "yoloe-26s",
+     "yoloe-26m"
+    ]
+   },
+   "share_min": {
+    "fps": 10
+   }
+  },
+  {
+   "id": "points",
+   "type": "select.detection_points",
+   "params": {
+    "labels": [
+     "mug"
+    ],
+    "tracker": "bytetrack"
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "zones",
+   "type": "logic.zones",
+   "params": {
+    "zones": [
+     {
+      "id": "{name}",
+      "polygon": [
+       [
+        0.1,
+        0.2
+       ],
+       [
+        0.5,
+        0.2
+       ],
+       [
+        0.5,
+        0.9
+       ],
+       [
+        0.1,
+        0.9
+       ]
+      ]
+     }
+    ],
+    "subject": "object:mug"
+   },
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "evidence",
+   "type": "select.evidence_window",
+   "params": {
+    "monitor_id": "{name}",
+    "where": {
+     "categories": [
+      "zone_exited"
+     ],
+     "zone_id": "{name}"
+    },
+    "entity": "track",
+    "entity_id": "{name}",
+    "delay_s": 0.5,
+    "follow": "track",
+    "frames": 2,
+    "span_s": 0.5
+   },
+   "position": {
+    "x": 960,
+    "y": 0
+   }
+  },
+  {
+   "id": "observe",
+   "type": "inference.observe",
+   "params": {
+    "predicate": "lid_closed",
+    "question": "Is the lid of the mug closed?",
+    "answer_type": "yes_no"
+   },
+   "position": {
+    "x": 1200,
+    "y": 0
+   }
+  },
+  {
+   "id": "validate",
+   "type": "logic.validate_observations",
+   "params": {},
+   "position": {
+    "x": 1440,
+    "y": 0
+   }
+  },
+  {
+   "id": "inspect",
+   "type": "logic.correlate_events",
+   "params": {
+    "mode": "inspect",
+    "where": {
+     "categories": [
+      "zone_exited"
+     ],
+     "zone_id": "{name}"
+    },
+    "resolve": "observation",
+    "monitor_id": "{name}",
+    "predicate": "lid_closed",
+    "expected": "true",
+    "deadline_s": 30,
+    "entity": "track",
+    "entity_id": "{name}",
+    "name": "{name}"
+   },
+   "position": {
+    "x": 1680,
+    "y": 0
+   }
+  },
+  {
+   "id": "store",
+   "type": "result.store_records",
+   "params": {},
+   "position": {
+    "x": 1920,
+    "y": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "detect",
+   "target_port": "clip"
+  },
+  {
+   "source": "detect",
+   "source_port": "detections",
+   "target": "points",
+   "target_port": "detections"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "zones",
+   "target_port": "points"
+  },
+  {
+   "source": "zones",
+   "source_port": "events",
+   "target": "evidence",
+   "target_port": "events"
+  },
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "evidence",
+   "target_port": "clip"
+  },
+  {
+   "source": "points",
+   "source_port": "points",
+   "target": "evidence",
+   "target_port": "points"
+  },
+  {
+   "source": "evidence",
+   "source_port": "evidence",
+   "target": "observe",
+   "target_port": "evidence"
+  },
+  {
+   "source": "observe",
+   "source_port": "predictions",
+   "target": "validate",
+   "target_port": "predictions"
+  },
+  {
+   "source": "zones",
+   "source_port": "events",
+   "target": "inspect",
+   "target_port": "events"
+  },
+  {
+   "source": "validate",
+   "source_port": "observations",
+   "target": "inspect",
+   "target_port": "observations"
+  },
+  {
+   "source": "validate",
+   "source_port": "observations",
+   "target": "store",
+   "target_port": "observations"
+  },
+  {
+   "source": "inspect",
+   "source_port": "events",
+   "target": "store",
+   "target_port": "events"
+  }
+ ],
+ "rules": [
+  {
+   "name": "failed",
+   "when": {
+    "categories": [
+     "inspection_resolved"
+    ],
+    "action": "{name}",
+    "verification": [
+     "deviation"
+    ]
+   },
+   "level": "alert",
+   "message": "{action}: inspection failed",
+   "group_by": "track",
+   "cooldown_s": 30
+  },
+  {
+   "name": "unclear",
+   "when": {
+    "categories": [
+     "inspection_resolved"
+    ],
+    "action": "{name}",
+    "verification": [
+     "unknown",
+     "missed"
+    ]
+   },
+   "level": "warn",
+   "message": "{action}: inspection without a result",
+   "group_by": "track",
+   "cooldown_s": 30
+  },
+  {
+   "name": "passed",
+   "when": {
+    "categories": [
+     "inspection_resolved"
+    ],
+    "action": "{name}",
+    "verification": [
+     "verified"
+    ]
+   },
+   "level": "info"
+  }
+ ]
+}

@@ -4,6 +4,7 @@ import { api, errorText, type Deployment, type EventRow, type LiveConfig, type L
 import { useCatalog } from "../catalog";
 import { AlertBanner, beep, useOpenAlerts } from "../components/alerts";
 import { PoseOverlay, ZonesOverlay } from "../components/media";
+import { modelsText, queueText, StatesPanel } from "../components/states";
 import { ProcedurePanel, recipesOf } from "../components/procedure";
 import { Button, Empty, fmtDate, SectionTitle, StatusLine, Toggle, type Tone } from "../components/ui";
 import { backoffMs, Latest } from "../lib/async";
@@ -77,6 +78,7 @@ export function LivePage() {
   const [views, setViews] = useState<Record<string, unknown>>({});
   const [events, setEvents] = useState<EventRow[]>([]);
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
+  const [cameraId, setCameraId] = useState<string>(""); // "" = the first camera
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: Tone }>({ text: "", tone: "muted" });
   const [showOverlay, setShowOverlay] = useState(true);
@@ -146,12 +148,12 @@ export function LivePage() {
   // Camera frames, one request at a time; a failure waits longer each time (1 s … 10 s).
   // A new run clears the picture and restarts the loop, dropping requests of the old run.
   const frameStep = useCallback(async (signal: AbortSignal) => {
-    const blob = await api.liveFrame(signal);
+    const blob = await api.liveFrame(signal, cameraId || undefined);
     if (signal.aborted) return true;
     const url = URL.createObjectURL(blob);
     setFrameUrl((old) => { if (old) URL.revokeObjectURL(old); return url; });
     return true;
-  }, [runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [runId, cameraId]); // eslint-disable-line react-hooks/exhaustive-deps
   useLoop(running, frameStep, useCallback((ok: boolean, f: number) => (ok ? FRAME_MS : backoffMs(f)), []));
   useEffect(() => setFrameUrl((old) => { if (old) URL.revokeObjectURL(old); return null; }), [running, runId]);
 
@@ -196,7 +198,9 @@ export function LivePage() {
   // Overlay clock: the newest frame of any pose or box track (each track holds its own frames).
   const poseTime = Math.max(0, ...[...tracks, ...boxes].map((t) => t.frames.at(-1)?.ts ?? 0));
   const lastTs = ticks.at(-1)?.ts ?? 0; // open stays started at or before the newest tick
-  const camera = status?.camera;
+  const cameras = status?.cameras ?? [];
+  const shownCamera = cameraId || cameras[0]?.id || "";
+  const camera = cameras.length > 1 ? cameras.find((c) => c.id === shownCamera) ?? status?.camera : status?.camera;
   const failing = Object.entries(status?.failing_nodes ?? {});
   const dirty = Boolean(draft && status && JSON.stringify(draft) !== JSON.stringify(status.config));
   const wanted = Boolean(status?.want_running);
@@ -208,12 +212,17 @@ export function LivePage() {
   return (
     <>
       <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)]">
-        <aside className="flex min-h-0 flex-col border-r border-line bg-panel" data-testid="live-left">
+        <aside className="flex min-h-0 flex-col overflow-y-auto border-r border-line bg-panel" data-testid="live-left">
           <SectionTitle>Camera</SectionTitle>
           <div className="flex flex-col gap-2 px-3 pb-3">
-            <input className="field" value={draft?.source ?? ""} aria-label="Source" placeholder="0"
-              title="USB camera index (0, 1 …), rtsp:// or http(s):// stream, or video:<id> to play a library video"
-              onChange={(e) => draft && setDraft({ ...draft, source: e.target.value })} disabled={!draft} />
+            {draft?.cameras?.length ? (
+              <input className="field" readOnly aria-label="Source" value={draft.cameras.map((c) => c.id).join(", ")}
+                title={`Several cameras, set in the live settings (cameras): ${draft.cameras.map((c) => `${c.id} = ${c.source}`).join(", ")}`} />
+            ) : (
+              <input className="field" value={draft?.source ?? ""} aria-label="Source" placeholder="0"
+                title="USB camera index (0, 1 …), rtsp:// or http(s):// stream, or video:<id> to play a library video"
+                onChange={(e) => draft && setDraft({ ...draft, source: e.target.value })} disabled={!draft} />
+            )}
             <div className="flex items-center gap-2">
               <label htmlFor="live-stride" className="text-xs text-muted" title="Seconds between ticks (0.1–10)">Stride</label>
               <input id="live-stride" className="field w-16" inputMode="decimal" value={draft?.stride_s ?? ""} disabled={!draft}
@@ -234,8 +243,11 @@ export function LivePage() {
             <dt className="text-muted">Running</dt><dd>{running ? uptime(status?.started_at ?? null) : "–"}</dd>
             <dt className="text-muted">Ticks</dt><dd title="Ticks run · dropped (too slow)">{running && status?.stats ? `${status.stats.ticks} · ${status.stats.ticks_dropped} dropped` : "–"}</dd>
             <dt className="text-muted">Tick time</dt><dd>{running && status?.stats?.tick_ms_p50 != null ? `${status.stats.tick_ms_p50} ms` : "–"}</dd>
+            <dt className="text-muted" title="Vision models loaded at start (Live settings: warmup)">Models</dt><dd className="truncate" title={Object.entries(status?.models ?? {}).map(([n, m]) => `${n}: ${m}`).join(" · ")}>{running ? modelsText(status?.models) : "–"}</dd>
+            <dt className="text-muted" title="Vision-model work: waiting, oldest wait, time per answer, refused or timed out">Model queue</dt><dd className="truncate" title={queueText(status?.async)}>{running ? queueText(status?.async) : "–"}</dd>
             <dt className="text-muted">Nodes</dt><dd className={`truncate ${failing.length ? "text-danger" : ""}`} title={failing.map(([n, m]) => `${n}: ${m}`).join("\n")}>{running ? (failing.length ? `${failing.length} failing` : "OK") : "–"}</dd>
           </dl>
+          {running && <StatesPanel views={views} />}
           {recipes.map((r) => <ProcedurePanel key={r.node} recipe={r} view={running ? views[r.node] as ProcedureView | undefined : undefined} now={lastTs} />)}
           <SectionTitle>Counts</SectionTitle>
           <div className="flex flex-col gap-1 px-3 pb-3" data-testid="live-counts">
@@ -263,6 +275,15 @@ export function LivePage() {
             )}
           </div>
           <div className="flex h-7 shrink-0 items-center gap-3">
+            {cameras.length > 1 && (
+              <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-line" role="group" aria-label="Camera" data-testid="camera-switch">
+                {cameras.map((c, i) => (
+                  <button key={c.id} type="button" aria-pressed={shownCamera === c.id} onClick={() => setCameraId(i === 0 ? "" : c.id)}
+                    title={`${c.connected ? "connected" : `not connected${c.error ? `: ${c.error}` : ""}`} · ${c.fps} fps · ${c.frames} frames`}
+                    className={`h-7 w-16 text-xs ${i ? "border-l border-line" : ""} ${shownCamera === c.id ? "bg-accent text-accent-fg" : "bg-panel hover:bg-raised"} ${c.connected ? "" : "text-warn"}`}>{c.id}</button>
+                ))}
+              </div>
+            )}
             <span className={zones.length || tracks.length || boxes.length ? "" : "invisible"}><Toggle checked={showOverlay} onChange={setShowOverlay} label="Overlay" title="Draw zones, hands, body and objects over the camera" /></span>
             <AlertBanner alerts={open.alerts} onAcknowledged={open.refresh} />
             <Toggle checked={sound} onChange={(v) => { setSound(v); saveSound(v); if (v) beep(); }} label="Sound" title="Beep on each new alert-level alert" />

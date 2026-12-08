@@ -171,6 +171,7 @@ def _take(ctx: NodeContext, clip: Clip, state: EvidenceState, params: EvidencePa
         trigger_event_id=event.event_id if event else None,
         provenance=Provenance(node_id=ctx.node_id, graph_hash=services.graph_hash,
                               deployment_revision=services.deployment_revision,
+                              pack=services.node_packs.get(ctx.node_id),
                               policy_version=policy_version(params)),
         images=tuple(images), trigger=event)
 
@@ -269,6 +270,7 @@ class ObserveParams(BaseModel):
     answer_type: AnswerType = Field(default="yes_no",
                                     description="yes/no, one of Choices, or a number.")
     choices: list[str] = Field(default_factory=list, max_length=12,
+                               json_schema_extra={"x-widget": "list"},
                                description="choice: the allowed answers.")
     timeout_s: float = Field(default=60.0, gt=0, le=600, description=(
         "Give up on a piece of evidence after this many seconds (the first also loads the "
@@ -390,7 +392,8 @@ class ValidateParams(BaseModel):
         "Accept only an answer that is exactly an allowed word or number. Off: the first "
         "yes/no word, first number or the one choice named (older Check answers rules)."))
     unobservable: list[str] = Field(default_factory=lambda: list(DEFAULT_UNOBSERVABLE),
-                                    max_length=24, description=(
+                                    max_length=24,
+                                    json_schema_extra={"x-widget": "list"}, description=(
                                         "Answers meaning the model could not see it."))
 
 
@@ -442,6 +445,7 @@ class AnswersToObservationsParams(BaseModel):
     predicate: SafeName = Field(default="state", description="What was asked, e.g. lid_closed.")
     answer_type: AnswerType = Field(default="yes_no", description="How to read the answers.")
     choices: list[str] = Field(default_factory=list, max_length=12,
+                               json_schema_extra={"x-widget": "list"},
                                description="choice: the allowed answers.")
     entity: Literal["fixed", "track", "zone"] = Field(
         default="fixed", description="Which item: fixed name, the trigger's track or zone.")
@@ -502,7 +506,8 @@ def answers_to_observations(ctx: NodeContext, inputs: dict,
 
 
 class RecordedObservationsParams(BaseModel):
-    cameras: list[str] = Field(default_factory=list, max_length=16, description=(
+    cameras: list[str] = Field(default_factory=list, max_length=16,
+                               json_schema_extra={"x-widget": "list"}, description=(
         "Only observations of these cameras (fused records: @fused). Empty: all."))
 
 

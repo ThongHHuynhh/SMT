@@ -49,8 +49,10 @@ class StabilizeParams(BaseModel):
         "A different value confirmed within this long after the state became unknown "
         "counts as a change. 0: always 'established'."))
     monitors: list[SafeName] = Field(default_factory=list, max_length=16,
+                                     json_schema_extra={"x-widget": "list"},
                                      description="Only these monitors. Empty: all.")
     predicates: list[SafeName] = Field(default_factory=list, max_length=16,
+                                       json_schema_extra={"x-widget": "list"},
                                        description="Only these predicates. Empty: all.")
 
     @model_validator(mode="after")
@@ -107,10 +109,12 @@ EMIT_ALL: tuple[EmitKind, ...] = ("changed", "established", "unknown")
 class StateEventsParams(BaseModel):
     name: SafeName = Field(default="state", description="Action name in its events.")
     emit: list[EmitKind] = Field(default_factory=lambda: list(EMIT_ALL),
+                                 json_schema_extra={"x-widget": "multi"},
                                  description=(
                                      "changed: a supported change (an action). established: "
                                      "first state after start or reconnect. unknown: lost."))
-    changed_to: list[str] = Field(default_factory=list, max_length=16, description=(
+    changed_to: list[str] = Field(default_factory=list, max_length=16,
+                                  json_schema_extra={"x-widget": "list"}, description=(
         "changed / established: only when the new value is one of these (true, false, a "
         "choice, a number). Empty: any."))
 

@@ -1,0 +1,336 @@
+{
+ "id": "cross-check-two-cameras",
+ "title": "Two-camera cross-check",
+ "monitor": "action",
+ "default_name": "lid-2cam",
+ "description": "Both cameras must agree before a state counts.",
+ "details": "Each camera (cam0, cam1; set both in Live settings \u2192 cameras) asks the vision model about the item every 2 s. Same item on each camera names it the same; Cross-check cameras pairs answers about the same moment (frame times within 1 s, waiting at most 4 s) and needs both to agree. A disagreement or a camera that cannot see is never a value: Confirm state ignores it, a disagreement warns. Change the question, region and policy (any valid positive, preferred camera).",
+ "nodes": [
+  {
+   "id": "window",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam0",
+    "seconds": 2.0
+   },
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "share": true
+  },
+  {
+   "id": "window-cam1",
+   "type": "input.window",
+   "params": {
+    "camera_id": "cam1",
+    "seconds": 2.0
+   },
+   "position": {
+    "x": 0,
+    "y": 160
+   },
+   "share": true,
+   "share_when": {
+    "camera_id": [
+     "cam1"
+    ]
+   },
+   "keep_camera": true
+  },
+  {
+   "id": "cam0-evidence",
+   "type": "select.evidence_window",
+   "params": {
+    "monitor_id": "{name}",
+    "trigger": "interval",
+    "every_s": 2.0,
+    "entity": "fixed",
+    "entity_id": "{name}",
+    "x": 0.25,
+    "y": 0.2,
+    "width": 0.5,
+    "height": 0.6
+   },
+   "position": {
+    "x": 240,
+    "y": 0
+   }
+  },
+  {
+   "id": "cam0-observe",
+   "type": "inference.observe",
+   "params": {
+    "predicate": "lid_closed",
+    "question": "Is the lid of the item closed?",
+    "answer_type": "yes_no"
+   },
+   "position": {
+    "x": 480,
+    "y": 0
+   }
+  },
+  {
+   "id": "cam0-validate",
+   "type": "logic.validate_observations",
+   "params": {},
+   "position": {
+    "x": 720,
+    "y": 0
+   }
+  },
+  {
+   "id": "cam1-evidence",
+   "type": "select.evidence_window",
+   "params": {
+    "monitor_id": "{name}",
+    "trigger": "interval",
+    "every_s": 2.0,
+    "entity": "fixed",
+    "entity_id": "{name}",
+    "x": 0.25,
+    "y": 0.2,
+    "width": 0.5,
+    "height": 0.6
+   },
+   "position": {
+    "x": 240,
+    "y": 160
+   }
+  },
+  {
+   "id": "cam1-observe",
+   "type": "inference.observe",
+   "params": {
+    "predicate": "lid_closed",
+    "question": "Is the lid of the item closed?",
+    "answer_type": "yes_no"
+   },
+   "position": {
+    "x": 480,
+    "y": 160
+   }
+  },
+  {
+   "id": "cam1-validate",
+   "type": "logic.validate_observations",
+   "params": {},
+   "position": {
+    "x": 720,
+    "y": 160
+   }
+  },
+  {
+   "id": "merge",
+   "type": "logic.merge_observations",
+   "params": {},
+   "position": {
+    "x": 960,
+    "y": 80
+   }
+  },
+  {
+   "id": "same",
+   "type": "logic.associate_entity",
+   "params": {
+    "mappings": [
+     {
+      "camera_id": "cam0",
+      "local": "{name}",
+      "entity_id": "{name}"
+     },
+     {
+      "camera_id": "cam1",
+      "local": "{name}",
+      "entity_id": "{name}"
+     }
+    ]
+   },
+   "position": {
+    "x": 1200,
+    "y": 80
+   }
+  },
+  {
+   "id": "cross-check",
+   "type": "logic.fuse_evidence",
+   "params": {
+    "policy": "all_required_agree",
+    "cameras": [
+     "cam0",
+     "cam1"
+    ],
+    "max_wait_s": 4.0
+   },
+   "position": {
+    "x": 1440,
+    "y": 80
+   }
+  },
+  {
+   "id": "confirm",
+   "type": "logic.stabilize_state",
+   "params": {
+    "monitors": [
+     "{name}"
+    ]
+   },
+   "position": {
+    "x": 1680,
+    "y": 80
+   }
+  },
+  {
+   "id": "events",
+   "type": "logic.state_events",
+   "params": {
+    "name": "{name}"
+   },
+   "position": {
+    "x": 1920,
+    "y": 80
+   }
+  },
+  {
+   "id": "store",
+   "type": "result.store_records",
+   "params": {},
+   "position": {
+    "x": 1920,
+    "y": 240
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "window",
+   "source_port": "clip",
+   "target": "cam0-evidence",
+   "target_port": "clip"
+  },
+  {
+   "source": "cam0-evidence",
+   "source_port": "evidence",
+   "target": "cam0-observe",
+   "target_port": "evidence"
+  },
+  {
+   "source": "cam0-observe",
+   "source_port": "predictions",
+   "target": "cam0-validate",
+   "target_port": "predictions"
+  },
+  {
+   "source": "window-cam1",
+   "source_port": "clip",
+   "target": "cam1-evidence",
+   "target_port": "clip"
+  },
+  {
+   "source": "cam1-evidence",
+   "source_port": "evidence",
+   "target": "cam1-observe",
+   "target_port": "evidence"
+  },
+  {
+   "source": "cam1-observe",
+   "source_port": "predictions",
+   "target": "cam1-validate",
+   "target_port": "predictions"
+  },
+  {
+   "source": "cam0-validate",
+   "source_port": "observations",
+   "target": "merge",
+   "target_port": "a"
+  },
+  {
+   "source": "cam1-validate",
+   "source_port": "observations",
+   "target": "merge",
+   "target_port": "b"
+  },
+  {
+   "source": "merge",
+   "source_port": "observations",
+   "target": "same",
+   "target_port": "observations"
+  },
+  {
+   "source": "same",
+   "source_port": "observations",
+   "target": "cross-check",
+   "target_port": "observations"
+  },
+  {
+   "source": "cross-check",
+   "source_port": "observations",
+   "target": "confirm",
+   "target_port": "observations"
+  },
+  {
+   "source": "confirm",
+   "source_port": "states",
+   "target": "events",
+   "target_port": "states"
+  },
+  {
+   "source": "merge",
+   "source_port": "observations",
+   "target": "store",
+   "target_port": "observations"
+  },
+  {
+   "source": "confirm",
+   "source_port": "states",
+   "target": "store",
+   "target_port": "states"
+  }
+ ],
+ "rules": [
+  {
+   "name": "changed",
+   "when": {
+    "categories": [
+     "state_changed"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  },
+  {
+   "name": "established",
+   "when": {
+    "categories": [
+     "state_established"
+    ],
+    "action": "{name}"
+   },
+   "level": "info"
+  },
+  {
+   "name": "unknown",
+   "when": {
+    "categories": [
+     "state_unknown"
+    ],
+    "action": "{name}"
+   },
+   "level": "warn",
+   "message": "{action}: state unknown (no confirmed answer)",
+   "cooldown_s": 60
+  },
+  {
+   "name": "conflict",
+   "when": {
+    "categories": [
+     "fusion_conflict"
+    ],
+    "action": "{name}"
+   },
+   "level": "warn",
+   "message": "{action}: the cameras disagree",
+   "cooldown_s": 60
+  }
+ ]
+}

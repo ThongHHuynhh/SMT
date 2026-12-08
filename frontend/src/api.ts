@@ -320,13 +320,31 @@ export type LiveTicks = {
   views?: Record<string, unknown>; // node id -> what it shows now (Process recipe: ProcedureView)
 };
 
-export type MetricMeasure = "count" | "distinct_tracks" | "sum" | "mean" | "p50" | "p95" | "max" | "share_of_time";
+export type MetricMeasure = "count" | "distinct_tracks" | "sum" | "mean" | "p50" | "p95" | "max" | "share_of_time" | "rate" | "state_time";
 export type MetricPeriod = "hour" | "shift" | "day";
 export type MetricGroup = "none" | "zone" | "subject" | "track" | "action" | "camera" | "station";
 export type MetricSpec = {
   name: string; title: string; where: Record<string, unknown>; measure: MetricMeasure;
   field_name: string; period: MetricPeriod; group_by: MetricGroup;
+  rate_of?: Record<string, unknown> | null; // rate: share of the events that also match this
+  source?: "events" | "inspections"; // inspections: current (corrected) results
 };
+export type InspectionStatus = "open" | "passed" | "failed" | "unknown" | "missed";
+export type Inspection = {
+  inspection_id: string; station_id: string; monitor_id: string; entity_id: string; predicate: string;
+  action: string | null; camera_id: string; trigger_event_id: string; cycle_id: string | null;
+  trigger_ts: number; deadline_ts: number | null; status: InspectionStatus; machine_status: InspectionStatus;
+  expected: unknown; observed: unknown; reason: string; evidence: Record<string, unknown>;
+  revision: number; synthetic: boolean; opened_at: string; resolved_at: string | null;
+};
+export type InspectionRevision = { inspection_id: string; revision: number; status: InspectionStatus; previous_status: InspectionStatus; reason: string; reviewer: string; created_at: string };
+export type ObservationRecord = {
+  observation_id: string; camera_id: string; source_session: string; value: unknown; validity: "valid" | "invalid" | "unobservable" | "failed";
+  reason: string; t_start: number; t_end: number; completed_ts: number; evidence_ids: string[];
+  frames: { camera_id: string; ts: number; region: number[] }[]; provenance: { model_id?: string | null; prompt_version?: string | null };
+  sources?: { camera_id: string; role: string; value: unknown }[]; outcome?: string | null; synthetic?: boolean;
+};
+export type InspectionDetail = Inspection & { revisions: InspectionRevision[]; observations: ObservationRecord[] };
 /** kind "none": events without the split value; "other": the folded tail. */
 export type MetricGroupValue = { name: string; kind: "value" | "none" | "other"; value: number | null };
 export type MetricBucket = { start: string; end: string; label: string; value: number | null; groups: MetricGroupValue[]; events: number };
@@ -370,8 +388,8 @@ export const api = {
   /** Ticks after `after`, oldest first; `more` means ask again. `open_stays`: who is in which zone now. */
   liveTicks: (after: number, signal?: AbortSignal) => get<LiveTicks>(`/live/ticks?after=${after}`, signal),
   /** The newest camera frame as a JPEG blob (404 until the first frame). */
-  liveFrame: async (signal?: AbortSignal) => {
-    const res = await fetch(`${BASE}/live/frame.jpg`, { signal, cache: "no-store" });
+  liveFrame: async (signal?: AbortSignal, camera?: string) => {
+    const res = await fetch(`${BASE}/live/frame.jpg${camera ? `?camera=${enc(camera)}` : ""}`, { signal, cache: "no-store" });
     if (!res.ok) throw new ApiError(res.status, res.status === 404 ? "No frame yet" : `HTTP ${res.status}`);
     return res.blob();
   },
@@ -413,6 +431,11 @@ export const api = {
     const qs = params.toString();
     return (await get<{ alerts: Alert[] }>(`/alerts${qs ? `?${qs}` : ""}`, signal)).alerts;
   },
+  inspections: async (status: InspectionStatus | "", signal?: AbortSignal) =>
+    (await get<{ inspections: Inspection[] }>(`/inspections?limit=500${status ? `&status=${status}` : ""}`, signal)).inspections,
+  inspection: (id: string) => get<InspectionDetail>(`/inspections/${enc(id)}`),
+  correctInspection: async (id: string, body: { status: InspectionStatus; reason: string; reviewer: string; base_revision: number }) =>
+    (await request<InspectionDetail>("POST", `/inspections/${enc(id)}/revisions`, body)).data,
   setAlert: async (id: string, action: "acknowledge" | "close") =>
     (await request<Alert>("POST", `/alerts/${enc(id)}/${action}`)).data,
   alertClipUrl: (id: string) => `${BASE}/alerts/${enc(id)}/clip`,

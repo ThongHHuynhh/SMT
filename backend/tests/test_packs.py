@@ -17,10 +17,11 @@ PACKS = load_packs(Path(__file__).resolve().parents[2] / "configs" / "packs")
 EMPTY = GraphSpec(nodes=[])
 
 
-def test_the_nine_packs_are_there():
+def test_the_packs_are_there():
     assert set(PACKS) == {"restricted-zone", "do-not-touch", "forbidden-action", "count-pieces",
                           "check-at-exit", "taught-procedure", "zone-procedure",
-                          "count-objects", "check-object-at-exit"}
+                          "count-objects", "check-object-at-exit", "condition-single-camera",
+                          "cross-check-two-cameras", "exit-inspection", "three-step-procedure"}
     assert {p.monitor for p in PACKS.values()} == {"safety", "action", "procedure"}
 
 
@@ -41,7 +42,8 @@ def test_all_packs_together_share_one_pose_detector_and_manager():
     types = Counter(n.type for n in graph.nodes)
     assert types["inference.pose"] == types["select.pose_points"] == 1
     assert types["inference.detect"] == types["result.event_manager"] == 1
-    assert types["input.window"] == 2  # the taught procedure needs its own 2 s window
+    # the taught procedure needs its own 2 s window; the cross-check reads a second camera
+    assert types["input.window"] == 3
     [manager] = [n for n in graph.nodes if n.type == "result.event_manager"]
     names = [r["name"] for r in manager.params["rules"]]
     assert len(names) == len(set(names))
@@ -74,7 +76,8 @@ def test_object_packs_add_their_own_detector_beside_a_slow_one():
     assert "conveyor-detect" in report["added"] and "detect" not in report["changed"]
     assert by_id["detect"].params == {"prompts": ["hot plate"], "fps": 2}  # untouched
     own = by_id["conveyor-detect"]
-    assert own.params["model"] == "yoloe-26s" and own.ui == {"group": "conveyor"}
+    assert own.params["model"] == "yoloe-26s"
+    assert own.ui == {"group": "conveyor", "pack": "count-objects@1"}  # pack provenance
     assert ("conveyor-detect", "conveyor-points") in {(e.source, e.target) for e in graph.edges}
     graph, report = add_pack(graph, PACKS["check-object-at-exit"], "station")
     assert "conveyor-detect" in report["reused"]  # the real-time one is shared
@@ -165,7 +168,7 @@ def test_names_are_checked():
 def test_packs_api(tmp_path):
     with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
         listed = client.get("/v1/packs").json()
-        assert len(listed) == 9 and {"id", "title", "description", "details"} <= set(listed[0])
+        assert len(listed) == 13 and {"id", "title", "description", "details"} <= set(listed[0])
         reply = client.post("/v1/packs/count-pieces/add",
                             json={"graph": {"nodes": [], "edges": []}, "name": "tray"})
         assert reply.status_code == 200, reply.text

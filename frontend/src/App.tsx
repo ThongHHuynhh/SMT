@@ -7,6 +7,7 @@ import { AlertsPage } from "./pages/AlertsPage";
 import { DeploymentsPage } from "./pages/DeploymentsPage";
 import { EditorPage } from "./pages/EditorPage";
 import { EventsPage } from "./pages/EventsPage";
+import { InspectionsPage } from "./pages/InspectionsPage";
 import { LabelPage } from "./pages/LabelPage";
 import { LivePage } from "./pages/LivePage";
 import { MetricsPage } from "./pages/MetricsPage";
@@ -29,6 +30,7 @@ const SUBS: Partial<Record<Route, SubTab[]>> = {
     { key: "metrics", label: "Metrics", tip: "Counts, rates and times per hour, shift or day" },
     { key: "events", label: "Events", tip: "Every stored event, newest first, with where it came from" },
     { key: "alerts", label: "Alerts", tip: "Alerts raised by the Event manager: acknowledge, close, play the clip" },
+    { key: "inspections", label: "Inspections", tip: "Each check's outcome with its evidence; correct it with a reason" },
   ],
 };
 
@@ -160,6 +162,7 @@ export function App() {
               {sub === "metrics" && <MetricsPage />}
               {sub === "events" && <EventsPage />}
               {sub === "alerts" && <AlertsPage />}
+              {sub === "inspections" && <InspectionsPage />}
             </TabbedPage>
           )}
         </main>

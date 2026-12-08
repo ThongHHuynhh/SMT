@@ -82,6 +82,11 @@ class Engine:
                          if mode is ExecutionMode.PREVIEW else services)
         if self.services.graph_hash is None:  # provenance of what nodes produce
             self.services = dataclasses.replace(self.services, graph_hash=graph.hash)
+        if not self.services.node_packs:
+            packs = {n.id: str(n.ui["pack"]) for n in graph.spec.nodes
+                     if isinstance(n.ui.get("pack"), str)}
+            if packs:
+                self.services = dataclasses.replace(self.services, node_packs=packs)
         self.mode = mode
         self._lock = threading.Lock()
         self._states: dict[str, Any] = {}
