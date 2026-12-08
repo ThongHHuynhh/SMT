@@ -305,6 +305,14 @@ function Editor() {
       }),
     }));
   };
+  const setParams = (values: Record<string, unknown>) => {
+    if (!selected) return;
+    const target = selected.id;
+    change((d) => ({
+      ...d,
+      nodes: d.nodes.map((n) => (n.id !== target ? n : { ...n, data: { ...n.data, params: { ...n.data.params, ...values } } })),
+    }));
+  };
   const renameNode = (newId: string): string | null => {
     if (!selected || newId === selected.id) return null;
     const old = selected.id;
@@ -406,6 +414,8 @@ function Editor() {
               params={selected.data.params}
               readOnly={false}
               onParam={setParam}
+              onParams={setParams}
+              camera={upstreamCamera(doc, selected.id)}
               onRename={renameNode}
               note={typeof selected.data.ui?.assist_note === "string" ? selected.data.ui.assist_note : undefined}
               takenIds={new Set(doc.nodes.filter((n) => n.id !== selected.id).map((n) => n.id))}
@@ -434,4 +444,21 @@ export function EditorPage() {
       <Editor />
     </ReactFlowProvider>
   );
+}
+
+/** The camera a node's pictures come from: the Camera window found upstream of it. */
+function upstreamCamera(doc: { nodes: { id: string; data: { type: string; params: Record<string, unknown> } }[]; edges: { source: string; target: string }[] }, id: string): string | undefined {
+  const seen = new Set<string>();
+  const queue = [id];
+  while (queue.length && seen.size < 64) {
+    const at = queue.shift()!;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    const node = doc.nodes.find((n) => n.id === at);
+    if (node?.data.type === "input.window") {
+      return typeof node.data.params.camera_id === "string" ? node.data.params.camera_id : "cam0";
+    }
+    queue.push(...doc.edges.filter((e) => e.target === at).map((e) => e.source));
+  }
+  return undefined;
 }

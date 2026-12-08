@@ -8,6 +8,7 @@ import { EventFilterField, TextField } from "../components/fields";
 import { parseZones } from "../lib/zones";
 import { PolicyRulesField, StepRulesField } from "./RuleLists";
 import { ListField, MultiField, TableField } from "./ListFields";
+import { RegionEditor, type Region } from "./RegionEditor";
 import { ZoneEditor } from "./ZoneEditor";
 
 const NULL = "__null__";
@@ -226,16 +227,29 @@ function ParamField({ field, params, onChange, readOnly }: {
   );
 }
 
-export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, onRename, takenIds, note }: {
+const REGION_KEYS = ["x", "y", "width", "height"] as const;
+
+export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, onParams, onRename, takenIds, note, camera }: {
   nodeId: string; spec: NodeType | undefined; nodeType: string; params: Record<string, unknown>; readOnly: boolean;
   onParam: (key: string, v: unknown) => void; onRename: (newId: string) => string | null; takenIds: Set<string>;
+  onParams?: (values: Record<string, unknown>) => void; // several params as one change (one undo step)
   note?: string; // why the drafting assistant chose this node
+  camera?: string; // the camera the node's pictures come from (its upstream Camera window)
 }) {
   const fields = useMemo(() => (spec ? schemaToFields(spec.params_schema) : []), [spec]);
   const [idError, setIdError] = useState<string | null>(null);
   useEffect(() => setIdError(null), [nodeId]);
   const known = new Set(fields.map((f) => f.key));
   const extra = Object.keys(params).filter((k) => !known.has(k));
+  const [drawing, setDrawing] = useState(false);
+  const hasRegion = REGION_KEYS.every((k) => known.has(k)) && Boolean(onParams);
+  const regionOf = (): Region => {
+    const value = (k: (typeof REGION_KEYS)[number]) => {
+      const raw = k in params ? params[k] : fields.find((f) => f.key === k)?.default;
+      return typeof raw === "number" ? raw : k === "x" || k === "y" ? 0 : 1;
+    };
+    return { x: value("x"), y: value("y"), width: value("width"), height: value("height") };
+  };
 
   return (
     <div className="flex min-h-0 flex-col" data-testid="inspector-node">
@@ -274,6 +288,18 @@ export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, o
         </details>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+        {hasRegion && (
+          <div className="px-3 py-1">
+            <Button small className="w-full" onClick={() => setDrawing(true)} data-testid="draw-region"
+              title={`Draw the region on a picture of camera ${camera ?? "cam0"} (a live frame when Live runs that camera)`}>
+              {readOnly ? "Show region…" : "Draw region…"}
+            </Button>
+          </div>
+        )}
+        {drawing && (
+          <RegionEditor region={regionOf()} camera={camera ?? "cam0"} readOnly={readOnly} onClose={() => setDrawing(false)}
+            onApply={(r) => { onParams?.({ x: r.x, y: r.y, width: r.width, height: r.height }); setDrawing(false); }} />
+        )}
         {fields.length === 0 && <div className="px-3 py-1 text-xs text-muted">No params</div>}
         {fields.map((f) => (
           <ParamField key={f.key} field={f} params={params} onChange={onParam} readOnly={readOnly} />
