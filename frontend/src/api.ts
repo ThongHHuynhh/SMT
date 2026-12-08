@@ -1,4 +1,5 @@
 // Typed client for docs/api-v1.md. Shapes mirror the contract; keep them in sync.
+import type { Layout, Level, Scope, Tree, Widget, WidgetData } from "./lib/dashboard";
 
 export type Issue = { severity: "error" | "warning"; message: string; node_id: string | null };
 
@@ -418,6 +419,14 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, res.status === 404 ? "No picture" : `HTTP ${res.status}`);
     return { blob: await res.blob(), kind: res.headers.get("X-Picture") ?? "", at: Number(res.headers.get("X-Picture-At") ?? 0) };
   },
+  dashboardTree: () => get<Tree>("/dashboard/tree"),
+  dashboardLayout: (level: Level, key: string) => get<{ layout: Layout; saved: boolean }>(`/dashboard/layout?level=${level}&key=${enc(key)}`),
+  saveDashboardLayout: async (level: Level, key: string, layout: Layout) =>
+    (await request<{ layout: Layout; saved: boolean }>("PUT", `/dashboard/layout?level=${level}&key=${enc(key)}`, layout)).data,
+  resetDashboardLayout: async (level: Level, key: string) =>
+    (await request<{ layout: Layout; saved: boolean }>("DELETE", `/dashboard/layout?level=${level}&key=${enc(key)}`)).data,
+  dashboardData: async (scope: Scope, widgets: Widget[], signal?: AbortSignal) =>
+    (await request<{ at: string; widgets: Record<string, WidgetData> }>("POST", "/dashboard/data", { scope, widgets }, { signal })).data,
   live: (signal?: AbortSignal) => get<LiveStatus>("/live", signal),
   setLiveConfig: async (config: LiveConfig) => (await request<LiveStatus>("PUT", "/live/config", config)).data,
   liveStart: async () => (await request<LiveStatus>("POST", "/live/start")).data,

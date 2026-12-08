@@ -27,7 +27,7 @@ export function shortLabel(label: string, period: string): string {
   const date = space < 0 ? label : label.slice(0, space);
   const rest = space < 0 ? "" : label.slice(space + 1);
   const md = date.slice(5);
-  if (period === "hour") return `${label.slice(11, 16)}${label.includes("again") ? "*" : ""}`;
+  if (period === "hour" || period === "5min") return `${label.slice(11, 16)}${label.includes("again") ? "*" : ""}`;
   if (period === "shift") return `${md} S${rest.replace(/\D/g, "")}`;
   return md;
 }

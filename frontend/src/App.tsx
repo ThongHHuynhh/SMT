@@ -5,6 +5,7 @@ import { TabbedPage, type SubTab } from "./components/subtabs";
 import { unsavedWork } from "./lib/dirty";
 import { AlertsPage } from "./pages/AlertsPage";
 import { DevicesPage, StationsPage } from "./pages/CamerasPage";
+import { DashboardPage } from "./pages/DashboardPage";
 import { DeploymentsPage } from "./pages/DeploymentsPage";
 import { EditorPage } from "./pages/EditorPage";
 import { EventsPage } from "./pages/EventsPage";
@@ -33,6 +34,7 @@ const SUBS: Partial<Record<Route, SubTab[]>> = {
     { key: "deployments", label: "Deployments", tip: "Deployed graph revisions and rollback" },
   ],
   results: [
+    { key: "dashboard", label: "Dashboard", tip: "Your dashboard per station, camera, workflow and node" },
     { key: "metrics", label: "Metrics", tip: "Counts, rates and times per hour, shift or day" },
     { key: "events", label: "Events", tip: "Every stored event, newest first, with where it came from" },
     { key: "alerts", label: "Alerts", tip: "Alerts raised by the Event manager: acknowledge, close, play the clip" },
@@ -169,6 +171,7 @@ export function App() {
               {sub === "stations" && <StationsPage />}
               {sub === "camera" && <LivePage />}
               {sub === "deployments" && <DeploymentsPage />}
+              {sub === "dashboard" && <DashboardPage />}
               {sub === "metrics" && <MetricsPage />}
               {sub === "events" && <EventsPage />}
               {sub === "alerts" && <AlertsPage />}
