@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "name": "Lid check, one camera: confirmed state and closing event",
+  "nodes": [
+    {"id": "window", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 2.0},
+     "position": {"x": 0, "y": 0}},
+    {"id": "evidence", "type": "select.evidence_window",
+     "params": {"monitor_id": "lid", "trigger": "interval", "every_s": 2.0, "entity": "fixed",
+                "entity_id": "item", "x": 0.25, "y": 0.2, "width": 0.5, "height": 0.6},
+     "position": {"x": 240, "y": 0}},
+    {"id": "observe", "type": "inference.observe",
+     "params": {"predicate": "lid_closed", "question": "Is the lid of the item closed?",
+                "answer_type": "yes_no"},
+     "position": {"x": 480, "y": 0}},
+    {"id": "validate", "type": "logic.validate_observations", "params": {},
+     "position": {"x": 720, "y": 0}},
+    {"id": "confirm", "type": "logic.stabilize_state",
+     "params": {"n": 2, "m": 3, "change_n": 2, "change_m": 3, "max_gap_s": 10, "expire_s": 30},
+     "position": {"x": 960, "y": 0}},
+    {"id": "lid-events", "type": "logic.state_events", "params": {"name": "lid"},
+     "position": {"x": 1200, "y": 0}},
+    {"id": "manager", "type": "result.event_manager",
+     "params": {"rules": [
+       {"name": "lid-closed", "when": {"categories": ["state_changed"], "action": "lid"},
+        "level": "info"},
+       {"name": "lid-established", "when": {"categories": ["state_established"], "action": "lid"},
+        "level": "info"},
+       {"name": "lid-unknown", "when": {"categories": ["state_unknown"], "action": "lid"},
+        "level": "warn", "message": "{action}: state unknown (no confirmed answer)",
+        "cooldown_s": 60}
+     ]},
+     "position": {"x": 1200, "y": 160}}
+  ],
+  "edges": [
+    {"source": "window", "source_port": "clip", "target": "evidence", "target_port": "clip"},
+    {"source": "evidence", "source_port": "evidence", "target": "observe", "target_port": "evidence"},
+    {"source": "observe", "source_port": "predictions", "target": "validate", "target_port": "predictions"},
+    {"source": "validate", "source_port": "observations", "target": "confirm", "target_port": "observations"},
+    {"source": "confirm", "source_port": "states", "target": "lid-events", "target_port": "states"}
+  ],
+  "ui": {}
+}

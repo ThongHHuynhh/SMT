@@ -11,7 +11,7 @@ pass / fail / unknown / missed inspection when the item leaves.
 Status: user go 2026-12-08. Decisions: one webcam now, the second camera is optional
 (everything must work with one camera; fusion is an extra step); build P0-P5 straight,
 report after each phase, stop before P6; one Codex audit of the whole work at the end (no
-per-phase audit). P0 done.
+per-phase audit). P0, P1 done.
 
 ```
 evidence ─► prediction ─► validated observation ─► entity (association) ─► fusion

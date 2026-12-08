@@ -206,6 +206,7 @@ class Prediction:
     completed_ts: float  # when the answer was ready (wall clock); never the observation time
     attempt: int = 1
     error: str | None = None
+    choices: tuple[str, ...] = ()  # the allowed answers of a choice question
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,6 +361,8 @@ class StateUpdate:
     reason: str = ""
     provenance: Provenance = Provenance()
     synthetic: bool = False
+    cameras: tuple[str, ...] = ()  # cameras behind the supporting observations
+    gap_s: float | None = None  # transition from unknown: how long the state was unknown
 
     @property
     def known(self) -> bool:
@@ -377,7 +380,7 @@ class StateUpdate:
                 "contradicting": list(self.contradicting),
                 "evidence_ids": list(self.evidence_ids), "cycle_id": self.cycle_id,
                 "reason": self.reason, "provenance": self.provenance.to_dict(),
-                "synthetic": self.synthetic}
+                "synthetic": self.synthetic, "cameras": list(self.cameras), "gap_s": self.gap_s}
 
 
 # --- batches ------------------------------------------------------------------------------

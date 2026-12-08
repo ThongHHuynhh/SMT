@@ -13,9 +13,10 @@ from app.nodes import (
     observe,
     pose,
     process,
+    state,
     video,
     zones,
 )
 
 __all__ = ["actions", "ask", "detect", "events", "examples", "flow", "logic", "manager",
-           "models", "observe", "pose", "process", "video", "zones"]
+           "models", "observe", "pose", "process", "state", "video", "zones"]
