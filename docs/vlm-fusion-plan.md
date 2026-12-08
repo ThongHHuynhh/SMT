@@ -181,3 +181,137 @@ real AWS; pushing to the remote.
 | 6 GB GPU: detector + in-process Qwen used ~5.8 GB with one camera | Two cameras share one VLM worker; measure in P3; Ollama / server model as the fallback |
 | VLM answer rate below what confirmation needs (0.3–2.3 s per answer) | N-of-M and hold defaults sized from measured rate in P1; status shows coverage |
 | No two-camera labelled recordings yet | P0–P5 run on fixtures and existing videos; P6 needs the user's clips |
+
+---
+
+# Part 2: continuous observation, task blocks, raw prompt, occurrences (C slices)
+
+Request (user, 2026-12-08, follow-up): observe a station continuously with Qwen3-VL 2B and
+count distinct actions across varied products without a detector or zone trigger. First use
+case: "a worker transfers an item into the finished-output area" → one event per confirmed
+release, release counts per period, evidence per event, explicit uncertain occurrences,
+coverage, failures and reporting delay. A release count is not a product count unless the
+monitor's definition and an evaluation say so. Everything in Part 1 stays (compatibility,
+provenance, fusion, state, correlation, procedures, metrics, tests). Status: plan only.
+
+```
+camera buffer ─► select.continuous_window ─► perception block (shared VLM task runner)
+   ─► logic.validate_observations ─► logic.track_occurrences ─► logic.finalize_occurrences
+   ─► event manager · metrics (distinct occurrence ids) · procedure · store
+```
+
+## C-1. What Part 1 already gives
+
+| Need | Reused as is | Gap |
+|---|---|---|
+| Evidence with frame times, regions, session, provenance | `EvidenceItem`, `FrameRef`, `select.evidence_window` | No continuous windows, no stable frame ids (`FrameRef.seq` unset), no gap / availability fields, no task version |
+| One focused VLM question | `inference.observe` + strict `validate_observations` | Only yes/no, choice, number; 24 answer tokens (`app/models/vlm.py` `MAX_NEW_TOKENS`) is too few for JSON; no action output |
+| Persistent condition | `logic.stabilize_state` | — (stays the condition path) |
+| One physical action across windows | — | `track_occurrences`, `finalize_occurrences` (new) |
+| Counting, alerts, procedures, inspections | event manager, metrics, `logic.process`, `correlate_events` | Count by distinct occurrence id; occurrence corrections |
+| Queue stats, warm-up, sessions | `AsyncJobs.stats`, `NodeSpec.warmup`, source sessions | Window-level coverage, live vs complete policy |
+
+## C-2. Contracts (C1)
+
+| Record | Fields added (all optional, defaults keep Part 1 records valid) |
+|---|---|
+| `FrameRef` | `frame_id` = `<source_session>:<seq>` (seq from the camera / file), so overlapping windows share frame ids |
+| `EvidenceItem` | `window_id`, `gaps` (missing spans inside the window), `available` (frames present / expected), `task` (kind@version), `frame_ids` |
+| `TaskSpec` (new, versioned) | kind (`condition`, `state`, `action`, `measure`, `raw`), name, definitions (condition text / allowed states with definitions / actions with completion criteria, exclusions, ambiguity rule / quantity with unit and bounds), examples (text), `min_frames`, `needs_motion`; `task_version` = hash of the spec |
+| `ActionCandidate` (new) | action, phase (`started`, `ongoing`, `completed`), frame indices *as sent* (the app maps them to frame ids and capture times; the model never gives times or ids), evidence text ≤ 200 chars |
+| `Observation` | `value_type` adds `action` (value = action name) with `phase`, `frame_ids`; `task_version` in provenance |
+| `OccurrenceUpdate` (new port `occurrences`) | occurrence_id (app-assigned), monitor, station, subject/location when known, action, status (`candidate`, `ongoing`, `completed`, `confirmed`, `uncertain`, `expired`, `interrupted`), first/last evidence time, supporting observation ids, distinct frame ids, reason, provenance |
+| Raw prompt result | raw text, status (`completed`, `truncated`, `failed`), `parsed` (only when a schema validated it), model / prompt / schema versions, timing, evidence provenance |
+
+Compatibility checks at compile time: a task with `needs_motion` (all actions) refuses
+evidence of fewer than `min_frames` frames (default 3); a single picture may only feed
+condition, state and measure tasks.
+
+## C-3. Nodes
+
+| Node | One line |
+|---|---|
+| `select.continuous_window` | Windows of `window_s` every `stride_s` (overlap = window − stride), `frames` sampled, region, `context` frames before; stable window and frame ids; reports skipped spans and windows with too few frames as coverage events; `policy` live / complete |
+| `inference.check_condition` | Condition definition → true / false / unknown |
+| `inference.observe_state` | Allowed states + definitions → one state or unknown |
+| `inference.observe_actions` | Action definitions, completion criteria, exclusions, ambiguity rule → 0..n action candidates with phase and frame indices (JSON, strictly validated) |
+| `inference.measure_scene` | Quantity definition, unit, bounds → number or unknown |
+| `inference.raw_prompt` | User prompt, Model, free text or custom JSON schema, token limit, temperature (where supported); never authorizes tools, endpoints or side effects; server URL stays the operator's setting |
+| `logic.map_observation` | Declarative table: JSON path in a validated raw result → predicate + value mapping + value type; output standard observations; unmapped or invalid → invalid observation, never a value |
+| `logic.track_occurrences` | Associates action observations into occurrences by shared frame ids, overlapping intervals, phase progression and subject / location when present (time alone never associates); duplicate frames do not strengthen; ambiguous association → `uncertain` |
+| `logic.finalize_occurrences` | Confirms an occurrence once completion is supported by distinct evidence (N of M windows, configurable), or ends it `uncertain` / `expired` / `interrupted`; one event per occurrence id |
+
+The four task blocks and `inference.observe` / `raw_prompt` share one runner
+(`app/models/vlm_tasks.py`: task spec → prompt + response schema → parse), one model
+catalogue (`ask_image` entries), one model cache key per model / device, and the engine's one
+async worker. `VisionModel.ask` gets an optional `max_tokens` (default 24 = today).
+
+Custom JSON schemas use a documented subset (object, array, string, number, integer,
+boolean, enum, required, min / max, maxItems, maxLength), validated in our code: `jsonschema`
+is not a dependency and arbitrary schema features are not needed.
+
+## C-4. Occurrences
+
+| Case | Rule |
+|---|---|
+| One release seen in 3 overlapping windows | Shared frame ids / overlapping intervals + same action → one occurrence, one event |
+| Two quick releases | Separate when their completion frames do not overlap and a `started` / gap lies between, or two completions in one window name different frame spans |
+| Begins and ends inside one window | One window with started + completed (or completed alone, if the task allows) creates and completes it |
+| Several actions in one window | Each candidate is tracked on its own |
+| Repeated `completed` predictions | Attach to the open completed occurrence; never a second count |
+| Duplicate evidence | Same frame ids add nothing to confirmation |
+| Ambiguous association | Occurrence marked `uncertain` with reason; counted separately as uncertain |
+| Source session change / redeploy | Open occurrences end `interrupted`; old observations fenced off |
+| Bounds | ≤ 128 open occurrences, ≤ 16 observations each, remembered ids ≤ 2048 |
+
+Counting = distinct confirmed occurrence ids (event ids derive from occurrence ids, so a
+retry stores one row). Window-level action counts are never summed. Corrections: occurrence
+revisions like inspection revisions (migration 0006: `occurrences`, `occurrence_revisions`);
+metrics read the current revision (source `occurrences`).
+
+## C-5. Runtime policies
+
+| Policy | Behaviour | Reported |
+|---|---|---|
+| `live` | Newest window first; a waiting window older than one stride is dropped and its span reported skipped | windows/s, queue depth and age, latency, dropped / failed windows, coverage %, reporting delay |
+| `complete` | Windows in order from the buffer while it holds them; when the buffer or queue bound is hit, the lost span is reported skipped (never silently); for full coverage of a recording use `vi run-station` / file runs | same, plus growing delay |
+
+Feasibility: `vi bench-continuous --video ... --window ... --stride ... --frames ...` measures
+real model latency per window on this machine and the shortest sustainable stride; nothing
+assumes a frame rate or promises real time.
+
+## C-6. UI and packs
+
+Packs: `continuous-action-counter` (release into finished-output area), `continuous-state`
+(condition / state every stride, confirmed), `raw-prompt-explore` (template, free text,
+nothing counted). Inspector / review: exact evidence sent (frame ids, times, regions, task
+version; pictures only while in memory on Live, not stored), raw and validated responses,
+observation → occurrence links, why confirmed or uncertain, model / prompt / task / graph
+versions; Results gains Occurrences beside Inspections.
+
+## C-7. Phases (order from the request)
+
+| ID | Build | Acceptance tests |
+|---|---|---|
+| C1 | Contracts above, task spec versions, frame ids, compatibility checks | Typed outputs; unknown ≠ false / 0; frame-reference validation; single picture refused for actions |
+| C2 | `select.continuous_window`, coverage events, replay of windows | Overlapping windows share frame ids; gaps and short windows reported; bounded memory; deterministic replay |
+| C3 | Shared task runner, four task blocks, `max_tokens` | Prompts / schemas from versioned config; invalid, truncated and failed responses; one model load for all blocks |
+| C4 | `inference.raw_prompt`, schema subset validator, `logic.map_observation` | Custom-schema validation; free text never becomes events; mapping cannot bypass validation |
+| C5 | `track_occurrences`, `finalize_occurrences` | One action across overlaps = 1; two nearby = 2; several in a window; rehandling / incomplete; out of order; session change |
+| C6 | Occurrence storage (migration 0006), counting, review, coverage metrics | Retry-safe persistence and counts; corrections reflected; coverage and delay metrics |
+| C7 | Live / complete policies, overload and restart handling, `vi bench-continuous` | Queue overload gives explicit gaps; restart fences stale work |
+| C8 | Editor controls, Occurrences review, three packs | Browser walk with measured layout |
+| C9 | Multi-camera action fusion into occurrences, procedure integration | After single-camera evaluation; Part 1 fusion rules (entity, predicate, time, session, eligibility) |
+
+Evaluation on labelled recordings (separate from synthetic logic tests): event precision /
+recall, duplicate rate, count error, unknown share, coverage, reporting delay, GPU / CPU use.
+No accuracy claim from fixtures or from schema-valid output.
+
+## C-8. Risks and deferred
+
+| Item | Note |
+|---|---|
+| Qwen3-VL 2B on short multi-frame windows | Action recognition quality unknown; measured in evaluation before any count is trusted. A bigger server model (`VI_VLM_MODEL`) is the fallback |
+| 6 GB GPU, 0.3-2.3 s per single-picture answer | Multi-frame windows are slower; stride is set from `vi bench-continuous`, not assumed |
+| JSON from a 2B model | Strict validation; invalid stays invalid; rate reported |
+| Deferred | Multi-camera action fusion until C1-C8 are evaluated on one camera; stored evidence pictures; training / fine-tuning |
