@@ -1,0 +1,298 @@
+{
+  "schema_version": 1,
+  "name": "Pack-out procedure: lid closed, then release (continuous, no trigger)",
+  "nodes": [
+    {
+      "id": "window",
+      "type": "input.window",
+      "params": {
+        "camera_id": "cam0",
+        "seconds": 6.0,
+        "sample_fps": null
+      },
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "windows",
+      "type": "select.continuous_window",
+      "params": {
+        "monitor_id": "station",
+        "entity_id": "station",
+        "window_s": 4.0,
+        "stride_s": 2.0,
+        "frames": 6
+      },
+      "position": {
+        "x": 240,
+        "y": 0
+      }
+    },
+    {
+      "id": "check",
+      "type": "inference.check_condition",
+      "params": {
+        "name": "lid_closed",
+        "condition": "The lid of the box is closed."
+      },
+      "position": {
+        "x": 480,
+        "y": -120
+      }
+    },
+    {
+      "id": "check-read",
+      "type": "logic.validate_observations",
+      "params": {},
+      "position": {
+        "x": 720,
+        "y": -120
+      }
+    },
+    {
+      "id": "lid",
+      "type": "logic.stabilize_state",
+      "params": {
+        "predicates": [
+          "lid_closed"
+        ]
+      },
+      "position": {
+        "x": 960,
+        "y": -120
+      }
+    },
+    {
+      "id": "lid-events",
+      "type": "logic.state_events",
+      "params": {
+        "name": "lid",
+        "emit": [
+          "changed",
+          "unknown"
+        ],
+        "changed_to": [
+          "true"
+        ]
+      },
+      "position": {
+        "x": 1200,
+        "y": -120
+      }
+    },
+    {
+      "id": "actions",
+      "type": "inference.observe_actions",
+      "params": {
+        "name": "release"
+      },
+      "position": {
+        "x": 480,
+        "y": 120
+      }
+    },
+    {
+      "id": "actions-read",
+      "type": "logic.validate_observations",
+      "params": {},
+      "position": {
+        "x": 720,
+        "y": 120
+      }
+    },
+    {
+      "id": "track",
+      "type": "logic.track_occurrences",
+      "params": {},
+      "position": {
+        "x": 960,
+        "y": 120
+      }
+    },
+    {
+      "id": "confirm",
+      "type": "logic.finalize_occurrences",
+      "params": {},
+      "position": {
+        "x": 1200,
+        "y": 120
+      }
+    },
+    {
+      "id": "all",
+      "type": "logic.merge_events",
+      "params": {},
+      "position": {
+        "x": 1440,
+        "y": 0
+      }
+    },
+    {
+      "id": "steps",
+      "type": "logic.step_events",
+      "params": {
+        "steps": [
+          {
+            "id": "close-lid",
+            "start": {
+              "categories": [
+                "state_changed"
+              ],
+              "action": "lid"
+            }
+          },
+          {
+            "id": "release",
+            "start": {
+              "categories": [
+                "occurrence_confirmed"
+              ],
+              "action": "release"
+            }
+          }
+        ]
+      },
+      "position": {
+        "x": 1680,
+        "y": 0
+      }
+    },
+    {
+      "id": "with-gaps",
+      "type": "logic.merge_events",
+      "params": {},
+      "position": {
+        "x": 1920,
+        "y": 0
+      }
+    },
+    {
+      "id": "process",
+      "type": "logic.process",
+      "params": {
+        "steps": [
+          {
+            "id": "close-lid"
+          },
+          {
+            "id": "release"
+          }
+        ],
+        "name": "pack-out",
+        "timeout_s": 120,
+        "visibility_gaps": true
+      },
+      "position": {
+        "x": 2160,
+        "y": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "window",
+      "source_port": "clip",
+      "target": "windows",
+      "target_port": "clip"
+    },
+    {
+      "source": "windows",
+      "source_port": "evidence",
+      "target": "check",
+      "target_port": "evidence"
+    },
+    {
+      "source": "check",
+      "source_port": "predictions",
+      "target": "check-read",
+      "target_port": "predictions"
+    },
+    {
+      "source": "check-read",
+      "source_port": "observations",
+      "target": "lid",
+      "target_port": "observations"
+    },
+    {
+      "source": "lid",
+      "source_port": "states",
+      "target": "lid-events",
+      "target_port": "states"
+    },
+    {
+      "source": "windows",
+      "source_port": "evidence",
+      "target": "actions",
+      "target_port": "evidence"
+    },
+    {
+      "source": "actions",
+      "source_port": "predictions",
+      "target": "actions-read",
+      "target_port": "predictions"
+    },
+    {
+      "source": "actions-read",
+      "source_port": "observations",
+      "target": "track",
+      "target_port": "observations"
+    },
+    {
+      "source": "windows",
+      "source_port": "events",
+      "target": "track",
+      "target_port": "events"
+    },
+    {
+      "source": "track",
+      "source_port": "occurrences",
+      "target": "confirm",
+      "target_port": "occurrences"
+    },
+    {
+      "source": "lid-events",
+      "source_port": "events",
+      "target": "all",
+      "target_port": "a"
+    },
+    {
+      "source": "confirm",
+      "source_port": "events",
+      "target": "all",
+      "target_port": "b"
+    },
+    {
+      "source": "all",
+      "source_port": "events",
+      "target": "steps",
+      "target_port": "events"
+    },
+    {
+      "source": "steps",
+      "source_port": "events",
+      "target": "with-gaps",
+      "target_port": "a"
+    },
+    {
+      "source": "lid-events",
+      "source_port": "events",
+      "target": "with-gaps",
+      "target_port": "b"
+    },
+    {
+      "source": "confirm",
+      "source_port": "events",
+      "target": "with-gaps",
+      "target_port": "c"
+    },
+    {
+      "source": "with-gaps",
+      "source_port": "events",
+      "target": "process",
+      "target_port": "events"
+    }
+  ],
+  "ui": {}
+}

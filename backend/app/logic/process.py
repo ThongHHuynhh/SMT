@@ -19,8 +19,9 @@ Pure code, no models: it reads ``action_started`` and ``action_completed`` event
   product. ``cycle_key`` can key cycles by entity (the event's track id or entity), track,
   zone or subject instead, e.g. one cycle per item seen by two cameras. Events without the
   key share one cycle.
-- With ``visibility_gaps`` on, a camera disconnect, a state turning unknown or too little
-  evidence for the key opens a visibility gap; a step skipped during a gap is reported as
+- With ``visibility_gaps`` on, a camera disconnect, a state turning unknown, too little
+  evidence or footage left unanalysed (``coverage_gap``) for the key opens a visibility
+  gap; a step skipped during a gap is reported as
   ``possible_missing_step`` with verification ``insufficient_evidence`` (unverified, not
   proof it was skipped), and a product whose only problems are unverified is ``unknown``.
 - With ``restart_unverified`` on, the first cycle after a (re)start that begins mid-recipe
@@ -64,7 +65,7 @@ class Cycle:
 
 
 GAP_CATEGORIES = frozenset({EventCategory.CAMERA_DISCONNECTED, EventCategory.STATE_UNKNOWN,
-                            EventCategory.INSUFFICIENT_EVIDENCE})
+                            EventCategory.INSUFFICIENT_EVIDENCE, EventCategory.COVERAGE_GAP})
 CycleKey = Literal["camera", "entity", "track", "zone", "subject"]
 
 

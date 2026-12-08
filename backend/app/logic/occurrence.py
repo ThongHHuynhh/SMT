@@ -24,7 +24,11 @@ Association of a candidate with the open occurrences of the same monitor, entity
    derived from the candidate.
 
 Time proximity alone never associates: without shared frames the spans must overlap and
-the phases must allow it. Support for confirmation counts only completion candidates that
+the phases must allow it. Several cameras: observations of the same station entity (after
+Same item on each camera), action and task version join across cameras by overlapping
+spans on the station clock (``join_s`` absorbs clock skew); each camera's frames are its own,
+so a second camera adds a distinct confirmation, and the finalizer can require several
+cameras. Support for confirmation counts only completion candidates that
 cite frames not seen in an earlier completion (the same frames twice add nothing). A new
 source session of a camera interrupts that camera's open occurrences and fences off later
 observations from the old session. Every collection is bounded.
@@ -59,7 +63,9 @@ MAX_OBS = 16  # observation ids kept per occurrence
 MAX_FRAMES = 256  # frame ids kept per occurrence
 MAX_MEMORY = 512  # completed or ended occurrences kept for late repeats
 MAX_SEEN = 4096  # observation ids already handled
-Key = tuple[str, str, str]  # monitor, entity, action
+# monitor, entity, action, task version: observations join only when they mean the same
+# thing (same task definition), whatever camera they come from
+Key = tuple[str, str, str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +88,8 @@ class Candidate:
     @classmethod
     def of(cls, o: Observation) -> "Candidate":
         window = o.window_id or (o.evidence_ids[0] if o.evidence_ids else o.request_id)
-        return cls(o.observation_id, (o.monitor_id, o.entity_id, str(o.value)), o.station_id,
+        key = (o.monitor_id, o.entity_id, str(o.value), o.provenance.task_version or "")
+        return cls(o.observation_id, key, o.station_id,
                    o.phase or "completed", frozenset(f.id for f in o.frames), o.t_start,
                    o.t_end, window, o.camera_id, o.source_session, o.request_id, o.cycle_id,
                    o.provenance, o.synthetic)
@@ -119,7 +126,7 @@ class Occurrence:
         return c.t0 <= self.t1 + join_s and c.t1 >= self.t0 - join_s
 
     def update(self, ts: float) -> OccurrenceUpdate:
-        monitor, entity, action = self.key
+        monitor, entity, action, _ = self.key
         return OccurrenceUpdate(
             occurrence_id=self.occurrence_id, monitor_id=monitor, station_id=self.station_id,
             entity_id=entity, action=action, status=self.status, ts=ts, first_ts=self.t0,

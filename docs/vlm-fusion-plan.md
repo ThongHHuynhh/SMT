@@ -192,7 +192,9 @@ case: "a worker transfers an item into the finished-output area" → one event p
 release, release counts per period, evidence per event, explicit uncertain occurrences,
 coverage, failures and reporting delay. A release count is not a product count unless the
 monitor's definition and an evaluation say so. Everything in Part 1 stays (compatibility,
-provenance, fusion, state, correlation, procedures, metrics, tests). Status: plan only.
+provenance, fusion, state, correlation, procedures, metrics, tests). Status: C1-C9 built
+2026-12-08 (logic tested on synthetic observations and a fake model; no real model run,
+no labelled recordings yet).
 
 ```
 camera buffer ─► select.continuous_window ─► perception block (shared VLM task runner)
@@ -315,3 +317,32 @@ No accuracy claim from fixtures or from schema-valid output.
 | 6 GB GPU, 0.3-2.3 s per single-picture answer | Multi-frame windows are slower; stride is set from `vi bench-continuous`, not assumed |
 | JSON from a 2B model | Strict validation; invalid stays invalid; rate reported |
 | Deferred | Multi-camera action fusion until C1-C8 are evaluated on one camera; stored evidence pictures; training / fine-tuning |
+
+## C-9. As built (differences from the plan above)
+
+| Item | Built |
+|---|---|
+| Frame sampling | The sampling period divides the stride, so every window starts on the grid and overlapping windows pick the same frames; a window may hold a few more pictures than `frames`. The camera window must keep every frame (`sample_fps` empty); the packs bring their own such window |
+| Live start | `live` starts at the newest window, `complete` at the oldest frame in the buffer |
+| Confirmation | `confirm_n` counts completions that cite frames not cited before (or a new window when none are cited). Overlapping windows citing the same frames are duplicate evidence and add nothing, so with `confirm_n` 2 a release needs two windows citing different frames, or two cameras |
+| Association | Two entries of one answer are always two actions; a completion that fits one action in progress and one completed continues the one in progress; occurrences are keyed by monitor, entity, action and task version |
+| Retries | Task blocks retry a model error once (setting `retries`) while half the timeout is left; unclear answers are never retried |
+| Raw prompt | Greedy decoding only (no temperature): the same input gives the same answer |
+| Procedures | `coverage_gap` opens a visibility gap in Process recipe (steps missed meanwhile are unverified) |
+| Stored | migration 0006: `occurrences`, `occurrence_revisions`, `raw_results`; `/v1/occurrences`; metrics source `occurrences` |
+
+## C-10. Operator instructions
+
+1. Measure first: `uv run vi bench-continuous --video <recording> --block actions --window 4 --stride 2 --frames 6`. Use a stride at or above `shortest_live_stride_s`; if `keeps_up_at_this_stride` is false, live mode will skip windows (shown as coverage gaps).
+2. Editor → Add monitor → Continuous action counter. Set the region on the output area and the action definitions (name, definition, completion, what is not it) in Observe actions. Deploy.
+3. Live: Status → Models (warm-up), Model queue; States → Windows (sent, skipped) and actions in progress.
+4. Results → Actions: review counted and uncertain actions, the prompt, the cited frames and raw answers; correct with a reason. Results → Metrics: `releases`, `releases-uncertain`, `release-reporting-delay`, `analysis-coverage`, `failed-windows`, `skipped-footage`.
+5. Evaluate on labelled recordings: `uv run vi run-station configs/graphs/release-counter.json --video cam0=<file> --preview --export-observations obs.jsonl`, then `uv run vi replay-observations obs.jsonl --graph <graph with input.observations → Track actions → Confirm actions>` to try confirmation settings without calling the model again. Compare the confirmed occurrences with your labels: event precision / recall, duplicates, count error, uncertain share, coverage, reporting delay.
+
+## C-11. Not verified (limitations)
+
+- No real Qwen3-VL 2B run on continuous windows: action recognition quality, JSON validity rate and speed on the 6 GB laptop are unknown. `vi bench-continuous` and labelled recordings measure them.
+- No labelled recordings: no precision, recall, count error or duplicate rate is claimed.
+- Two-camera action fusion is tested on synthetic observations only (one webcam here).
+- With `confirm_n` 2, releases whose completion is cited on the same frames by overlapping windows stay uncertain; whether 1 or 2 is right needs the evaluation.
+- Evidence pictures are not stored; review shows frame times and regions, not the images.

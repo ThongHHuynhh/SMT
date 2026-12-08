@@ -581,3 +581,64 @@ def test_bench_continuous_reports_latency_and_feasible_stride(vision, tmp_path, 
     assert report["windows"] >= 3 and report["latency_s_p50"] == 0.05
     assert report["keeps_up_at_this_stride"] is True and report["answers"] == {
         "valid": report["windows"]}
+
+
+# --- C9 several cameras and procedures -----------------------------------------------------
+
+
+def test_two_cameras_seeing_one_release_make_one_occurrence():
+    cam0 = obs("a", "release", "completed", [10, 11], window="w0", camera="cam0", session="c0")
+    cam1 = obs("b", "release", "completed", [12], window="w1", camera="cam1", session="c1")
+    out, _, decided = track([(2, [cam0]), (3, [cam1])], confirm_n=2, cameras=2)
+    assert [s for s, _ in out] == [S.CONFIRMED]
+    assert set(decided[0].update.cameras) == {"cam0", "cam1"}
+    alone, _, only = track([(2, [cam0])], confirm_n=1, cameras=2)
+    assert [s for s, _ in alone] == [S.UNCERTAIN] and "1 of 2 cameras" in only[0].reason
+
+
+def test_skew_beyond_the_join_window_keeps_cameras_apart():
+    cam0 = obs("a", "release", "completed", [10], window="w0", camera="cam0", session="c0")
+    late = obs("b", "release", "completed", [30], window="w1", camera="cam1", session="c1")
+    out, _, _ = track([(2, [cam0]), (3, [late])], confirm_n=1, cameras=2, join_s=1.0)
+    assert [s for s, _ in out] == [S.UNCERTAIN, S.UNCERTAIN]
+    near, _, _ = track([(2, [cam0]), (3, [obs("c", "release", "completed", [18], window="w2",
+                                               camera="cam1", session="c1")])],
+                       confirm_n=1, cameras=2, join_s=1.0)
+    assert [s for s, _ in near] == [S.CONFIRMED]  # 0.8 s apart: inside the join window
+
+
+def test_observations_of_different_tasks_never_join():
+    a = obs("a", "release", "completed", [10], window="w0")
+    b = dataclasses.replace(obs("b", "release", "completed", [10], window="w1"),
+                            provenance=dataclasses.replace(a.provenance, task_version="action:x@2"))
+    out, _, _ = track([(2, [a, b])], confirm_n=1)
+    assert len(out) == 2
+
+
+def test_confirmed_actions_drive_a_procedure_and_gaps_make_steps_unverified():
+    from app.logic.process import CycleManager, RecipeStep
+    from app.platform.types import Event, VerificationStatus
+
+    def step(name, ts, kind=EventCategory.ACTION_STARTED):
+        return Event(kind, ts, "cam0", observed_action=name)
+
+    manager = CycleManager([RecipeStep("close-lid"), RecipeStep("release")], recipe_id="pack",
+                           timeout_s=60, visibility_gaps=True)
+    out = manager.feed(3, [step("close-lid", 1), step("release", 2),
+                           step("release", 2.5, EventCategory.ACTION_COMPLETED)])
+    done = [e for e in out if e.category is EventCategory.PRODUCT_COMPLETED]
+    assert done[0].verification is VerificationStatus.VERIFIED
+    gap = Event(EventCategory.COVERAGE_GAP, 4, "cam0", evidence={"seconds": 2.0})
+    out = manager.feed(8, [gap, step("release", 7),
+                           step("release", 7.5, EventCategory.ACTION_COMPLETED)])
+    missing = [e for e in out if e.category is EventCategory.POSSIBLE_MISSING_STEP]
+    assert missing[0].verification is VerificationStatus.INSUFFICIENT_EVIDENCE
+
+
+def test_continuous_example_graphs_compile():
+    from pathlib import Path
+
+    for name in ("release-counter", "release-two-cameras", "release-procedure"):
+        raw = json.loads((Path(__file__).resolve().parents[2] / "configs" / "graphs" /
+                          f"{name}.json").read_text("utf-8"))
+        compile_graph(parse_graph(raw), default_registry)
