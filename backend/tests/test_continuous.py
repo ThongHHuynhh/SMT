@@ -540,3 +540,44 @@ def test_video_run_is_repeatable_end_to_end(vision):
 
     first = once()
     assert first and first == once()
+
+
+# --- C7 runtime ----------------------------------------------------------------------------
+
+
+def test_a_model_error_is_retried_once_then_reported(vision, monkeypatch):
+    calls = []
+
+    def flaky(image, question, timeout_s, more=(), max_tokens=24):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("server busy")
+        return Reply("yes", "fake-vlm", 0.01)
+
+    monkeypatch.setattr(vision, "ask", flaky)
+    [o] = validated("inference.check_condition", {}, windows())
+    assert o.value is True and len(calls) == 2
+    calls.clear()
+
+    def down(*a, **k):
+        calls.append(1)
+        raise RuntimeError("server down")
+
+    monkeypatch.setattr(vision, "ask", down)
+    [f] = validated("inference.check_condition", {"retries": 1}, windows())
+    assert f.validity is Validity.FAILED and len(calls) == 2  # bounded: one retry
+
+
+def test_bench_continuous_reports_latency_and_feasible_stride(vision, tmp_path, capsys):
+    from videos import write_test_video
+
+    from app.cli import main
+
+    vision.text = '{"actions": []}'
+    video = write_test_video(tmp_path / "v.avi", frames=300)
+    assert main(["bench-continuous", "--video", str(video), "--window", "2", "--stride", "1",
+                 "--frames", "4", "--max-windows", "5"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["windows"] >= 3 and report["latency_s_p50"] == 0.05
+    assert report["keeps_up_at_this_stride"] is True and report["answers"] == {
+        "valid": report["windows"]}

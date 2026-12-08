@@ -56,6 +56,9 @@ class ModelParams(BaseModel):
         "Give up on a window after this many seconds (the first also loads the model)."))
     device: Literal["auto", "cuda", "cpu"] = Field(
         default="auto", description="In-process models only; auto uses the GPU if present.")
+    retries: int = Field(default=1, ge=0, le=2, description=(
+        "Ask again after an error (not after an unclear answer), while half the timeout is "
+        "left."))
 
     @field_validator("model")
     @classmethod
@@ -104,16 +107,25 @@ def run_task(ctx: NodeContext, batch: EvidenceBatch, params: ModelParams,
                                   completed_ts=ctx.tick_ts, error=f"evidence: {problem}",
                                   **common))
             continue
-        try:
-            reply = ask_with_limit(model, item.images, text, params.timeout_s,
-                                   MAX_TOKENS[task.kind])
-        except Exception as exc:  # noqa: BLE001 - reported in the prediction, never silent
-            log.warning("%s: no answer for window %s: %s", ctx.node_id, item.window_id, exc)
+        reply, attempt, error = None, 0, ""
+        while reply is None and attempt <= params.retries:
+            attempt += 1
+            try:
+                reply = ask_with_limit(model, item.images, text, params.timeout_s,
+                                       MAX_TOKENS[task.kind])
+            except Exception as exc:  # noqa: BLE001 - reported in the prediction, never silent
+                error = f"{type(exc).__name__}: {exc}"[:MAX_TEXT]
+                log.warning("%s: no answer for window %s (attempt %d): %s", ctx.node_id,
+                            item.window_id, attempt, exc)
+                if time.monotonic() - started > params.timeout_s / 2:
+                    break  # no time left for another try within the timeout
+        if reply is None:
             out.append(Prediction(raw_text="", model_id=params.model, latency_s=None,
                                   completed_ts=ctx.tick_ts + time.monotonic() - started,
-                                  error=f"{type(exc).__name__}: {exc}"[:MAX_TEXT], **common))
+                                  attempt=attempt, error=error, **common))
             continue
         out.append(Prediction(raw_text=reply.text[:MAX_TEXT * 4], model_id=reply.model_id[:128],
+                              attempt=attempt,
                               latency_s=reply.latency_s,
                               completed_ts=ctx.tick_ts + time.monotonic() - started,
                               truncated=bool(getattr(reply, "truncated", False)), **common))

@@ -231,9 +231,15 @@ def continuous_window(ctx: NodeContext, inputs: dict, params: ContinuousParams) 
         state.queue.clear()
         state.next_start = None
     state.session, state.last_end = clip.session, clip.t_end
-    if state.next_start is None:
-        state.next_start = _grid(max(clip.t_start, clip.t_end - params.window_s),
-                                 params.stride_s)
+    if state.next_start is None:  # live: from the newest window; complete: from the oldest
+        if params.policy == "complete":
+            first = clip.t_start
+        else:
+            first = max(clip.t_start, clip.t_end - params.window_s)
+        start = _grid(first, params.stride_s)
+        if start < clip.t_start - 1e-9:  # the grid point before the first frame: the next
+            start += params.stride_s
+        state.next_start = start
     made = 0
     while state.next_start + params.window_s <= clip.t_end + 1e-9:
         start = state.next_start

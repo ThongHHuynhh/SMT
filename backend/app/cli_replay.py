@@ -4,6 +4,7 @@
 import argparse
 import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +149,7 @@ def add_replay_commands(sub: Any) -> None:
                      help="print every state update, not only transitions")
     cmd.set_defaults(func=cmd_replay_observations)
     add_prune_command(sub)
+    add_bench_command(sub)
 
     station = sub.add_parser("run-station", help=(
         "replay recordings of one station's cameras on one timeline through a graph"))
@@ -187,3 +189,105 @@ def add_prune_command(sub: Any) -> None:
         "inspections older than VI_KEEP_RESULTS_DAYS"))
     prune.add_argument("--database", default=None, help="SQLAlchemy URL (default: settings)")
     prune.set_defaults(func=cmd_db_prune)
+
+
+BLOCKS = {"actions": "inference.observe_actions", "condition": "inference.check_condition",
+          "state": "inference.observe_state", "measure": "inference.measure_scene"}
+
+
+def bench_graph(block: str, model: str, window_s: float, stride_s: float, frames: int,
+                camera: str = "cam0") -> dict[str, Any]:
+    """Camera window → Continuous windows (complete) → the block → Validate answers."""
+    return {"nodes": [
+        {"id": "win", "type": "input.window",
+         "params": {"camera_id": camera, "seconds": min(30.0, window_s + 1.0)}},
+        {"id": "windows", "type": "select.continuous_window",
+         "params": {"window_s": window_s, "stride_s": stride_s, "frames": frames,
+                    "min_frames": min(frames, 2 if BLOCKS[block].endswith("actions") else 1),
+                    "policy": "complete", "max_queue": 64}},
+        {"id": "block", "type": BLOCKS[block], "params": {"model": model}},
+        {"id": "read", "type": "logic.validate_observations"}],
+        "edges": [{"source": "win", "source_port": "clip", "target": "windows",
+                   "target_port": "clip"},
+                  {"source": "windows", "source_port": "evidence", "target": "block",
+                   "target_port": "evidence"},
+                  {"source": "block", "source_port": "predictions", "target": "read",
+                   "target_port": "predictions"}]}
+
+
+def cmd_bench_continuous(args: argparse.Namespace, settings: Settings) -> int:
+    """Measure the vision model on continuous windows of a recording on this machine:
+    seconds per window, how many windows a second it keeps up with, and the shortest stride
+    a live monitor could use. Every window runs in order (nothing dropped)."""
+    import statistics
+    import time
+
+    from app.runtime.runner import OfflineRunner
+
+    compiled = compile_graph(parse_graph(bench_graph(args.block, args.model, args.window,
+                                                     args.stride, args.frames)),
+                             default_registry)
+    buffer = FrameBuffer("cam0", max_seconds=min(30.0, args.window + 1.0) + 1.0,
+                         max_frames=4000)
+    engine = Engine(compiled, Services(frames={"cam0": buffer}), ExecutionMode.PREVIEW)
+    latencies: list[float] = []
+    frames: list[int] = []
+    outcomes: dict[str, int] = {}
+    cancel = threading.Event()
+
+    def on_tick(result: TickResult) -> None:
+        preds = result.outputs.get("block", {}).get("predictions")
+        for p in preds.items if preds else ():
+            if p.latency_s is not None:
+                latencies.append(p.latency_s)
+            frames.append(len(p.evidence.frames))
+        read = result.outputs.get("read", {}).get("observations")
+        seen: set[str] = set()
+        for o in read.items if read else ():
+            if o.request_id not in seen:
+                seen.add(o.request_id)
+                outcomes[o.validity.value] = outcomes.get(o.validity.value, 0) + 1
+        if len(frames) >= args.max_windows:
+            cancel.set()
+
+    source = VideoFileSource(args.video, camera_id="cam0", max_side=args.max_side)
+    started = time.monotonic()
+    stats = OfflineRunner(source, buffer, engine, stride_s=min(0.5, args.stride),
+                          on_tick=on_tick, cancel=cancel).run()
+    wall = time.monotonic() - started
+    lat = sorted(latencies)
+    p50 = statistics.median(lat) if lat else None
+    p95 = lat[min(len(lat) - 1, int(0.95 * len(lat)))] if lat else None
+    report = {"block": args.block, "model": args.model, "window_s": args.window,
+              "stride_s": args.stride, "windows": len(frames),
+              "frames_per_window": statistics.median(frames) if frames else None,
+              "latency_s_p50": round(p50, 3) if p50 else None,
+              "latency_s_p95": round(p95, 3) if p95 else None,
+              "windows_per_s": round(1 / p50, 3) if p50 else None,
+              "shortest_live_stride_s": round(p95, 2) if p95 else None,
+              "keeps_up_at_this_stride": bool(p95 is not None and p95 <= args.stride),
+              "answers": outcomes, "wall_s": round(wall, 1), "ticks": stats.ticks}
+    try:
+        import torch  # optional: the ml extra
+
+        if torch.cuda.is_available():
+            report["gpu_peak_mb"] = round(torch.cuda.max_memory_allocated() / 2**20)
+    except ImportError:
+        pass
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def add_bench_command(sub: Any) -> None:
+    bench = sub.add_parser("bench-continuous", help=(
+        "measure the vision model on continuous windows of a recording: seconds per window "
+        "and the shortest stride a live monitor keeps up with"))
+    bench.add_argument("--video", type=Path, required=True)
+    bench.add_argument("--block", choices=sorted(BLOCKS), default="actions")
+    bench.add_argument("--model", default="qwen3-vl-2b")
+    bench.add_argument("--window", type=float, default=4.0, help="window seconds")
+    bench.add_argument("--stride", type=float, default=2.0, help="seconds between windows")
+    bench.add_argument("--frames", type=int, default=6, help="pictures per window (at least)")
+    bench.add_argument("--max-windows", type=int, default=30)
+    bench.add_argument("--max-side", type=int, default=None, help="downscale frames on decode")
+    bench.set_defaults(func=cmd_bench_continuous)
