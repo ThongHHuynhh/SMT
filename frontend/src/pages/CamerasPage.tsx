@@ -9,19 +9,12 @@ type Status = { text: string; tone: Tone };
 const TONE_CLASS = { ok: "text-ok", warn: "text-warn", danger: "text-danger", muted: "text-muted" } as const;
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** The setup and one way to change it: every change returns the whole new setup. */
+/** The setup and one way to change it: every change returns the whole new setup. The server
+ * keeps the last scan in memory only, so a page that finds none scans once by itself. */
 function useSetup() {
   const [setup, setSetup] = useState<CameraSetup | null>(null);
   const [status, setStatus] = useState<Status>({ text: "", tone: "muted" });
-  const load = useCallback(async () => {
-    try {
-      setSetup(await api.cameraSetup());
-    } catch (e) {
-      setSetup({ cameras: [], stations: [], scan: null });
-      setStatus({ text: `Cameras: ${errorText(e)}`, tone: "danger" });
-    }
-  }, []);
-  useEffect(() => void load(), [load]);
+  const [scanning, setScanning] = useState(false);
   const run = useCallback(async (what: string, change: () => Promise<CameraSetup>, done?: string) => {
     try {
       setSetup(await change());
@@ -32,7 +25,25 @@ function useSetup() {
       return false;
     }
   }, []);
-  return { setup, status, setStatus, run, load };
+  const scan = useCallback(async () => {
+    setScanning(true);
+    setStatus({ text: "Scanning USB cameras…", tone: "muted" });
+    await run("Scan", api.scanCameras, "Scan done");
+    setScanning(false);
+  }, [run]);
+  useEffect(() => {
+    void (async () => {
+      try {
+        const s = await api.cameraSetup();
+        setSetup(s);
+        if (s.scan === null) await scan();
+      } catch (e) {
+        setSetup({ cameras: [], stations: [], scan: null });
+        setStatus({ text: `Cameras: ${errorText(e)}`, tone: "danger" });
+      }
+    })();
+  }, [scan]);
+  return { setup, status, setStatus, run, scan, scanning };
 }
 
 function StateCell({ row }: { row: DeviceRow }) {
@@ -51,8 +62,7 @@ function NameInput({ value, onCommit, label }: { value: string; onCommit: (v: st
 }
 
 export function DevicesPage() {
-  const { setup, status, setStatus, run } = useSetup();
-  const [scanning, setScanning] = useState(false);
+  const { setup, status, run, scan, scanning } = useSetup();
   const [showVideos, setShowVideos] = useState(false);
   const [stream, setStream] = useState<{ id: string; url: string } | null>(null);
   const [armed, confirm] = useConfirm();
@@ -62,12 +72,6 @@ export function DevicesPage() {
   const videos = rows.filter((r) => !r.camera && r.kind === "video");
   const taken = setup?.cameras.map((c) => c.id) ?? [];
 
-  const scan = async () => {
-    setScanning(true);
-    setStatus({ text: "Scanning USB cameras…", tone: "muted" });
-    await run("Scan", api.scanCameras, "Scan done");
-    setScanning(false);
-  };
   const save = (c: SetupCamera, done?: string) => run(`Save ${c.id}`, () => api.putCamera(c), done);
   const add = (r: DeviceRow) => {
     const id = suggestId(r, taken);
@@ -184,6 +188,12 @@ export function StationsPage() {
     void run(`Move ${c.id}`, () => api.putCamera({ ...c, station }), station ? `${c.id} → ${station}` : `${c.id}: no station`);
   const rows = useMemo(() => (setup ? deviceRows(setup) : []), [setup]);
   const stateOf = (id: string) => rows.find((r) => r.camera?.id === id);
+  // Found USB cameras not set up yet can go straight into a station under a suggested name.
+  const fresh = rows.filter((r) => !r.camera && r.kind === "usb");
+  const addFresh = (r: DeviceRow, station: string) => {
+    const id = suggestId(r, setup?.cameras.map((c) => c.id) ?? []);
+    void run(`Add ${id}`, () => api.putCamera({ id, name: "", source: r.source, max_side: 960, station }), `Added ${id} → ${station}`);
+  };
 
   return (
     <>
@@ -229,11 +239,18 @@ export function StationsPage() {
                   })}
                 </ul>
                 <footer className="border-t border-line p-2">
-                  <select className="field h-7 w-full" value="" aria-label={`Add a camera to ${s.id}`} disabled={others.length === 0}
-                    title={others.length ? "A camera is in one station; picking one from another station moves it" : "Set up cameras on Devices"}
-                    onChange={(e) => { const c = others.find((o) => o.id === e.target.value); if (c) assign(c, s.id); }}>
-                    <option value="">{others.length ? "Add camera…" : "No other cameras"}</option>
-                    {others.map((c) => <option key={c.id} value={c.id}>{c.id}{c.station ? ` (in ${c.station})` : ""}</option>)}
+                  <select className="field h-7 w-full" value="" aria-label={`Add a camera to ${s.id}`} disabled={others.length + fresh.length === 0}
+                    title={others.length + fresh.length ? "A camera is in one station; picking one from another station moves it" : "No cameras found: Scan on Devices"}
+                    onChange={(e) => {
+                      const [kind, key] = [e.target.value.slice(0, 4), e.target.value.slice(4)];
+                      const c = kind === "cam:" ? others.find((o) => o.id === key) : undefined;
+                      const r = kind === "new:" ? fresh.find((f) => f.source === key) : undefined;
+                      if (c) assign(c, s.id);
+                      else if (r) addFresh(r, s.id);
+                    }}>
+                    <option value="">{others.length + fresh.length ? "Add camera…" : "No other cameras"}</option>
+                    {others.map((c) => <option key={c.id} value={`cam:${c.id}`}>{c.id}{c.station ? ` (in ${c.station})` : ""}</option>)}
+                    {fresh.map((r) => <option key={r.source} value={`new:${r.source}`}>{r.label} (new{r.state === "busy" ? ", busy" : ""})</option>)}
                   </select>
                 </footer>
               </section>
