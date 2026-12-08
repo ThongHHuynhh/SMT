@@ -15,6 +15,7 @@ import app.nodes  # noqa: F401 - registers built-in nodes
 from app import __version__
 from app.api.alert_routes import alert_router
 from app.api.assist_routes import router as assist_router
+from app.api.camera_routes import router as camera_router
 from app.api.control_routes import router as control_router
 from app.api.inspection_routes import inspection_router, occurrence_router
 from app.api.learning_routes import router as learning_router
@@ -41,6 +42,7 @@ from app.metrics.library import MetricLibrary
 from app.platform.deployments import DeploymentStore
 from app.platform.packs import load_packs
 from app.platform.registry import default_registry
+from app.runtime.cameras import CameraStore
 from app.runtime.evidence import EvidenceWriter
 from app.runtime.jobs import RunManager
 from app.runtime.live import LiveManager
@@ -135,6 +137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.evidence = evidence
     api.state.deployments = deployments
     api.state.live = live
+    api.state.cameras = None if live is None else CameraStore(data / "cameras")
     api.state.sync = sync
     api.state.videos = videos
     api.state.procedures = procedures
@@ -160,6 +163,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(pack_router)
     api.include_router(library_router)
     api.include_router(live_router)
+    api.include_router(camera_router)
     api.include_router(metrics_router)
     api.include_router(assist_router)
     api.include_router(learning_router)

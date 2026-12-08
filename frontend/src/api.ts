@@ -280,6 +280,19 @@ async function request<T>(method: string, path: string, body?: unknown, init?: R
   return { status: res.status, data: data as T };
 }
 
+/** Cameras and stations of this edge PC (Cameras page). A camera is in at most one station. */
+export type SetupCamera = { id: string; name: string; source: string; max_side: number | null; station: string | null };
+export type SetupStation = { id: string; name: string };
+export type FoundCamera = {
+  source: string; kind: "usb" | "video"; label: string; state: "free" | "in_use" | "busy";
+  width: number | null; height: number | null; camera: string | null;
+};
+export type ProviderReport = { name: string; status: "ok" | "error"; count: number; duration_ms: number; message: string };
+export type CameraSetup = {
+  cameras: SetupCamera[]; stations: SetupStation[];
+  scan: { scanned_at: string; found: FoundCamera[]; providers: ProviderReport[] } | null;
+};
+
 export type LiveCamera = { id: string; source: string; max_side: number | null };
 export type LiveConfig = {
   source: string; max_side: number | null; stride_s: number; autostart: boolean;
@@ -390,6 +403,13 @@ export const api = {
   graph: (name: string) => get<Graph>(`/graphs/${enc(name)}`),
   saveGraph: async (name: string, graph: Graph) => (await request<Graph>("PUT", `/graphs/${enc(name)}`, graph)).data,
   deleteGraph: async (name: string) => void (await request("DELETE", `/graphs/${enc(name)}`)),
+
+  cameraSetup: () => get<CameraSetup>("/camera-setup"),
+  scanCameras: async () => (await request<CameraSetup>("POST", "/camera-setup/scan")).data,
+  putCamera: async ({ id, ...body }: SetupCamera) => (await request<CameraSetup>("PUT", `/camera-setup/cameras/${enc(id)}`, body)).data,
+  deleteCamera: async (id: string) => (await request<CameraSetup>("DELETE", `/camera-setup/cameras/${enc(id)}`)).data,
+  putStation: async ({ id, ...body }: SetupStation) => (await request<CameraSetup>("PUT", `/camera-setup/stations/${enc(id)}`, body)).data,
+  deleteStation: async (id: string) => (await request<CameraSetup>("DELETE", `/camera-setup/stations/${enc(id)}`)).data,
 
   live: (signal?: AbortSignal) => get<LiveStatus>("/live", signal),
   setLiveConfig: async (config: LiveConfig) => (await request<LiveStatus>("PUT", "/live/config", config)).data,

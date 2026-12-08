@@ -1,0 +1,247 @@
+// Cameras of this PC (Devices) and the stations they belong to (Stations).
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, errorText, type CameraSetup, type SetupCamera } from "../api";
+import { PageBar } from "../components/subtabs";
+import { Button, Empty, fmtDate, StatusLine, useConfirm, type Tone } from "../components/ui";
+import { deviceRows, STATE_LABEL, suggestId, type DeviceRow } from "../lib/cameraRows";
+
+type Status = { text: string; tone: Tone };
+const TONE_CLASS = { ok: "text-ok", warn: "text-warn", danger: "text-danger", muted: "text-muted" } as const;
+const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The setup and one way to change it: every change returns the whole new setup. */
+function useSetup() {
+  const [setup, setSetup] = useState<CameraSetup | null>(null);
+  const [status, setStatus] = useState<Status>({ text: "", tone: "muted" });
+  const load = useCallback(async () => {
+    try {
+      setSetup(await api.cameraSetup());
+    } catch (e) {
+      setSetup({ cameras: [], stations: [], scan: null });
+      setStatus({ text: `Cameras: ${errorText(e)}`, tone: "danger" });
+    }
+  }, []);
+  useEffect(() => void load(), [load]);
+  const run = useCallback(async (what: string, change: () => Promise<CameraSetup>, done?: string) => {
+    try {
+      setSetup(await change());
+      setStatus({ text: done ?? "", tone: done ? "ok" : "muted" });
+      return true;
+    } catch (e) {
+      setStatus({ text: `${what}: ${errorText(e)}`, tone: "danger" });
+      return false;
+    }
+  }, []);
+  return { setup, status, setStatus, run, load };
+}
+
+function StateCell({ row }: { row: DeviceRow }) {
+  const s = STATE_LABEL[row.state];
+  return <span className={TONE_CLASS[s.tone]} title={s.tip}>{s.text}</span>;
+}
+
+function NameInput({ value, onCommit, label }: { value: string; onCommit: (v: string) => void; label: string }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <input className="field h-7 w-full" value={text} placeholder="—" aria-label={label} title="Display name; Enter to save" maxLength={80}
+      onChange={(e) => setText(e.target.value)} onBlur={() => text !== value && onCommit(text)}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+  );
+}
+
+export function DevicesPage() {
+  const { setup, status, setStatus, run } = useSetup();
+  const [scanning, setScanning] = useState(false);
+  const [showVideos, setShowVideos] = useState(false);
+  const [stream, setStream] = useState<{ id: string; url: string } | null>(null);
+  const [armed, confirm] = useConfirm();
+
+  const rows = useMemo(() => (setup ? deviceRows(setup) : []), [setup]);
+  const shown = rows.filter((r) => r.camera || r.kind !== "video");
+  const videos = rows.filter((r) => !r.camera && r.kind === "video");
+  const taken = setup?.cameras.map((c) => c.id) ?? [];
+
+  const scan = async () => {
+    setScanning(true);
+    setStatus({ text: "Scanning USB cameras…", tone: "muted" });
+    await run("Scan", api.scanCameras, "Scan done");
+    setScanning(false);
+  };
+  const save = (c: SetupCamera, done?: string) => run(`Save ${c.id}`, () => api.putCamera(c), done);
+  const add = (r: DeviceRow) => {
+    const id = suggestId(r, taken);
+    void save({ id, name: r.kind === "video" ? r.label : "", source: r.source, max_side: 960, station: null }, `Added ${id}`);
+  };
+  const streamProblem = stream && (!NAME_RE.test(stream.id) ? "Name: letters, digits, - and _"
+    : taken.some((t) => t.toLowerCase() === stream.id.toLowerCase()) ? `${stream.id} exists`
+      : !/^(rtsps?|https?):\/\/\S+$/.test(stream.url) ? "rtsp:// or http(s):// address" : null);
+  const addStream = async () => {
+    if (!stream || streamProblem) return;
+    if (await save({ id: stream.id, name: "", source: stream.url, max_side: 960, station: null }, `Added ${stream.id}`)) setStream(null);
+  };
+
+  const scanInfo = setup?.scan;
+  const scanTip = scanInfo?.providers.map((p) => `${p.name}: ${p.status === "ok" ? `${p.count} found` : p.message} · ${p.duration_ms} ms`).join("\n") ?? "";
+
+  const row = (r: DeviceRow) => (
+    <tr key={r.source} className="h-9 border-b border-line" data-testid={`device-${r.camera?.id ?? r.source}`}>
+      <td className="truncate px-2 font-medium" title={r.camera?.id ?? "Not set up"}>{r.camera?.id ?? <span className="text-muted">—</span>}</td>
+      <td className="px-2">{r.camera ? <NameInput value={r.camera.name} label={`${r.camera.id} name`} onCommit={(name) => void save({ ...r.camera!, name })} /> : <span className="truncate text-muted">{r.label}</span>}</td>
+      <td className="truncate px-2 font-mono text-xs" title={r.source}>{r.source}</td>
+      <td className="px-2 text-muted">{r.found?.width ? `${r.found.width}x${r.found.height}` : "—"}</td>
+      <td className="px-2"><StateCell row={r} /></td>
+      <td className="px-2">
+        {r.camera && (
+          <select className="field h-7 w-full" value={r.camera.station ?? ""} aria-label={`${r.camera.id} station`} title="Station this camera belongs to"
+            onChange={(e) => void save({ ...r.camera!, station: e.target.value || null }, e.target.value ? `${r.camera!.id} → ${e.target.value}` : `${r.camera!.id}: no station`)}>
+            <option value="">—</option>
+            {setup?.stations.map((s) => <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
+          </select>
+        )}
+      </td>
+      <td className="px-2 text-right">
+        {r.camera ? (
+          <Button small variant="danger" className="w-20" title="Remove this camera (the device stays)"
+            onClick={() => confirm(`rm-${r.camera!.id}`, () => void run(`Remove ${r.camera!.id}`, () => api.deleteCamera(r.camera!.id), `Removed ${r.camera!.id}`))}>
+            {armed === `rm-${r.camera.id}` ? "Confirm" : "Remove"}
+          </Button>
+        ) : (
+          <Button small variant="primary" className="w-20" title={`Set up as ${suggestId(r, taken)}`} onClick={() => add(r)}>Add</Button>
+        )}
+      </td>
+    </tr>
+  );
+
+  return (
+    <>
+      <PageBar>
+        <Button className="w-28" disabled={scanning} onClick={() => void scan()} title="Look for USB cameras and list library videos; a camera Live uses is not touched">
+          {scanning ? "Scanning…" : "Scan"}
+        </Button>
+        <span className="truncate text-xs text-muted" title={scanTip} data-testid="scan-info">
+          {scanInfo ? `Scanned ${fmtDate(scanInfo.scanned_at)}` : setup ? "Not scanned" : ""}
+        </span>
+        <div className="flex-1" />
+        <Button onClick={() => setStream(stream ? null : { id: "", url: "" })} title="Add an rtsp:// or http(s):// camera">Add stream</Button>
+      </PageBar>
+      <div className="min-h-0 flex-1 overflow-y-auto bg-panel" data-testid="devices">
+        <table className="w-full table-fixed text-sm">
+          <thead className="sticky top-0 z-10 bg-panel text-left text-xs text-muted">
+            <tr className="h-8 border-b border-line">
+              <th className="w-40 px-2" title="Name a station and workflow use">Camera</th>
+              <th className="w-56 px-2">Name</th>
+              <th className="px-2">Source</th>
+              <th className="w-28 px-2" title="Picture size at the last scan">Picture</th>
+              <th className="w-24 px-2">State</th>
+              <th className="w-48 px-2">Station</th>
+              <th className="w-28 px-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {setup === null && <tr className="h-9"><td colSpan={7} className="px-2 text-muted">Loading…</td></tr>}
+            {setup && shown.length === 0 && !stream && <tr className="h-9"><td colSpan={7} className="px-2 text-muted">No cameras · Scan or Add stream</td></tr>}
+            {shown.map(row)}
+            {stream && (
+              <tr className="h-10 border-b border-line" data-testid="add-stream">
+                <td className="px-2"><input autoFocus className="field h-7 w-full" placeholder="name" aria-label="Stream camera name" value={stream.id} onChange={(e) => setStream({ ...stream, id: e.target.value })} /></td>
+                <td colSpan={3} className="px-2"><input className="field h-7 w-full font-mono text-xs" placeholder="rtsp://…" aria-label="Stream address" value={stream.url}
+                  onChange={(e) => setStream({ ...stream, url: e.target.value })} onKeyDown={(e) => e.key === "Enter" && void addStream()} /></td>
+                <td colSpan={2} className="truncate px-2 text-xs text-danger" title={streamProblem ?? ""}>{(stream.id || stream.url) && streamProblem}</td>
+                <td className="px-2 text-right"><Button small variant="primary" className="w-20" disabled={!!streamProblem} onClick={() => void addStream()}>Add</Button></td>
+              </tr>
+            )}
+            {videos.length > 0 && (
+              <tr className="h-8 border-b border-line">
+                <td colSpan={7} className="px-2">
+                  <button type="button" className="flex items-center gap-1 text-xs text-muted hover:text-fg" aria-expanded={showVideos} onClick={() => setShowVideos(!showVideos)}
+                    title="Library videos can stand in for a camera">
+                    {showVideos ? "▾" : "▸"} Library videos ({videos.length})
+                  </button>
+                </td>
+              </tr>
+            )}
+            {showVideos && videos.map(row)}
+          </tbody>
+        </table>
+      </div>
+      <StatusLine text={status.text} tone={status.tone} />
+    </>
+  );
+}
+
+export function StationsPage() {
+  const { setup, status, run } = useSetup();
+  const [creating, setCreating] = useState<string | null>(null);
+  const [armed, confirm] = useConfirm();
+  const problem = creating === null || creating === "" ? null : !NAME_RE.test(creating) ? "Letters, digits, - and _"
+    : setup?.stations.some((s) => s.id.toLowerCase() === creating.toLowerCase()) ? `${creating} exists` : null;
+  const create = async () => {
+    if (!creating || problem) return;
+    if (await run("Add station", () => api.putStation({ id: creating, name: "" }), `Added ${creating}`)) setCreating(null);
+  };
+  const assign = (c: SetupCamera, station: string | null) =>
+    void run(`Move ${c.id}`, () => api.putCamera({ ...c, station }), station ? `${c.id} → ${station}` : `${c.id}: no station`);
+  const rows = useMemo(() => (setup ? deviceRows(setup) : []), [setup]);
+  const stateOf = (id: string) => rows.find((r) => r.camera?.id === id);
+
+  return (
+    <>
+      <PageBar>
+        <Button className="w-28" onClick={() => setCreating(creating === null ? "" : null)} title="Add a station">+ Station</Button>
+        {creating !== null && (
+          <>
+            <input autoFocus className="field h-7 w-48" placeholder="name" aria-label="New station name" value={creating} title="Letters, digits, - and _; Enter to add"
+              onChange={(e) => setCreating(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void create(); if (e.key === "Escape") setCreating(null); }} />
+            <span className="truncate text-xs text-danger">{problem}</span>
+          </>
+        )}
+      </PageBar>
+      <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="stations">
+        {setup?.stations.length === 0 && <Empty>No stations</Empty>}
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3">
+          {setup?.stations.map((s) => {
+            const mine = setup.cameras.filter((c) => c.station === s.id);
+            const others = setup.cameras.filter((c) => c.station !== s.id);
+            return (
+              <section key={s.id} className="flex flex-col rounded-lg border border-line bg-panel" data-testid={`station-${s.id}`}>
+                <header className="flex h-10 items-center gap-2 border-b border-line px-3">
+                  <span className="truncate font-medium" title={s.id}>{s.id}</span>
+                  <div className="min-w-0 flex-1"><NameInput value={s.name} label={`${s.id} name`} onCommit={(name) => void run(`Rename ${s.id}`, () => api.putStation({ ...s, name }))} /></div>
+                  <Button small variant="danger" className="w-16" title="Delete this station; its cameras stay set up"
+                    onClick={() => confirm(`del-${s.id}`, () => void run(`Delete ${s.id}`, () => api.deleteStation(s.id), `Deleted ${s.id}`))}>
+                    {armed === `del-${s.id}` ? "Confirm" : "Delete"}
+                  </Button>
+                </header>
+                <ul className="flex-1 py-1">
+                  {mine.length === 0 && <li className="px-3 leading-8 text-muted">No cameras</li>}
+                  {mine.map((c) => {
+                    const r = stateOf(c.id);
+                    return (
+                      <li key={c.id} className="flex h-8 items-center gap-2 px-3" data-testid={`station-camera-${c.id}`}>
+                        <span className="w-28 truncate font-medium" title={c.name || c.id}>{c.id}</span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={c.source}>{c.source}</span>
+                        {r && <span className="w-16 text-xs"><StateCell row={r} /></span>}
+                        <button type="button" className="h-6 w-6 rounded-full text-muted hover:bg-raised hover:text-fg" title={`Take ${c.id} out of ${s.id}`} aria-label={`Take ${c.id} out`}
+                          onClick={() => assign(c, null)}>✕</button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <footer className="border-t border-line p-2">
+                  <select className="field h-7 w-full" value="" aria-label={`Add a camera to ${s.id}`} disabled={others.length === 0}
+                    title={others.length ? "A camera is in one station; picking one from another station moves it" : "Set up cameras on Devices"}
+                    onChange={(e) => { const c = others.find((o) => o.id === e.target.value); if (c) assign(c, s.id); }}>
+                    <option value="">{others.length ? "Add camera…" : "No other cameras"}</option>
+                    {others.map((c) => <option key={c.id} value={c.id}>{c.id}{c.station ? ` (in ${c.station})` : ""}</option>)}
+                  </select>
+                </footer>
+              </section>
+            );
+          })}
+        </div>
+      </div>
+      <StatusLine text={status.text} tone={status.tone} />
+    </>
+  );
+}

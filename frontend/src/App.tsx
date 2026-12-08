@@ -4,6 +4,7 @@ import { CatalogProvider } from "./catalog";
 import { TabbedPage, type SubTab } from "./components/subtabs";
 import { unsavedWork } from "./lib/dirty";
 import { AlertsPage } from "./pages/AlertsPage";
+import { DevicesPage, StationsPage } from "./pages/CamerasPage";
 import { DeploymentsPage } from "./pages/DeploymentsPage";
 import { EditorPage } from "./pages/EditorPage";
 import { EventsPage } from "./pages/EventsPage";
@@ -15,13 +16,17 @@ import { MetricsPage } from "./pages/MetricsPage";
 import { RunPage } from "./pages/RunPage";
 import { TeachPage } from "./pages/TeachPage";
 
-type Route = "editor" | "run" | "steps" | "live" | "results";
+type Route = "editor" | "run" | "steps" | "cameras" | "live" | "results";
 
 /** Sub-pages per page; the first is the default. */
 const SUBS: Partial<Record<Route, SubTab[]>> = {
   steps: [
     { key: "label", label: "Label", tip: "Mark where each step happens in a video" },
     { key: "teach", label: "Teach", tip: "Teach the steps from demo videos and score them on test videos" },
+  ],
+  cameras: [
+    { key: "devices", label: "Devices", tip: "Cameras of this PC: scan, add, name" },
+    { key: "stations", label: "Stations", tip: "Group cameras into stations; a camera is in one station" },
   ],
   live: [
     { key: "camera", label: "Camera", tip: "Run the deployed graph on the station camera" },
@@ -52,6 +57,7 @@ const NAV: { route: Route; label: string; tip: string; icon: ReactNode }[] = [
   { route: "editor", label: "Editor", tip: "Build and deploy node graphs", icon: icon("M5 6h4v4H5zM15 14h4v4h-4zM9 8h3a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2") },
   { route: "run", label: "Run", tip: "Run a graph on a video and inspect the timeline", icon: icon("M7 5l12 7-12 7z") },
   { route: "steps", label: "Steps", tip: "Label procedure steps in videos and teach them", icon: icon("M4 12h16M8 8v8M16 8v8") },
+  { route: "cameras", label: "Cameras", tip: "Cameras of this PC and the stations they belong to", icon: icon("M4 8h3l2-2h6l2 2h3v11H4zM12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z") },
   { route: "live", label: "Live", tip: "Station camera with the deployed graph, and deployments", icon: icon("M3 7h12v10H3zM15 10l6-3v10l-6-3") },
   { route: "results", label: "Results", tip: "Metrics, events and alerts stored by the live camera", icon: icon("M5 20V10M12 20V4M19 20v-7") },
 ];
@@ -159,6 +165,8 @@ export function App() {
             <TabbedPage tabs={SUBS[route]!} active={sub} hrefFor={(k) => `#/${route}/${k}`}>
               {sub === "label" && <LabelPage />}
               {sub === "teach" && <TeachPage />}
+              {sub === "devices" && <DevicesPage />}
+              {sub === "stations" && <StationsPage />}
               {sub === "camera" && <LivePage />}
               {sub === "deployments" && <DeploymentsPage />}
               {sub === "metrics" && <MetricsPage />}

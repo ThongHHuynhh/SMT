@@ -67,7 +67,7 @@ class LiveError(RuntimeError):
     pass
 
 
-def _valid_source(value: str) -> str:
+def valid_source(value: str) -> str:
     value = value.strip()
     if value.isdigit() or value.startswith(("rtsp://", "rtsps://", "http://", "https://",
                                             "video:")):
@@ -87,7 +87,7 @@ class CameraConfig(BaseModel):
     @field_validator("source")
     @classmethod
     def _known_source(cls, value: str) -> str:
-        return _valid_source(value)
+        return valid_source(value)
 
 
 class LiveConfig(BaseModel):
@@ -107,7 +107,7 @@ class LiveConfig(BaseModel):
     @field_validator("source")
     @classmethod
     def _known_source(cls, value: str) -> str:
-        return _valid_source(value)
+        return valid_source(value)
 
     @field_validator("cameras")
     @classmethod
