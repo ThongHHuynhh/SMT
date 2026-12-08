@@ -1,4 +1,4 @@
-// Node editor: graph library, palette, canvas, inspector, validate/save/deploy, undo/redo.
+// Node editor: workflow picker, palette, canvas, inspector, validate/save/deploy, undo/redo.
 import {
   addEdge, applyEdgeChanges, applyNodeChanges, Background, BackgroundVariant, Controls, ReactFlow, ReactFlowProvider, useReactFlow,
   type Connection, type EdgeChange, type IsValidConnection, type NodeChange,
@@ -16,6 +16,7 @@ import { AddMonitorDialog } from "../editor/AddMonitorDialog";
 import { DraftDialog } from "../editor/DraftDialog";
 import { Inspector } from "../editor/Inspector";
 import { nodeTypes } from "../editor/NodeCard";
+import { GraphPicker, nameProblem } from "../editor/GraphPicker";
 import { DRAG_MIME, Palette } from "../editor/Palette";
 import { useEdgeColors } from "../editor/edgeColors";
 
@@ -47,7 +48,6 @@ function Editor() {
   const [statusState, setStatusState] = useState<{ id: number; status: Status }>({ id: ANY_DOC, status: { text: "", tone: "muted" } });
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [creating, setCreating] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
   const [addingMonitor, setAddingMonitor] = useState(false);
   const [armed, confirm] = useConfirm();
@@ -185,18 +185,54 @@ function Editor() {
     }
   };
 
-  const createGraph = async (name: string) => {
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) return setStatus({ text: "Name: letters, digits, - and _", tone: "danger" }, ANY_DOC);
-    if (graphs?.some((g) => g.name === name)) return setStatus({ text: `${name} exists`, tone: "danger" }, ANY_DOC);
-    if (!guardDiscard()) return;
+  // Picker actions resolve true when done, so the picker closes; false keeps it open.
+  const saveAndOpen = async (name: string, graph: Graph, verb: string, after?: () => Promise<void>) => {
+    const problem = nameProblem(name, await loadList());
+    if (problem) {
+      setStatus({ text: `${verb}: ${problem}`, tone: "danger" }, ANY_DOC);
+      return false;
+    }
     opens.current.invalidate();
     try {
-      await api.saveGraph(name, { schema_version: 1, name, nodes: [], edges: [] });
-      setCreating(null);
+      await api.saveGraph(name, graph);
+      await after?.();
       await loadList();
       await open(name);
+      return true;
     } catch (e) {
-      setStatus({ text: `Create: ${errorText(e)}`, tone: "danger" }, ANY_DOC);
+      setStatus({ text: `${verb}: ${errorText(e)}`, tone: "danger" }, ANY_DOC);
+      void loadList();
+      return false;
+    }
+  };
+
+  const createGraph = async (name: string) => {
+    if (!guardDiscard()) return false;
+    return saveAndOpen(name, { schema_version: 1, name, nodes: [], edges: [] }, "Create");
+  };
+
+  /** Save the canvas as shown (unsaved edits included) under a new name; the original keeps its saved version. */
+  const duplicateGraph = async (name: string) => {
+    const { name: from, doc: d } = stRef.current;
+    if (from === null) return false;
+    const g = docGraph(d);
+    const ok = await saveAndOpen(name, { ...g, name: g.name === from ? name : g.name }, "Duplicate");
+    if (ok) setStatus({ text: `Copied ${from} to ${name}`, tone: "ok" }, ANY_DOC);
+    return ok;
+  };
+
+  /** Rename = save the saved version under the new name, then delete the old one. */
+  const renameGraph = async (name: string) => {
+    const { name: from } = stRef.current;
+    if (from === null || dirty) return false;
+    try {
+      const g = await api.graph(from);
+      const ok = await saveAndOpen(name, { ...g, name: g.name === from ? name : g.name }, "Rename", () => api.deleteGraph(from));
+      if (ok) setStatus({ text: `Renamed ${from} to ${name}`, tone: "ok" }, ANY_DOC);
+      return ok;
+    } catch (e) {
+      setStatus({ text: `Rename: ${errorText(e)}`, tone: "danger" }, ANY_DOC);
+      return false;
     }
   };
 
@@ -357,10 +393,12 @@ function Editor() {
   return (
     <>
       <Toolbar>
-        <span className="w-40 truncate font-medium" title={current ?? ""} data-testid="graph-name">
-          {current ?? "No graph"}
-          {dirty && <span className="text-warn" title="Unsaved changes"> ●</span>}
-        </span>
+        <GraphPicker graphs={graphs} current={current} dirty={dirty}
+          onOpen={(n) => {
+            if (n === current) opens.current.invalidate(); // cancels a pending switch away
+            else if (guardDiscard()) void open(n);
+          }}
+          onCreate={createGraph} onDuplicate={duplicateGraph} onRename={renameGraph} />
         <div className="inline-flex overflow-hidden rounded-lg border border-line">
           <button type="button" className="h-7 px-3 hover:bg-raised disabled:opacity-45" disabled={!st.history.past.length} onClick={doUndo} title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" className="h-7 border-l border-line px-3 hover:bg-raised disabled:opacity-45" disabled={!st.history.future.length} onClick={doRedo} title="Redo (Ctrl+Y)">Redo</button>
@@ -386,26 +424,6 @@ function Editor() {
       </Toolbar>
       <div className="grid min-h-0 flex-1 grid-cols-[240px_minmax(0,1fr)_300px]">
         <aside className="flex min-h-0 flex-col border-r border-line bg-panel" data-testid="editor-left">
-          <SectionTitle right={<Button small variant="ghost" title="New graph" aria-label="New graph" onClick={() => setCreating(creating === null ? "" : null)}>+</Button>}>Graphs</SectionTitle>
-          <div className="max-h-40 shrink-0 overflow-y-auto border-b border-line pb-1" data-testid="graph-list">
-            {creating !== null && (
-              <input autoFocus className="field mx-2 mb-1 w-[calc(100%-16px)]" placeholder="name" value={creating} aria-label="New graph name" title="Letters, digits, - and _; Enter to create"
-                onChange={(e) => setCreating(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void createGraph(creating.trim()); if (e.key === "Escape") setCreating(null); }} />
-            )}
-            {graphs === null && <div className="px-3 text-muted">Loading…</div>}
-            {graphs?.length === 0 && creating === null && <div className="px-3 text-muted">No graphs</div>}
-            {graphs?.map((g) => (
-              <button key={g.name} type="button" title={`${g.title || g.name}\n${new Date(g.updated_at).toLocaleString()}`}
-                onClick={() => {
-                  if (g.name === current) opens.current.invalidate(); // cancels a pending switch away
-                  else if (guardDiscard()) void open(g.name);
-                }}
-                className={`mx-2 flex h-7 w-[calc(100%-16px)] items-center rounded-md px-2 text-left ${g.name === current ? "bg-accent text-accent-fg" : "hover:bg-raised"}`}>
-                <span className="truncate">{g.name}</span>
-              </button>
-            ))}
-          </div>
           {catalog ? <Palette catalog={catalog} onAdd={(t) => addNode(t)} /> : <div className="p-3 text-muted">{catalogError ?? "Loading nodes…"}</div>}
         </aside>
         <div ref={wrapper} className="relative min-h-0 min-w-0" data-testid="canvas" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}>
