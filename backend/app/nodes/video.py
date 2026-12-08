@@ -41,6 +41,23 @@ def window(ctx: NodeContext, inputs: dict, params: WindowParams) -> dict:
     return {"clip": clip}
 
 
+class MediaParams(WindowParams):
+    video: str = Field(default="", pattern=r"^([0-9a-f]{12})?$",
+                       description="Library video or picture this camera plays (pictures are "
+                                   "stored as a short video of themselves).",
+                       json_schema_extra={"x-widget": "video"})
+
+
+@node("input.media", stage=Stage.INPUT, title="Video / image", params=MediaParams,
+      outputs=(Port("clip", PortType.CLIP, description="Frames ending at the tick time."),))
+def media(ctx: NodeContext, inputs: dict, params: MediaParams) -> dict:
+    """A camera that plays a library video or picture on a loop, for testing a workflow.
+    Its camera id is fed from that file wherever the workflow runs (editor, Live)."""
+    if not params.video:
+        raise RuntimeError("pick a video or picture")
+    return window(ctx, inputs, params)
+
+
 # A hole longer than this many frame periods means dropped frames; comparing across it is invalid.
 MAX_GAP_PERIODS = 2.5
 

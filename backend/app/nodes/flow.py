@@ -66,6 +66,18 @@ class GateParams(BaseModel):
         return self
 
 
+@node("result.probe", stage=Stage.RESULT, title="Probe",
+      inputs=(Port("value", PortType.ANY, required=False,
+                   description="Any output to look at; it passes on unchanged."),),
+      outputs=(Port("value", PortType.ANY, description="The same value, for onward wiring."),))
+def probe(ctx: NodeContext, inputs: dict, params: BaseModel) -> dict:
+    """Shows what flows through a wire (the editor's run shows its value). Changes nothing."""
+    value = inputs.get("value")
+    if value is None:
+        raise NodeSkip("nothing on the wire this tick")
+    return {"value": value}
+
+
 @dataclass(slots=True)
 class GateState:
     window: Window

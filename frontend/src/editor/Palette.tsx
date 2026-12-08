@@ -19,14 +19,14 @@ export function ModelBadge() {
 
 /** Palette categories, in the order a workflow is usually built; first match wins. */
 export const CATEGORIES: { name: string; types: string[] }[] = [
-  { name: "Camera & pictures", types: ["input.window", "input.observations", "preprocess.roi_crop", "select.continuous_window", "select.evidence_window", "select.event_crops", "inference.motion"] },
+  { name: "Camera & pictures", types: ["input.window", "input.media", "input.observations", "preprocess.roi_crop", "select.continuous_window", "select.evidence_window", "select.event_crops", "inference.motion"] },
   { name: "Vision model", types: ["inference.check_condition", "inference.observe_state", "inference.observe_actions", "inference.measure_scene", "inference.observe", "inference.raw_prompt", "inference.ask_image", "logic.validate_observations", "logic.map_observation", "logic.answers_to_observations", "logic.answer_events"] },
   { name: "Objects & people", types: ["inference.detect", "select.detection_points", "inference.image_embed", "logic.match_examples", "inference.pose", "select.pose_points", "logic.zones", "logic.contact"] },
   { name: "States & actions", types: ["logic.stabilize_state", "logic.state_events", "logic.track_occurrences", "logic.finalize_occurrences"] },
   { name: "Several cameras", types: ["logic.associate_entity", "logic.merge_observations", "logic.fuse_evidence"] },
   { name: "Rules & timing", types: ["logic.counter", "logic.timer", "logic.idle", "logic.threshold", "logic.gate", "logic.rule", "logic.schedule", "logic.event_on_change", "logic.merge_events", "logic.correlate_events"] },
   { name: "Procedures", types: ["logic.process", "logic.step_events", "inference.video_embed", "inference.match_action", "logic.action_events"] },
-  { name: "Results", types: ["result.event_manager", "result.event_store", "result.store_records"] },
+  { name: "Results", types: ["result.probe", "result.event_manager", "result.event_store", "result.store_records"] },
 ];
 const OTHER = "Other";
 const STORE_KEY = "vi-palette-closed";

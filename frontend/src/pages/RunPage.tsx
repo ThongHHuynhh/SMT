@@ -315,7 +315,7 @@ export function RunPage() {
                 {videos?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
               </select>
               <Button className="w-20" disabled={uploading} onClick={() => fileInput.current?.click()} title="Upload a video file">{uploading ? "…" : "Upload"}</Button>
-              <input ref={fileInput} type="file" accept="video/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
+              <input ref={fileInput} type="file" accept="video/*,image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
             </div>
             <select className="field" value={graphName} aria-label="Graph" title="Saved graph" onChange={(e) => setGraphName(e.target.value)} disabled={!graphs?.length}>
               {!graphs?.length && <option value="">{graphs === null ? "Loading…" : "No graphs"}</option>}

@@ -42,6 +42,7 @@ from app.runtime.evidence import EvidenceWriter
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.graph_inputs import (
     GraphInputError,
+    media_cameras,
     window_camera,
     window_cameras,
     window_seconds,
@@ -245,18 +246,22 @@ class LiveManager:
         run_id = f"{self._boot}-{self._runs + 1}"  # frames carry it in their source session
         try:
             compiled = compile_graph(deployment.graph, self.registry)
+            media = media_cameras(compiled)  # cameras a Video / image node plays
             if config.cameras:  # a station with several cameras
                 wanted = window_cameras(compiled)
                 configured = {c.id: c for c in config.cameras}
-                missing = [c for c in wanted if c not in configured]
+                missing = [c for c in wanted if c not in configured and c not in media]
                 if missing:
                     raise LiveError(f"the graph reads cameras {missing} that are not in the "
                                     "live settings")
-                sources = [self._camera(configured[c].source, c, configured[c].max_side,
+                sources = [self._camera(f"video:{media[c]}", c, config.max_side, run_id)
+                           if c in media else
+                           self._camera(configured[c].source, c, configured[c].max_side,
                                         run_id) for c in wanted]
             else:
                 camera_id = window_camera(compiled)
-                sources = [self._camera(config.source, camera_id, config.max_side, run_id)]
+                source = f"video:{media[camera_id]}" if camera_id in media else config.source
+                sources = [self._camera(source, camera_id, config.max_side, run_id)]
         except (GraphInputError, VideoNotFound, ValueError) as exc:
             raise LiveError(str(exc)) from exc
         seconds = max(4.0, window_seconds(compiled) + 1.0)
@@ -507,6 +512,12 @@ class LiveManager:
                         else round(max(0.0, time.time() - latest.ts), 3),
                         "session": None if latest is None else latest.session})
         return out
+
+    def frame_reader(self, camera_id: str) -> FrameBuffer | None:
+        """This run's frame buffer of ``camera_id`` (read only for others), or None."""
+        if not self.running:
+            return None
+        return self._buffers.get(camera_id)
 
     def latest_frame(self, camera_id: str | None = None) -> Frame | None:
         """The newest frame of ``camera_id`` (default: the first camera)."""

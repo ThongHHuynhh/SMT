@@ -12,11 +12,17 @@ from pathlib import Path
 from typing import BinaryIO, TypedDict
 
 import cv2
+import numpy as np
 from pydantic import BaseModel
 
 from app.core.files import replace_atomic
 
 VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
+# A still picture is stored as a short video of itself, so it plays wherever a video does.
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+IMAGE_MAX_BYTES = 50 * 1024**2
+STILL_FPS = 5.0
+STILL_FRAMES = 10  # 2 s, played on a loop
 _ID = re.compile(r"[0-9a-f]{12}")
 
 
@@ -61,9 +67,11 @@ class VideoLibrary:
 
     def add(self, stream: BinaryIO, filename: str) -> Video:
         ext = Path(filename).suffix.lower()
+        if ext in IMAGE_EXTENSIONS:
+            return self._add_still(stream, filename)
         if ext not in VIDEO_EXTENSIONS:
-            raise VideoError(f"unsupported file type {ext or '(none)'}; "
-                             f"use one of {', '.join(sorted(VIDEO_EXTENSIONS))}")
+            raise VideoError(f"unsupported file type {ext or '(none)'}; use one of "
+                             f"{', '.join(sorted(VIDEO_EXTENSIONS | IMAGE_EXTENSIONS))}")
         video_id = uuid.uuid4().hex[:12]
         path = self.root / f"{video_id}{ext}"
         partial = path.with_suffix(ext + ".part")
@@ -75,6 +83,37 @@ class VideoLibrary:
                     if written > self.max_bytes:
                         raise VideoTooLarge(f"file is larger than {self.max_bytes // 1024**2} MB")
                     handle.write(chunk)
+            props = probe(partial)
+            partial.replace(path)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
+        video = Video(id=video_id, name=Path(filename).name, size_bytes=path.stat().st_size,
+                      added_at=datetime.now(UTC), **props)
+        replace_atomic(self.root / f"{video_id}.json", video.model_dump_json(indent=2))
+        return video
+
+    def _add_still(self, stream: BinaryIO, filename: str) -> Video:
+        data = stream.read(IMAGE_MAX_BYTES + 1)
+        if len(data) > IMAGE_MAX_BYTES:
+            raise VideoTooLarge(f"picture is larger than {IMAGE_MAX_BYTES // 1024**2} MB")
+        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise VideoError("file cannot be decoded as a picture")
+        video_id = uuid.uuid4().hex[:12]
+        path = self.root / f"{video_id}.avi"
+        partial = self.root / f"{video_id}.part.avi"  # OpenCV picks the container by suffix
+        try:
+            h, w = image.shape[:2]
+            writer = cv2.VideoWriter(str(partial), cv2.VideoWriter.fourcc(*"MJPG"), STILL_FPS,
+                                     (w, h))
+            try:
+                if not writer.isOpened():
+                    raise VideoError("cannot write the picture as a video")
+                for _ in range(STILL_FRAMES):
+                    writer.write(image)
+            finally:
+                writer.release()
             props = probe(partial)
             partial.replace(path)
         except BaseException:

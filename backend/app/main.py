@@ -18,6 +18,7 @@ from app.api.assist_routes import router as assist_router
 from app.api.camera_routes import router as camera_router
 from app.api.control_routes import router as control_router
 from app.api.dashboard_routes import router as dashboard_router
+from app.api.editor_routes import router as editor_router
 from app.api.inspection_routes import inspection_router, occurrence_router
 from app.api.learning_routes import router as learning_router
 from app.api.library_routes import router as library_router
@@ -45,6 +46,7 @@ from app.platform.deployments import DeploymentStore
 from app.platform.packs import load_packs
 from app.platform.registry import default_registry
 from app.runtime.cameras import CameraStore
+from app.runtime.editor import EditorSession
 from app.runtime.evidence import EvidenceWriter
 from app.runtime.jobs import RunManager
 from app.runtime.live import LiveManager
@@ -121,6 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         if sync is not None:
             sync.stop()
+        editor.close()  # before Live: it may read Live's frames
         if live is not None:
             live.close()
         learning.stop()
@@ -141,6 +144,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.live = live
     api.state.cameras = None if live is None else CameraStore(data / "cameras")
     api.state.layouts = LayoutStore(data / "dashboards")
+    api.state.editor = editor = EditorSession(
+        default_registry, video_path=videos.path, live=live, station_id=settings.station_id,
+        prototypes_dir=data / "prototypes", examples_dir=data / "examples")
     api.state.sync = sync
     api.state.videos = videos
     api.state.procedures = procedures
@@ -168,6 +174,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(live_router)
     api.include_router(camera_router)
     api.include_router(dashboard_router)
+    api.include_router(editor_router)
     api.include_router(metrics_router)
     api.include_router(assist_router)
     api.include_router(learning_router)
