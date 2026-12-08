@@ -140,3 +140,17 @@ def test_the_picture_route_says_where_the_picture_came_from(tmp_path):
         assert r.headers["content-type"] == "image/jpeg"
         missing = client.get("/v1/camera-setup/picture", params={"source": "video:nope"})
         assert missing.status_code == 404
+
+
+def test_only_streams_set_up_as_cameras_are_ever_opened_for_a_picture(tmp_path, monkeypatch):
+    import app.runtime.cameras as cameras
+    opened: list = []
+    monkeypatch.setattr(cameras, "_grab", lambda target, *a, **k: opened.append(target))
+    store = CameraStore(tmp_path, probe=lambda i: None)
+    no_video = lambda video_id: tmp_path / "none.mp4"  # noqa: E731
+    for source in ["rtsp://10.0.0.9/x", "C:/Windows/win.ini", "file:///etc/passwd", "../x.avi"]:
+        assert store.picture(source, no_video) is None
+    assert opened == []
+    store.put_camera(Camera(id="door", source="rtsp://10.0.0.9/x"))
+    store.picture("rtsp://10.0.0.9/x", no_video)
+    assert opened == ["rtsp://10.0.0.9/x"]

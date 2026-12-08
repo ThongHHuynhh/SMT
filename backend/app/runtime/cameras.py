@@ -37,6 +37,7 @@ PICTURE_SIDE = 320  # longest side of a camera's small picture
 PICTURE_QUALITY = 80
 STREAM_PICTURE_S = 30.0  # a stream is opened for a new picture at most this often
 VIDEO_PICTURE_AT_S = 1.0  # a video's picture: the frame this far in (black first frames)
+STREAM_SCHEMES = ("rtsp://", "rtsps://", "http://", "https://")
 
 
 class CameraSetupError(ValueError):
@@ -313,13 +314,22 @@ class CameraStore:
 
     def picture(self, source: str, video_path: Callable[[str], Path]) -> Picture | None:
         """The camera's small picture: USB from the last scan (None before one), a video's
-        from its file, a stream's grabbed now unless one is younger than STREAM_PICTURE_S."""
+        from its file, a stream's grabbed now unless one is younger than STREAM_PICTURE_S.
+        Only a stream set up as a camera here is opened: any other text (a file path, an
+        address nobody set up) gets None, so the endpoint cannot be used to read them."""
         with self._pictures_lock:
             kept = self._pictures.get(source)
         if source.isdigit() or (kept and source.startswith("video:")):
             return kept
         if kept and time.time() - kept.taken_at < STREAM_PICTURE_S:
             return kept
+        if not source.startswith("video:"):
+            try:
+                streams = {c.source for c in self.get().cameras}
+            except CameraSetupError:
+                streams = set()
+            if source not in streams or not source.startswith(STREAM_SCHEMES):
+                return None
         if source.startswith("video:"):
             try:
                 path = video_path(source.removeprefix("video:"))

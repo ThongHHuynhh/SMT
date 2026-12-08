@@ -16,6 +16,8 @@ from app.dashboard.layout import WINDOWS, Widget, Window
 from app.metrics.calendar import Calendar, Period, Placer
 from app.metrics.compute import compute, probe
 from app.platform.deployments import DeploymentStore
+from app.platform.graph import GraphSpec
+from app.runtime.graph_inputs import WINDOW_NODES
 from app.storage.events import EventStore
 from app.storage.records import RecordStore
 
@@ -70,6 +72,10 @@ def widget_data(widget: Widget, scope: Scope, stores: Stores, now: datetime) -> 
                 if stores.records is not None else [])
         if scope.node:
             rows = [r for r in rows if r["node_id"] == scope.node]
+        if scope.camera:  # node rows have no camera: keep the nodes that camera feeds
+            fed = {rev: camera_nodes(stores.deployments.get(rev).graph, scope.camera)
+                   for rev in {r["deployment_revision"] for r in rows}}
+            rows = [r for r in rows if r["node_id"] in fed[r["deployment_revision"]]]
         if widget.chart == "nodes":
             return {**head, "revisions": revisions, "nodes": node_table(rows)}
         return {**head, **node_series(rows, widget, start, end, period, stores.calendar)}
@@ -83,6 +89,24 @@ def widget_data(widget: Widget, scope: Scope, stores: Stores, now: datetime) -> 
         return {**head, "rows": list(reversed(rows[-TABLE_ROWS:])), "truncated": truncated}
     spec = widget.metric().model_copy(update={"where": where})
     return {**head, **compute(spec, rows, start, end, stores.calendar), "truncated": truncated}
+
+
+def camera_nodes(graph: GraphSpec, camera: str) -> set[str]:
+    """Nodes that get frames, or results made from frames, of ``camera``: its window and
+    Video / image nodes and everything downstream of them (fusion nodes included)."""
+    start = [n.id for n in graph.nodes if n.type in WINDOW_NODES
+             and str(n.params.get("camera_id", "cam0")) == camera]
+    after: dict[str, list[str]] = defaultdict(list)
+    for e in graph.edges:
+        after[e.source].append(e.target)
+    seen = set(start)
+    todo = list(start)
+    while todo:
+        for nxt in after[todo.pop()]:
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return seen
 
 
 def _rows(source: str, stores: Stores, start: datetime, end: datetime, where: Any,

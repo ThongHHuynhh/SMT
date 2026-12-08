@@ -142,3 +142,11 @@ def test_summaries_stay_small_and_pictures_are_found():
     assert e["category"] == "counted" and e["evidence"]["n"] == "nan"
     assert summarize("x" * 500).endswith("…")
     assert picture_of([None, clip]) is not None and picture_of({"a": 1}) is None
+
+
+def test_a_run_that_ends_by_itself_drops_its_async_work(client, tmp_path):
+    video = upload(client, write_test_video(tmp_path / "v.avi", frames=120), "v.avi")["id"]
+    client.post("/v1/editor/run", json={"graph": graph(video), "mode": "once", "stride_s": 0.2})
+    assert wait(lambda: not client.get("/v1/editor/run").json()["running"])
+    run = client.app.state.editor._last_run
+    assert run is not None and run.engine.closed

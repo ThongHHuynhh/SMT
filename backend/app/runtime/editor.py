@@ -243,10 +243,13 @@ class EditorSession:
                 return
 
     def _finish(self, run: _Run, error: str | None) -> None:
+        """A run that ends by itself (once done, idle, failed): stop reading and drop its
+        async work at once; threads are joined by the next start or stop."""
         with self._state:
             run.error = run.error or error
             run.done = True
         run.stop.set()
+        run.engine.close()  # idempotent; never waits for a tick
         for feed in run.feeds:
             if feed.source is not None:
                 feed.source.interrupt()

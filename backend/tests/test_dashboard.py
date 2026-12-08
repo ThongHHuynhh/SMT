@@ -166,3 +166,22 @@ def test_layout_api_round_trip(client):
     assert ok.json()["saved"] is True
     reset = client.delete("/v1/dashboard/layout", params={"level": "station", "key": "s"})
     assert reset.json()["saved"] is False
+
+
+def test_node_behaviour_narrowed_to_a_camera_keeps_only_the_nodes_it_feeds(client):
+    two = {"schema_version": 1, "name": "two", "nodes": [
+        {"id": "w0", "type": "input.window", "params": {"camera_id": "cam0"}},
+        {"id": "m0", "type": "inference.motion"},
+        {"id": "w1", "type": "input.window", "params": {"camera_id": "cam1"}},
+        {"id": "m1", "type": "inference.motion"}],
+        "edges": [{"source": "w0", "source_port": "clip", "target": "m0", "target_port": "clip"},
+                  {"source": "w1", "source_port": "clip", "target": "m1", "target_port": "clip"}]}
+    assert client.post("/v1/deployments", json={"graph": two, "workflow": "two"}).status_code == 201
+    now = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    rows = [{"station_id": "station-1", "deployment_revision": 1, "node_id": n, "minute": now,
+             "runs": 1, "ok": 1, "failed": 0, "skipped": 0, "ms_sum": 1.0, "ms_p95": 1.0,
+             "ms_max": 1.0, "events": 0, "last_error": None} for n in ("w0", "m0", "w1", "m1")]
+    client.app.state.records.write_node_stats(rows)
+    nodes = data(client, {"workflow": "two", "camera": "cam1"},
+                 widget(chart="nodes", source="nodes", w=12, window="1h"))["w1"]["nodes"]
+    assert [n["node_id"] for n in nodes] == ["m1", "w1"]
