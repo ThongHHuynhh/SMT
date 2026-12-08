@@ -160,11 +160,11 @@ function Editor() {
   }, [loadList, setStatus]);
 
   const deploy = async () => {
-    const { id, doc: d } = stRef.current;
+    const { id, name, doc: d } = stRef.current;
     const sentNote = note;
     setBusy(true);
     try {
-      const { status: code, data } = await api.deploy(docGraph(d), sentNote.trim());
+      const { status: code, data } = await api.deploy(docGraph(d), sentNote.trim(), name ?? undefined);
       setIssues([], id);
       setFailed(null);
       setActive(data);

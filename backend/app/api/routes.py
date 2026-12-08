@@ -3,8 +3,9 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, ValidationError
 
+from app.core.names import check_safe_name
 from app.models.catalog import default_catalog
 from app.platform.deployments import DeploymentNotFound, DeploymentStore
 from app.platform.filters import EventFilter
@@ -59,14 +60,16 @@ def validate(request: Request, graph: Annotated[dict[str, Any], Body()]) -> dict
 class DeployRequest(BaseModel):
     graph: dict[str, Any]
     note: str = ""
+    workflow: Annotated[str, AfterValidator(check_safe_name)] | None = Field(
+        default=None, description="The saved workflow it comes from (graph library name).")
 
 
 @router.post("/deployments", status_code=201,
              responses={200: {"description": "Graph equals the active one; nothing changed."}})
 def deploy(request: Request, response: Response, body: DeployRequest) -> dict[str, Any]:
     try:
-        deployment, created = _deployments(request).deploy(parse_graph(body.graph),
-                                                           note=body.note)
+        deployment, created = _deployments(request).deploy(
+            parse_graph(body.graph), note=body.note, workflow=body.workflow)
     except GraphError as exc:
         raise HTTPException(422, detail={"issues": _issues(exc)}) from exc
     if not created:

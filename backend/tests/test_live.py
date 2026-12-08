@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -91,6 +92,13 @@ def test_live_runs_the_deployed_graph_stores_events_and_follows_redeploys(tmp_pa
         stopped = client.post("/v1/live/stop").json()
         assert not stopped["running"] and stopped["camera"] is None
         assert engine.closed and live._engine is None  # pending async jobs dropped
+        motion = [e for e in client.get("/v1/events").json() if e["category"] == "motion_started"]
+        assert {e["node_id"] for e in motion} == {"change"}  # the node that emitted them
+        now = datetime.now(UTC)
+        minutes = client.app.state.records.node_stats_between(now - timedelta(hours=1), now
+                                                              + timedelta(minutes=1))
+        assert {"motion", "change", "store"} <= {m["node_id"] for m in minutes}  # on stop
+        assert {m["deployment_revision"] for m in minutes} <= {1, 2}
 
 
 class FakeCapture:

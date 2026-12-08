@@ -415,6 +415,8 @@ class Event:
     subject: str | None = None
     track_id: str | None = None
     zone_id: str | None = None
+    # The node that first emitted it; the engine fills it in (nodes passing events on keep it).
+    node_id: str | None = None
 
     def __post_init__(self) -> None:
         for name, limit in FILTER_TEXT_LIMITS.items():

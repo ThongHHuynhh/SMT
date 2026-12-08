@@ -203,7 +203,7 @@ class Engine:
             self._last_error.pop(node.id, None)
             if node.id in self._states:
                 self._states[node.id] = ctx.state  # keeps reassigned immutable state
-            result.outputs[node.id] = produced
+            result.outputs[node.id] = stamp_events(node, produced)
             result.runs[node.id] = NodeRun(NodeStatus.OK, _elapsed_ms(node_started))
         result.duration_ms = _elapsed_ms(started)
         return result
@@ -265,7 +265,7 @@ class Engine:
                   for port in node.spec.outputs
                   if any(out.get(port.name) is not None for out in step.outputs)}
         if merged:  # a port no job filled stays absent, so nodes needing it skip
-            result.outputs[node.id] = merged
+            result.outputs[node.id] = stamp_events(node, merged)
         for message, error in step.problems:
             if self._last_error.get(node.id) != message:  # log each new problem once
                 log.error("node %s (%s): %s", node.id, node.spec.type, message, exc_info=error)
@@ -286,6 +286,22 @@ class Engine:
             status = NodeStatus.SKIPPED
             message = waiting or f"no value on input {missing!r}"
         result.runs[node.id] = NodeRun(status, _elapsed_ms(node_started), message)
+
+
+def stamp_events(node: CompiledNode, produced: dict[str, Any]) -> dict[str, Any]:
+    """Name the node on the events it emits first; events it passes on keep their node."""
+    out = produced
+    for port in node.spec.outputs:
+        events = produced.get(port.name)
+        if port.type is not PortType.EVENTS or not events:
+            continue
+        if any(isinstance(e, Event) and e.node_id is None for e in events):
+            if out is produced:
+                out = dict(produced)
+            out[port.name] = [dataclasses.replace(e, node_id=node.id)
+                              if isinstance(e, Event) and e.node_id is None else e
+                              for e in events]
+    return out
 
 
 def async_timeout(node: CompiledNode) -> float:

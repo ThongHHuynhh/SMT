@@ -52,6 +52,7 @@ from app.runtime.sources import CameraSource
 from app.runtime.station import CameraFeed, StationRunner
 from app.storage.alerts import AlertStore
 from app.storage.events import EventStore
+from app.storage.node_stats import NodeStatsRollup
 from app.storage.records import RecordStore
 
 log = logging.getLogger(__name__)
@@ -158,6 +159,7 @@ class LiveManager:
         # (node, zone, subject, track) -> entered ts, for stays not yet exited
         self._open_stays: dict[tuple[str, str, str | None, str | None], float] = {}
         self._views: dict[str, Any] = {}  # node id -> what it shows (e.g. procedure state)
+        self._node_stats: NodeStatsRollup | None = None  # this run's, under _tick_lock
         self._stop_watch = threading.Event()
         self._watcher: threading.Thread | None = None
 
@@ -283,6 +285,7 @@ class LiveManager:
             self._open_stays = {}
             self._views = {}
             self._models = {}
+            self._node_stats = NodeStatsRollup(self.station_id, deployment.revision)
         runner: LiveRunner | StationRunner
         if config.cameras:
             runner = StationRunner(
@@ -333,6 +336,7 @@ class LiveManager:
         stats = runner.stop(timeout=STOP_TIMEOUT_S)
         for source in sources:
             self._store_camera_changes(source)
+        self._flush_node_stats(None)
         if runner.running:  # a thread is stuck (e.g. inside a camera read): keep owning it
             log.warning("live run did not stop within %.0f s", STOP_TIMEOUT_S)
             self._retired = runner
@@ -387,6 +391,7 @@ class LiveManager:
                     self._restart(f"revision {active.revision} deployed")
                 for source in self._sources:
                     self._store_camera_changes(source)
+                self._flush_node_stats(time.time())
             elif time.monotonic() >= self._next_try:
                 self._try_start()
 
@@ -402,6 +407,20 @@ class LiveManager:
                                   deployment_revision=self._revision)
             except Exception:
                 log.exception("could not store camera events")
+
+    def _flush_node_stats(self, now: float | None) -> None:
+        """Store the node minutes finished before ``now`` (all of them, ending the run's
+        rollup, when None)."""
+        with self._tick_lock:
+            rollup = self._node_stats
+            rows = rollup.take(now) if rollup is not None else []
+            if now is None:
+                self._node_stats = None
+        if rows and self.records is not None:
+            try:
+                self.records.write_node_stats(rows)
+            except Exception:
+                log.exception("could not store node stats")
 
     def _on_tick(self, run_id: str, result: TickResult, engine: Engine | None = None) -> None:
         record = tick_record(result)
@@ -420,6 +439,8 @@ class LiveManager:
             self._ticks.append({"seq": self._seq, **record})
             self._failing = failing
             self._views = views
+            if self._node_stats is not None:
+                self._node_stats.add(time.time(), result.runs, result.outputs)
             for node, e in zone_events:
                 key = (node, str(e.zone_id), e.subject, e.track_id)
                 if e.category is EventCategory.ZONE_ENTERED:

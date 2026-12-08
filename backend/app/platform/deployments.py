@@ -34,11 +34,19 @@ class Deployment(BaseModel):
     station_id: str
     note: str = ""
     rollback_of: int | None = None
+    # The saved workflow (graph library name) it came from; None for older revisions and
+    # graphs deployed without one (CLI, cloud). The dashboard groups revisions by it.
+    workflow: str | None = None
     graph: GraphSpec
 
     def summary(self) -> dict[str, Any]:
         """Everything but the graph, plus the graph's title (``graph_name``)."""
         return {**self.model_dump(mode="json", exclude={"graph"}), "graph_name": self.graph.name}
+
+    @property
+    def workflow_key(self) -> str:
+        """The saved workflow's name, else the graph's title (older revisions)."""
+        return self.workflow or self.graph.name
 
 
 class DeploymentNotFound(LookupError):
@@ -55,7 +63,8 @@ class DeploymentStore:
         self._lock = threading.Lock()
         self._revisions_dir.mkdir(parents=True, exist_ok=True)
 
-    def deploy(self, graph: GraphSpec, *, note: str = "") -> tuple[Deployment, bool]:
+    def deploy(self, graph: GraphSpec, *, note: str = "",
+               workflow: str | None = None) -> tuple[Deployment, bool]:
         """Validate and activate ``graph``. Returns (deployment, created).
 
         ``created`` is False when the graph equals the active one. Raises
@@ -66,7 +75,8 @@ class DeploymentStore:
             active = self._read_active()
             if active and active.graph_hash == compiled.hash and active.graph == graph:
                 return active, False
-            return self._activate(compiled, note=note, rollback_of=None), True
+            return self._activate(compiled, note=note, rollback_of=None,
+                                  workflow=workflow), True
 
     def rollback(self, revision: int | None = None) -> Deployment:
         """Redeploy an earlier revision's graph.
@@ -88,7 +98,7 @@ class DeploymentStore:
             target = self._read_revision(revision)
             compiled = compile_graph(target.graph, self.registry)
             return self._activate(compiled, note=f"rollback to revision {revision}",
-                                  rollback_of=revision)
+                                  rollback_of=revision, workflow=target.workflow)
 
     def active(self) -> Deployment | None:
         with self._lock:
@@ -109,14 +119,14 @@ class DeploymentStore:
             return rows
 
     def _activate(self, compiled: CompiledGraph, *, note: str,
-                  rollback_of: int | None) -> Deployment:
+                  rollback_of: int | None, workflow: str | None = None) -> Deployment:
         existing = self._revision_files()
         number = (max(existing) + 1) if existing else 1
         while True:
             deployment = Deployment(
                 revision=number, graph_hash=compiled.hash, deployed_at=datetime.now(UTC),
                 station_id=self.station_id, note=note, rollback_of=rollback_of,
-                graph=compiled.spec,
+                workflow=workflow, graph=compiled.spec,
             )
             text = deployment.model_dump_json(indent=2)
             if create_exclusive(self._revisions_dir / f"{number:06d}.json", text):

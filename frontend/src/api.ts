@@ -72,6 +72,7 @@ export type DeploymentSummary = {
   note?: string;
   rollback_of?: number | null;
   graph_name?: string; // the graph's title
+  workflow?: string | null; // the saved workflow it came from (newer revisions)
   error?: string; // unreadable revision file
 };
 export type Deployment = DeploymentSummary & { graph: Graph };
@@ -439,7 +440,8 @@ export const api = {
   deployments: () => get<DeploymentHistory>("/deployments"),
   deployment: (revision: number) => get<Deployment>(`/deployments/${revision}`),
   /** status 201 = new revision, 200 = unchanged. 422 throws ApiError with issues. */
-  deploy: (graph: Graph, note: string) => request<Deployment>("POST", "/deployments", { graph, note }),
+  /** `workflow`: the saved graph it comes from, so results group by workflow across revisions. */
+  deploy: (graph: Graph, note: string, workflow?: string) => request<Deployment>("POST", "/deployments", { graph, note, workflow }),
   rollback: async (revision?: number) => (await request<Deployment>("POST", "/deployments/rollback", revision === undefined ? {} : { revision })).data,
 
   events: (q: EventQuery) => {

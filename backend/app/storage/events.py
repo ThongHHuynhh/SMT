@@ -46,13 +46,14 @@ class Base(DeclarativeBase):
 
 
 class EventRow(Base):
-    """Mirrors migrations 0001-0002. Change both together, through a new migration."""
+    """Mirrors migrations 0001-0002 and 0007. Change both together, through a new migration."""
 
     __tablename__ = "events"
     __table_args__ = (
         Index("ix_events_recorded_at", "recorded_at"),
         Index("ix_events_station_category", "station_id", "category"),
         Index("ix_events_station_zone", "station_id", "zone_id"),
+        Index("ix_events_node", "deployment_revision", "node_id"),
     )
 
     event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -77,6 +78,7 @@ class EventRow(Base):
     subject: Mapped[str | None] = mapped_column(String(128))
     track_id: Mapped[str | None] = mapped_column(String(64))
     zone_id: Mapped[str | None] = mapped_column(String(64))
+    node_id: Mapped[str | None] = mapped_column(String(64))  # the node that emitted it
 
 
 class OutboxRow(Base):
@@ -114,6 +116,7 @@ class EventIn(BaseModel):
     subject: str | None = Field(default=None, max_length=128)
     track_id: str | None = Field(default=None, max_length=64)
     zone_id: str | None = Field(default=None, max_length=64)
+    node_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("deployment_revision", "recipe_version")
     @classmethod
@@ -185,7 +188,7 @@ class EventStore:
             "product_id": e.product_id, "observed_action": e.observed_action,
             "expected_action": e.expected_action, "model_version": e.model_version,
             "clip_path": e.clip_path, "evidence": e.evidence, "subject": e.subject,
-            "track_id": e.track_id, "zone_id": e.zone_id,
+            "track_id": e.track_id, "zone_id": e.zone_id, "node_id": e.node_id,
         } for e in events]
         queue = self.outbox() if callable(self.outbox) else self.outbox
         return self._insert_rows(rows, queue=queue)

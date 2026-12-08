@@ -27,6 +27,7 @@ from sqlalchemy import (
     Integer,
     String,
     delete,
+    func,
     insert,
     select,
     update,
@@ -46,6 +47,7 @@ from app.platform.observations import (
 )
 from app.platform.types import Event, EventCategory
 from app.storage.events import Base
+from app.storage.node_stats import NodeStatsRow
 from app.storage.occurrences import (
     OccurrenceRevisionRow,
     OccurrenceRow,
@@ -427,10 +429,50 @@ class RecordStore:
                 OccurrenceRow.recorded_at < results_before)).rowcount
             raws = connection.execute(delete(RawResultRow).where(
                 RawResultRow.recorded_at < observations_before)).rowcount
+            stats = connection.execute(delete(NodeStatsRow).where(
+                NodeStatsRow.minute < observations_before)).rowcount
         return {"observations": max(obs, 0), "state_transitions": max(trans, 0),
                 "inspections": max(insp, 0), "inspection_revisions": max(revs, 0),
                 "occurrences": max(occ, 0), "occurrence_revisions": max(occ_revs, 0),
-                "raw_results": max(raws, 0)}
+                "raw_results": max(raws, 0), "node_stats": max(stats, 0)}
+
+    # -- node behaviour per minute (dashboard) -------------------------------------------------
+
+    def write_node_stats(self, rows: Sequence[dict[str, Any]]) -> None:
+        """Finished minutes of a NodeStatsRollup. A minute already stored adds up."""
+        if not rows:
+            return
+        larger = func.max if self._engine.dialect.name == "sqlite" else func.greatest
+        with self._engine.begin() as connection:
+            for start in range(0, len(rows), _CHUNK):
+                statement = self._insert(NodeStatsRow).values(list(rows[start:start + _CHUNK]))
+                new = statement.excluded
+                connection.execute(statement.on_conflict_do_update(
+                    index_elements=["station_id", "deployment_revision", "node_id", "minute"],
+                    set_={"runs": NodeStatsRow.runs + new.runs,
+                          "ok": NodeStatsRow.ok + new.ok,
+                          "failed": NodeStatsRow.failed + new.failed,
+                          "skipped": NodeStatsRow.skipped + new.skipped,
+                          "ms_sum": NodeStatsRow.ms_sum + new.ms_sum,
+                          "ms_p95": larger(NodeStatsRow.ms_p95, new.ms_p95),
+                          "ms_max": larger(NodeStatsRow.ms_max, new.ms_max),
+                          "events": NodeStatsRow.events + new.events,
+                          "last_error": func.coalesce(new.last_error, NodeStatsRow.last_error)}))
+
+    def node_stats_between(self, start: datetime, end: datetime, *, station_id: str | None = None,
+                           revisions: Sequence[int] | None = None,
+                           limit: int = 200_000) -> list[dict[str, Any]]:
+        """Minute rows in [start, end), oldest first."""
+        query = (select(NodeStatsRow)
+                 .where(NodeStatsRow.minute >= start.astimezone(UTC),
+                        NodeStatsRow.minute < end.astimezone(UTC))
+                 .order_by(NodeStatsRow.minute, NodeStatsRow.node_id))
+        if station_id:
+            query = query.where(NodeStatsRow.station_id == station_id)
+        if revisions is not None:
+            query = query.where(NodeStatsRow.deployment_revision.in_(list(revisions)))
+        with Session(self._engine) as session:
+            return [_row_dict(r) for r in session.scalars(query.limit(limit)).all()]
 
     # -- occurrences and raw answers (plan Part 2, C6) ----------------------------------------
 
