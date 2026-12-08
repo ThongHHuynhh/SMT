@@ -21,9 +21,9 @@ from app.platform.observations import (
     StateBatch,
     StateUpdate,
     Transition,
-    Value,
     policy_version,
     short_hash,
+    value_text,
 )
 from app.platform.registry import Port, Stage, node
 from app.platform.types import Event, EventCategory, PortType
@@ -113,14 +113,6 @@ class StateEventsParams(BaseModel):
     changed_to: list[str] = Field(default_factory=list, max_length=16, description=(
         "changed / established: only when the new value is one of these (true, false, a "
         "choice, a number). Empty: any."))
-
-
-def value_text(value: Value) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, float):
-        return f"{value:g}"
-    return "" if value is None else str(value)
 
 
 @dataclass(slots=True)

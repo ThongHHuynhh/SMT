@@ -11,7 +11,7 @@ pass / fail / unknown / missed inspection when the item leaves.
 Status: user go 2026-12-08. Decisions: one webcam now, the second camera is optional
 (everything must work with one camera; fusion is an extra step); build P0-P5 straight,
 report after each phase, stop before P6; one Codex audit of the whole work at the end (no
-per-phase audit). P0, P1 done.
+per-phase audit). P0, P1, P2 done.
 
 ```
 evidence ─► prediction ─► validated observation ─► entity (association) ─► fusion
@@ -91,11 +91,12 @@ saved graphs are untouched.
 | Entity | Explicit station / entity mapping only. Unmapped observations are dropped (or kept local) and counted |
 | Alignment | Two observations align when their intervals overlap within `align_s` (default 1.0 s) on the station clock |
 | Waiting | A group waits for required sources at most `max_wait_s` (default 3 s) after its newest interval end, then decides with what it has |
-| Late | An observation older than the last decided group for its entity is `stale`: kept in the record, never changes a decided result |
+| Late | An observation whose interval overlaps a decided group (widened by half of `align_s`), or about frames older than `stale_s`, is `stale`: kept in the next fused record's sources, never changes a decided result |
+| Not values | `conflict` fused records are `invalid`, `insufficient` ones `unobservable`: Confirm state never counts them |
 | `all_required_agree` | Every required camera valid and same value → agree; differing values → `conflict`; any missing / invalid → `insufficient` |
 | `any_valid_positive` | Any valid positive → positive. Negative only with **negative coverage**: every required camera valid-negative in the window |
 | `preferred_source` | Preferred camera's valid value wins; others become supporting or contradicting; preferred missing → next in order |
-| Recheck | On conflict / insufficient, at most `recheck_max` (default 1) extra evidence requests within `recheck_budget_s` (default 4 s); then the outcome stands |
+| Recheck | On conflict / insufficient, at most `recheck_max` (default 0) extra waits of `recheck_s` (default 2 s) for newer answers of the same cameras (no request loop: graphs stay acyclic); decided early once definite, else the outcome stands |
 | Bounds | ≤ 64 open groups per node, ≤ 8 observations per group; overflow drops oldest groups as `insufficient` |
 
 ## 5. Multi-camera runtime (P3)

@@ -262,6 +262,7 @@ class Observation:
     outcome: FusionOutcome | None = None  # fused records only
     provenance: Provenance = Provenance()
     synthetic: bool = False  # a test fixture, never a model result
+    local_entity_id: str | None = None  # the camera's own name for it, before association
 
     def __post_init__(self) -> None:
         if self.validity is not Validity.VALID and self.value is not None:
@@ -296,7 +297,8 @@ class Observation:
                 "frames": [f.to_dict() for f in self.frames],
                 "sources": [s.to_dict() for s in self.sources],
                 "outcome": self.outcome.value if self.outcome else None,
-                "provenance": self.provenance.to_dict(), "synthetic": self.synthetic}
+                "provenance": self.provenance.to_dict(), "synthetic": self.synthetic,
+                "local_entity_id": self.local_entity_id}
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any], *, synthetic: bool = False) -> "Observation":
@@ -327,7 +329,8 @@ class Observation:
             sources=tuple(SourceRef.from_dict(s) for s in raw.get("sources") or ()),
             outcome=FusionOutcome(outcome) if outcome else None,
             provenance=Provenance.from_dict(raw.get("provenance")),
-            synthetic=bool(raw.get("synthetic", False)) or synthetic)
+            synthetic=bool(raw.get("synthetic", False)) or synthetic,
+            local_entity_id=raw.get("local_entity_id"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -444,6 +447,15 @@ BATCH_TYPES: dict[PortType, type[Batch[Any]]] = {
 
 
 # --- helpers ------------------------------------------------------------------------------
+
+
+def value_text(value: Value) -> str:
+    """A value as text for comparing and filtering: true / false, 3, or the choice."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return "" if value is None else str(value)
 
 
 def _finite(value: Any, name: str) -> float:
