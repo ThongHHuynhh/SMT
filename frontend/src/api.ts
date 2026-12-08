@@ -39,6 +39,7 @@ export type JSONSchema = {
   exclusiveMinimum?: number;
   exclusiveMaximum?: number;
   multipleOf?: number;
+  maxLength?: number;
   items?: JSONSchema;
   "x-widget"?: string; // a custom editor for this param, e.g. "zones"
   "x-option-labels"?: Record<string, string>; // display names for enum values (model choices)

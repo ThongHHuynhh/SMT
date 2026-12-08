@@ -23,7 +23,11 @@ export type FormField = {
   categories?: string[]; // list widgets: event categories their filters may pick
   itemEnums?: Record<string, string[]>; // list widgets: choices per item property
   columns?: string[]; // "table" widget: the item properties, one column each
+  columnInfo?: Record<string, ColumnInfo>; // "table" widget: per column, from the item schema
 };
+
+/** One table column: its label and help, longest text, and whether it must be filled. */
+export type ColumnInfo = { title: string; description: string; maxLength?: number; required: boolean };
 
 const enumOf = (s: JSONSchema): string[] | null =>
   Array.isArray(s.enum) ? s.enum.filter((v): v is string => typeof v === "string") : null;
@@ -111,7 +115,15 @@ export function schemaToFields(schema: JSONSchema): FormField[] {
         if (choices) field.itemEnums[k] = choices;
       }
       if (widget === "multi") field.options = enumOf(item) ?? [];
-      if (widget === "table") field.columns = Object.keys(item.properties ?? {});
+      if (widget === "table") {
+        field.columns = Object.keys(item.properties ?? {});
+        const needed = new Set(item.required ?? []);
+        field.columnInfo = Object.fromEntries(Object.entries(item.properties ?? {}).map(([k, raw]) => {
+          const prop = deref(raw, schema);
+          return [k, { title: raw.title ?? humanize(k), description: raw.description ?? prop.description ?? "",
+            maxLength: typeof prop.maxLength === "number" ? prop.maxLength : undefined, required: needed.has(k) }];
+        }));
+      }
     }
     if (widget === "event_filter") {
       // The category choices live in the filter's own schema: categories.items.enum.

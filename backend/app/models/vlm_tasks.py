@@ -62,8 +62,10 @@ class ConditionTask(_Task):
 
 
 class StateDef(BaseModel):
-    name: str = Field(min_length=1, max_length=40)
-    definition: Text = ""
+    name: str = Field(min_length=1, max_length=40, title="State",
+                      description="Short name, e.g. closed. Letters, digits, - and _.")
+    definition: Text = Field(default="", title="What it looks like",
+                             description="How to recognise this state in the picture.")
 
     @field_validator("name")
     @classmethod
@@ -86,10 +88,14 @@ class StateTask(_Task):
 
 
 class ActionDef(BaseModel):
-    name: str = Field(min_length=1, max_length=40)
-    definition: Text = ""
-    completion: Text = Field(default="", description="When the action counts as completed.")
-    exclusions: Text = Field(default="", description="Similar things that are not it.")
+    name: str = Field(min_length=1, max_length=40, title="Action", description=(
+        "Short name, e.g. release; it names the counted events. Letters, digits, - and _."))
+    definition: Text = Field(default="", title="What it looks like", description=(
+        "The action in plain words, as you would explain it to a new worker."))
+    completion: Text = Field(default="", title="Counts as completed when", description=(
+        "The moment the action is done, e.g. the item rests in the area and the hand let go."))
+    exclusions: Text = Field(default="", title="Not this", description=(
+        "Similar things that must not count, e.g. moving an item that stays in the area."))
 
     @field_validator("name")
     @classmethod

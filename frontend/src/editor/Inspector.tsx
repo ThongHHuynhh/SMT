@@ -167,7 +167,8 @@ function ParamField({ field, params, onChange, readOnly }: {
   } else if (field.widget === "multi") {
     control = <MultiField id={id} value={effective} options={field.options.map(String)} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
   } else if (field.widget === "table") {
-    control = <TableField id={id} value={effective} columns={field.columns ?? []} enums={field.itemEnums ?? {}} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
+    control = <TableField id={id} value={effective} columns={field.columns ?? []} enums={field.itemEnums ?? {}} info={field.columnInfo ?? {}}
+      title={field.label} readOnly={readOnly} onChange={(v) => onChange(field.key, v)} />;
   } else if (field.widget === "event_filter") {
     control = <EventFilterField id={id} value={set ? raw : field.default} categories={field.options.map(String)} readOnly={readOnly} onChange={(f) => onChange(field.key, f)} />;
   } else if (field.kind === "boolean") {
