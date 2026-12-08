@@ -24,6 +24,8 @@ const KNOWN: Record<string, string> = {
   predictions: "#7c3aed",
   observations: "#2563eb",
   states: "#059669",
+  raw_results: "#a16207",
+  occurrences: "#be185d",
   any: "#9ca3af",
 };
 

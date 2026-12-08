@@ -33,6 +33,8 @@ from app.platform.types import Event, PortType, Region
 SCHEMA_VERSION: Final = 1
 FUSED_CAMERA: Final = "@fused"  # camera id of fused records: several cameras, none claimed
 MAX_TEXT: Final = 500  # raw answer text kept per prediction
+MAX_PROMPT: Final = 2000  # prompt text kept per observation
+MAX_RAW: Final = 4000  # raw-prompt answer text kept
 
 Value = bool | float | str | None
 
@@ -53,6 +55,25 @@ class ValueType(StrEnum):
     BOOL = "bool"
     NUMBER = "number"
     CHOICE = "choice"
+    ACTION = "action"  # value: the action's name (or NO_ACTION), with a phase
+
+
+NO_ACTION: Final = "none"  # a valid action observation of a window where nothing happened
+PHASES: Final = ("started", "ongoing", "completed")
+
+
+class OccurrenceStatus(StrEnum):
+    CANDIDATE = "candidate"  # only started / ongoing seen so far
+    ONGOING = "ongoing"
+    COMPLETED = "completed"  # a completion was seen, not yet confirmed
+    CONFIRMED = "confirmed"  # counted: one event
+    UNCERTAIN = "uncertain"  # completed but not confirmed, or ambiguous: reported, not counted
+    EXPIRED = "expired"  # never completed
+    INTERRUPTED = "interrupted"  # the camera's session changed or the monitor restarted
+
+
+FINAL_STATUSES: Final = frozenset({OccurrenceStatus.CONFIRMED, OccurrenceStatus.UNCERTAIN,
+                                   OccurrenceStatus.EXPIRED, OccurrenceStatus.INTERRUPTED})
 
 
 class Transition(StrEnum):
@@ -115,6 +136,7 @@ class Provenance:
     prompt_version: str | None = None
     answer_schema: str | None = None  # e.g. "bool@1", "choice:open|closed@1"
     policy_version: str | None = None
+    task_version: str | None = None  # version of the task definition (kind:name@hash)
 
     def to_dict(self) -> dict[str, Any]:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -134,10 +156,21 @@ class FrameRef:
     ts: float
     region: Region  # actually shown, after clipping to the frame
     seq: int | None = None
+    frame_id: str = ""  # stable across windows: the same captured frame, the same id
+
+    def __post_init__(self) -> None:
+        if not self.frame_id:  # filled from camera, session and capture time
+            object.__setattr__(self, "frame_id",
+                               frame_id_for(self.camera_id, self.source_session, self.ts))
+
+    @property
+    def id(self) -> str:
+        return self.frame_id
 
     def to_dict(self) -> dict[str, Any]:
         return {"camera_id": self.camera_id, "source_session": self.source_session,
-                "ts": self.ts, "region": list(self.region), "seq": self.seq}
+                "ts": self.ts, "region": list(self.region), "seq": self.seq,
+                "frame_id": self.id}
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "FrameRef":
@@ -145,7 +178,14 @@ class FrameRef:
         if len(region) != 4:
             raise ValueError("frame region needs 4 numbers")
         return cls(str(raw["camera_id"]), str(raw["source_session"]), _finite(raw["ts"], "ts"),
-                   (region[0], region[1], region[2], region[3]), raw.get("seq"))
+                   (region[0], region[1], region[2], region[3]), raw.get("seq"),
+                   str(raw.get("frame_id") or ""))
+
+
+def frame_id_for(camera_id: str, source_session: str, ts: float) -> str:
+    """A captured frame's id: camera, source session and capture time (microseconds). Frame
+    times only grow within a session, so the id is unique and the same in every window."""
+    return f"{camera_id}|{source_session}|{round(ts * 1e6)}"
 
 
 def evidence_id(frames: Sequence[FrameRef]) -> str:
@@ -177,6 +217,11 @@ class EvidenceItem:
     inspection_id: str | None = None
     trigger_event_id: str | None = None
     provenance: Provenance = Provenance()
+    window_id: str | None = None  # continuous windows: stable id of the window
+    gaps: tuple[tuple[float, float], ...] = ()  # spans inside the window with no frames
+    available: float = 1.0  # share of the requested frames that were there
+    task: str | None = None  # task version the evidence was taken for
+    context_frames: int = 0  # the first this many frames are context before the window
     # In memory only: never stored, never compared.
     images: tuple[np.ndarray, ...] = field(default=(), compare=False, repr=False)
     trigger: Event | None = field(default=None, compare=False, repr=False)
@@ -193,7 +238,14 @@ class EvidenceItem:
                 "t_end": self.t_end, "clock": self.clock.value,
                 "uncertainty_s": self.uncertainty_s, "cycle_id": self.cycle_id,
                 "inspection_id": self.inspection_id, "trigger_event_id": self.trigger_event_id,
-                "provenance": self.provenance.to_dict()}
+                "provenance": self.provenance.to_dict(), "window_id": self.window_id,
+                "gaps": [list(g) for g in self.gaps], "available": self.available,
+                "task": self.task, "context_frames": self.context_frames,
+                "frame_ids": [f.id for f in self.frames]}
+
+    @property
+    def frame_ids(self) -> tuple[str, ...]:
+        return tuple(f.id for f in self.frames)
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +265,10 @@ class Prediction:
     attempt: int = 1
     error: str | None = None
     choices: tuple[str, ...] = ()  # the allowed answers of a choice question
+    # Task blocks: the task definition the answer must follow (read by Validate answers).
+    task_spec: dict[str, Any] | None = field(default=None, compare=False)
+    prompt_text: str = ""  # exactly what the model was asked
+    truncated: bool = False  # the answer hit the token limit
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,12 +325,19 @@ class Observation:
     provenance: Provenance = Provenance()
     synthetic: bool = False  # a test fixture, never a model result
     local_entity_id: str | None = None  # the camera's own name for it, before association
+    phase: str | None = None  # action observations: started, ongoing or completed
+    window_id: str | None = None
+    prompt: str = ""  # what the model was asked (for review), at most MAX_PROMPT characters
+    raw: str = ""  # the model's answer as it came (for review), at most MAX_TEXT characters
 
     def __post_init__(self) -> None:
         if self.validity is not Validity.VALID and self.value is not None:
             raise ValueError("only a valid observation has a value")
         if self.validity is Validity.VALID and self.value is None:
             raise ValueError("a valid observation needs a value")
+        if self.phase is not None and (self.value_type is not ValueType.ACTION
+                                       or self.phase not in PHASES):
+            raise ValueError(f"phase is one of {', '.join(PHASES)}, for action observations")
         if not (math.isfinite(self.t_start) and math.isfinite(self.t_end)):
             raise ValueError("observation interval must be finite")
         if self.t_end < self.t_start:
@@ -304,7 +367,8 @@ class Observation:
                 "sources": [s.to_dict() for s in self.sources],
                 "outcome": self.outcome.value if self.outcome else None,
                 "provenance": self.provenance.to_dict(), "synthetic": self.synthetic,
-                "local_entity_id": self.local_entity_id}
+                "local_entity_id": self.local_entity_id, "phase": self.phase,
+                "window_id": self.window_id, "prompt": self.prompt, "raw": self.raw}
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any], *, synthetic: bool = False) -> "Observation":
@@ -336,7 +400,9 @@ class Observation:
             outcome=FusionOutcome(outcome) if outcome else None,
             provenance=Provenance.from_dict(raw.get("provenance")),
             synthetic=bool(raw.get("synthetic", False)) or synthetic,
-            local_entity_id=raw.get("local_entity_id"))
+            local_entity_id=raw.get("local_entity_id"), phase=raw.get("phase"),
+            window_id=raw.get("window_id"), prompt=str(raw.get("prompt") or "")[:MAX_PROMPT],
+            raw=str(raw.get("raw") or "")[:MAX_TEXT])
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,6 +456,88 @@ class StateUpdate:
                 "evidence_ids": list(self.evidence_ids), "cycle_id": self.cycle_id,
                 "reason": self.reason, "provenance": self.provenance.to_dict(),
                 "synthetic": self.synthetic, "cameras": list(self.cameras), "gap_s": self.gap_s}
+
+
+@dataclass(frozen=True, slots=True)
+class RawResult:
+    """What a user-authored prompt got back (``inference.raw_prompt``).
+
+    Free-text answers are kept for display, storage and replay only; nothing turns prose into
+    events. With a JSON schema, ``parsed`` holds the answer only when it validated
+    (``validity`` valid); invalid, truncated and failed answers keep ``parsed`` None."""
+
+    request_id: str
+    evidence: EvidenceItem  # without images
+    mode: str  # "text" or "json"
+    raw_text: str
+    status: str  # completed, truncated, failed
+    validity: Validity
+    parsed: Any
+    reason: str
+    model_id: str
+    prompt_version: str
+    schema_version: str | None
+    prompt_text: str
+    latency_s: float | None
+    completed_ts: float
+    provenance: Provenance = Provenance()
+    synthetic: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema_version": SCHEMA_VERSION, "request_id": self.request_id,
+                "evidence": self.evidence.to_dict(), "mode": self.mode,
+                "raw_text": self.raw_text[:MAX_RAW], "status": self.status,
+                "validity": self.validity.value, "parsed": self.parsed, "reason": self.reason,
+                "model_id": self.model_id, "prompt_version": self.prompt_version,
+                "schema": self.schema_version, "prompt": self.prompt_text[:MAX_PROMPT],
+                "latency_s": self.latency_s, "completed_ts": self.completed_ts,
+                "provenance": self.provenance.to_dict(), "synthetic": self.synthetic}
+
+
+@dataclass(frozen=True, slots=True)
+class OccurrenceUpdate:
+    """One physical action followed across windows (``logic.track_occurrences``).
+
+    The application assigns ``occurrence_id``; the model never does. ``frame_ids`` and
+    ``evidence_ids`` are distinct, so the same frames seen twice add nothing."""
+
+    occurrence_id: str
+    monitor_id: str
+    station_id: str
+    entity_id: str
+    action: str
+    status: OccurrenceStatus
+    ts: float  # tick time of this update
+    first_ts: float  # earliest frame time of its evidence
+    last_ts: float  # latest frame time of its evidence
+    completed_ts: float | None = None  # time of the first frame showing completion
+    phases: tuple[str, ...] = ()  # phases seen, in order of frame time
+    observation_ids: tuple[str, ...] = ()
+    frame_ids: tuple[str, ...] = ()
+    evidence_ids: tuple[str, ...] = ()
+    completed_windows: int = 0  # distinct windows that saw it completed
+    cameras: tuple[str, ...] = ()
+    sessions: tuple[str, ...] = ()
+    ambiguous: bool = False
+    late: int = 0  # repeated or late observations attached after it was final
+    reason: str = ""
+    cycle_id: str | None = None
+    provenance: Provenance = Provenance()
+    synthetic: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema_version": SCHEMA_VERSION, "occurrence_id": self.occurrence_id,
+                "monitor_id": self.monitor_id, "station_id": self.station_id,
+                "entity_id": self.entity_id, "action": self.action,
+                "status": self.status.value, "ts": self.ts, "first_ts": self.first_ts,
+                "last_ts": self.last_ts, "completed_ts": self.completed_ts,
+                "phases": list(self.phases), "observation_ids": list(self.observation_ids)[-50:],
+                "frame_ids": list(self.frame_ids)[-50:],
+                "evidence_ids": list(self.evidence_ids)[-50:],
+                "completed_windows": self.completed_windows, "cameras": list(self.cameras),
+                "sessions": list(self.sessions), "ambiguous": self.ambiguous, "late": self.late,
+                "reason": self.reason, "cycle_id": self.cycle_id,
+                "provenance": self.provenance.to_dict(), "synthetic": self.synthetic}
 
 
 # --- batches ------------------------------------------------------------------------------
@@ -448,8 +596,19 @@ class StateBatch(Batch[StateUpdate]):
     port_type: ClassVar[PortType] = PortType.STATES
 
 
+@dataclass(frozen=True, slots=True)
+class RawResultBatch(Batch[RawResult]):
+    port_type: ClassVar[PortType] = PortType.RAW_RESULTS
+
+
+@dataclass(frozen=True, slots=True)
+class OccurrenceBatch(Batch[OccurrenceUpdate]):
+    port_type: ClassVar[PortType] = PortType.OCCURRENCES
+
+
 BATCH_TYPES: dict[PortType, type[Batch[Any]]] = {
-    b.port_type: b for b in (EvidenceBatch, PredictionBatch, ObservationBatch, StateBatch)}
+    b.port_type: b for b in (EvidenceBatch, PredictionBatch, ObservationBatch, StateBatch,
+                             RawResultBatch, OccurrenceBatch)}
 
 
 # --- helpers ------------------------------------------------------------------------------
@@ -487,6 +646,6 @@ def _typed(raw: Any, value_type: ValueType) -> Value:
         return raw
     if value_type is ValueType.NUMBER:
         return _finite(raw, "value")
-    if not isinstance(raw, str) or not raw:
+    if not isinstance(raw, str) or not raw:  # choice and action: a name
         raise ValueError("a choice observation needs a text value")
     return raw

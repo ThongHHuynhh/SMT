@@ -3,6 +3,7 @@
 from app.nodes import (
     actions,
     ask,
+    continuous,
     correlate,
     detect,
     events,
@@ -13,13 +14,16 @@ from app.nodes import (
     manager,
     models,
     observe,
+    occurrence,
     pose,
     process,
+    raw,
     state,
+    tasks,
     video,
     zones,
 )
 
-__all__ = ["actions", "ask", "correlate", "detect", "events", "examples", "flow", "fusion",
-           "logic", "manager",
-           "models", "observe", "pose", "process", "state", "video", "zones"]
+__all__ = ["actions", "ask", "continuous", "correlate", "detect", "events", "examples", "flow",
+           "fusion", "logic", "manager", "models", "observe", "occurrence", "pose", "process",
+           "raw", "state", "tasks", "video", "zones"]

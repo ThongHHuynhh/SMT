@@ -33,6 +33,7 @@ class Reply:
     text: str
     model_id: str
     latency_s: float
+    truncated: bool = False  # generation stopped at the token limit
 
 
 class VisionModel(Protocol):
@@ -40,9 +41,10 @@ class VisionModel(Protocol):
     def model_id(self) -> str: ...
 
     def ask(self, image: np.ndarray, question: str, timeout_s: float,
-            more: tuple[np.ndarray, ...] = ()) -> Reply:
+            more: tuple[np.ndarray, ...] = (), max_tokens: int = MAX_NEW_TOKENS) -> Reply:
         """``image`` (and ``more``, later frames of the same moment, sent in order):
-        H x W x 3 uint8 BGR."""
+        H x W x 3 uint8 BGR. ``max_tokens`` bounds the answer (structured answers need
+        more than the default word or two)."""
         ...
 
 
@@ -71,7 +73,7 @@ class TransformersQwen:
         self.model_id = f"qwen3-vl-2b@{revision[:8]}"
 
     def ask(self, image: np.ndarray, question: str, timeout_s: float,
-            more: tuple[np.ndarray, ...] = ()) -> Reply:
+            more: tuple[np.ndarray, ...] = (), max_tokens: int = MAX_NEW_TOKENS) -> Reply:
         """``timeout_s`` is enforced by the async node that calls this, not here."""
         pictures = [{"type": "image", "image": to_rgb(i)} for i in (image, *more)]
         messages = [{"role": "user", "content": [*pictures, {"type": "text", "text": question}]}]
@@ -81,11 +83,12 @@ class TransformersQwen:
                 messages, tokenize=True, add_generation_prompt=True, return_dict=True,
                 return_tensors="pt").to(self.device)
             with self._torch.inference_mode():
-                generated = self._model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS,
+                generated = self._model.generate(**inputs, max_new_tokens=max_tokens,
                                                  do_sample=False)
             new_tokens = generated[:, inputs["input_ids"].shape[1]:]
             text = self._processor.batch_decode(new_tokens, skip_special_tokens=True)[0]
-            return Reply(text.strip(), self.model_id, time.monotonic() - started)
+            truncated = int(new_tokens.shape[1]) >= max_tokens
+            return Reply(text.strip(), self.model_id, time.monotonic() - started, truncated)
 
 
 class ServerVision:
@@ -96,7 +99,7 @@ class ServerVision:
         self.model_id = f"{model}@server"
 
     def ask(self, image: np.ndarray, question: str, timeout_s: float,
-            more: tuple[np.ndarray, ...] = ()) -> Reply:
+            more: tuple[np.ndarray, ...] = (), max_tokens: int = MAX_NEW_TOKENS) -> Reply:
         from app.assist.providers import Message, OpenAICompatible, ProviderError
 
         jpegs = []
@@ -110,8 +113,10 @@ class ServerVision:
                                     transport=self.transport)
         try:
             done = provider.complete("", [Message("user", question, images=tuple(jpegs))],
-                                     json_mode=False, max_tokens=MAX_NEW_TOKENS)
+                                     json_mode=False, max_tokens=max_tokens)
         except ProviderError as exc:
+            if "cut off" in str(exc):  # finish_reason "length": a truncated answer
+                return Reply("", f"{self.model}@server", 0.0, truncated=True)
             raise ModelUnavailable(str(exc)) from exc
         return Reply(done.text.strip(), f"{done.model}@server", done.elapsed_s)
 

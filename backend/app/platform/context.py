@@ -1,6 +1,6 @@
 """What a node handler can see while it runs."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -95,6 +95,9 @@ class Services:
     records: RecordWriter | None = None  # observations, transitions, inspections
     # node id -> pack id@version that added it (from the graph's ui; the engine fills it in)
     node_packs: dict[str, str] = field(default_factory=dict)
+    # Jobs waiting or running on the engine's async worker (the engine fills it in), so a
+    # source can hold back instead of overflowing the model queue.
+    async_load: Callable[[], int] | None = None
 
 
 @dataclass(slots=True)

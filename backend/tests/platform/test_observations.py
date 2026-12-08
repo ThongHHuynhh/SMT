@@ -129,7 +129,7 @@ def test_batches_merge_in_order_and_refuse_other_kinds_and_versions():
     with pytest.raises(ValueError, match="schema_version"):
         EvidenceBatch((), schema_version=2)
     assert set(BATCH_TYPES) == {PortType.EVIDENCE, PortType.PREDICTIONS, PortType.OBSERVATIONS,
-                                PortType.STATES}
+                                PortType.STATES, PortType.RAW_RESULTS, PortType.OCCURRENCES}
 
 
 def test_async_merge_joins_lists_and_batches():

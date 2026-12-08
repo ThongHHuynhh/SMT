@@ -82,6 +82,8 @@ class Engine:
                          if mode is ExecutionMode.PREVIEW else services)
         if self.services.graph_hash is None:  # provenance of what nodes produce
             self.services = dataclasses.replace(self.services, graph_hash=graph.hash)
+        if self.services.async_load is None:
+            self.services = dataclasses.replace(self.services, async_load=self._async.pending)
         if not self.services.node_packs:
             packs = {n.id: str(n.ui["pack"]) for n in graph.spec.nodes
                      if isinstance(n.ui.get("pack"), str)}

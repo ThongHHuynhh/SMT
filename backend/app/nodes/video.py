@@ -71,7 +71,7 @@ def roi_crop(ctx: NodeContext, inputs: dict, params: RoiParams) -> dict:
     region = (rx + rw * x0 / width, ry + rh * y0 / height,
               rw * (x1 - x0) / width, rh * (y1 - y0) / height)
     return {"clip": Clip(clip.camera_id, clip.frames[:, y0:y1, x0:x1], clip.timestamps,
-                         region)}
+                         region, clip.session)}
 
 
 class MotionParams(BaseModel):

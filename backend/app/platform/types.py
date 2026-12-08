@@ -31,6 +31,8 @@ class PortType(StrEnum):
     PREDICTIONS = "predictions"
     OBSERVATIONS = "observations"
     STATES = "states"
+    RAW_RESULTS = "raw_results"
+    OCCURRENCES = "occurrences"
     ANY = "any"
 
 
@@ -55,6 +57,10 @@ PORT_TYPE_DOCS: dict[PortType, str] = {
                            "one entity over a time interval, with lineage.",
     PortType.STATES: "Confirmed state per monitor, entity and question: value or unknown, "
                      "candidate and progress, transition.",
+    PortType.RAW_RESULTS: "Answers to a user-written prompt: text, status (completed, "
+                          "truncated, failed) and, with a JSON schema, the validated fields.",
+    PortType.OCCURRENCES: "Actions followed across windows: one id per physical action, its "
+                          "status, phases, distinct frames and windows.",
     PortType.ANY: "Connects to every port; the port's description says what it carries.",
 }
 
@@ -367,6 +373,11 @@ class EventCategory(StrEnum):
     INSUFFICIENT_EVIDENCE = "insufficient_evidence"  # too few valid sources in time
     INSPECTION_STARTED = "inspection_started"  # a trigger opened an inspection
     INSPECTION_RESOLVED = "inspection_resolved"  # passed, failed, unknown or missed
+    # Continuous observation (select.continuous_window, logic.finalize_occurrences)
+    COVERAGE_GAP = "coverage_gap"  # footage not analysed (dropped, too few frames, overload)
+    COVERAGE_REPORT = "coverage_report"  # analysed time, failures and delay over a period
+    OCCURRENCE_CONFIRMED = "occurrence_confirmed"  # one counted action, e.g. one release
+    OCCURRENCE_UNCERTAIN = "occurrence_uncertain"  # seen but not confirmed, or ambiguous
 
 
 class VerificationStatus(StrEnum):

@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.logic.validate import DEFAULT_UNOBSERVABLE, read
 from app.models.catalog import default_catalog
+from app.models.vlm_tasks import Reading, parse, task_from_dict, task_version
 from app.nodes.ask import (
     Sighting,
     TrackKey,
@@ -35,7 +36,9 @@ from app.nodes.logic import FILTER_WIDGET, SafeName
 from app.platform.context import NodeContext, NodeSkip
 from app.platform.filters import EventFilter
 from app.platform.observations import (
+    MAX_PROMPT,
     MAX_TEXT,
+    NO_ACTION,
     EvidenceBatch,
     EvidenceItem,
     FrameRef,
@@ -397,6 +400,49 @@ class ValidateParams(BaseModel):
                                         "Answers meaning the model could not see it."))
 
 
+def _task_observations(p: Prediction, params: ValidateParams,
+                       ctx: NodeContext) -> list[Observation]:
+    """A task block's answer read against its task: actions give one observation per
+    candidate, times and frames taken from the pictures it cites."""
+    ev = p.evidence
+    task = task_from_dict({k: v for k, v in (p.task_spec or {}).items() if k != "version"})
+    version = str((p.task_spec or {}).get("version") or task_version(task))
+    if p.error is not None:
+        readings = [Reading(Validity.FAILED, None, p.error)]
+    elif p.truncated:
+        readings = [Reading(Validity.INVALID, None, "answer cut off at the token limit")]
+    else:
+        readings = parse(task, p.raw_text, len(ev.frames))
+    provenance = replace(ev.provenance, node_id=ctx.node_id, model_id=p.model_id,
+                         prompt_version=p.prompt_version, answer_schema=p.answer_schema,
+                         policy_version=policy_version(params), task_version=version)
+    window = ev.frames[ev.context_frames:] or ev.frames
+    out = []
+    for k, r in enumerate(readings):
+        cited = tuple(ev.frames[n - 1] for n in r.pictures if 0 < n <= len(ev.frames))
+        # actions keep only the frames the model cited (none: the window's span, no frames),
+        # so frames shared between windows really are the same seen frames
+        frames = cited if p.value_type is ValueType.ACTION else window
+        span = cited or window
+        t0 = min((f.ts for f in span), default=ev.t_start)
+        t1 = max((f.ts for f in span), default=ev.t_end)
+        out.append(Observation(
+            observation_id=short_hash([p.request_id, p.predicate, k], 32),
+            request_id=p.request_id, monitor_id=ev.monitor_id, station_id=ev.station_id,
+            entity_id=ev.entity_id, camera_id=ev.camera_id, source_session=ev.source_session,
+            predicate=p.predicate, value=r.value, value_type=p.value_type,
+            validity=r.validity, t_start=t0, t_end=t1, completed_ts=p.completed_ts,
+            clock=ev.clock, uncertainty_s=ev.uncertainty_s, reason=r.reason[:MAX_TEXT],
+            cycle_id=ev.cycle_id, inspection_id=ev.inspection_id,
+            trigger_event_id=ev.trigger_event_id, evidence_ids=(ev.evidence_id,),
+            frames=frames, provenance=provenance,
+            phase=r.phase if r.validity is Validity.VALID and p.value_type is ValueType.ACTION
+            and r.value != NO_ACTION else None,
+            window_id=ev.window_id, prompt=p.prompt_text[:MAX_PROMPT],
+            raw=p.raw_text[:MAX_TEXT]))
+    return out
+
+
 def _observation(p: Prediction, params: ValidateParams, ctx: NodeContext) -> Observation:
     ev = p.evidence
     if p.error is not None:
@@ -416,7 +462,8 @@ def _observation(p: Prediction, params: ValidateParams, ctx: NodeContext) -> Obs
         completed_ts=p.completed_ts, clock=ev.clock, uncertainty_s=ev.uncertainty_s,
         reason=reason[:MAX_TEXT], cycle_id=ev.cycle_id, inspection_id=ev.inspection_id,
         trigger_event_id=ev.trigger_event_id, evidence_ids=(ev.evidence_id,),
-        frames=ev.frames, provenance=provenance)
+        frames=ev.frames, provenance=provenance, window_id=ev.window_id,
+        prompt=p.prompt_text[:MAX_PROMPT], raw=p.raw_text[:MAX_TEXT])
 
 
 @node("logic.validate_observations", stage=Stage.LOGIC, title="Validate answers",
@@ -433,8 +480,13 @@ def validate_observations(ctx: NodeContext, inputs: dict, params: ValidateParams
     false. The observation keeps the evidence's ids, frames and times.
     """
     batch: PredictionBatch = inputs["predictions"]
-    return {"observations": ObservationBatch(tuple(_observation(p, params, ctx)
-                                                   for p in batch.items))}
+    out: list[Observation] = []
+    for p in batch.items:
+        if p.task_spec is not None:
+            out.extend(_task_observations(p, params, ctx))
+        else:
+            out.append(_observation(p, params, ctx))
+    return {"observations": ObservationBatch(tuple(out))}
 
 
 # --- adapter from Ask about picture ----------------------------------------------------------
