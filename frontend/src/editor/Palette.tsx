@@ -2,6 +2,7 @@
 // canvas or click it to add.
 import { useMemo, useState } from "react";
 import type { Catalog, NodeType } from "../api";
+import { NodeIcon } from "./nodeIcons";
 
 export const DRAG_MIME = "application/x-vi-node";
 
@@ -106,12 +107,15 @@ export function Palette({ catalog, onAdd }: { catalog: Catalog; onAdd: (type: st
                     e.dataTransfer.effectAllowed = "move";
                   }}
                   onClick={() => onAdd(n.type)} title={tip(n)}
-                  className="mx-2 mb-1 flex w-[calc(100%-16px)] cursor-grab flex-col rounded-lg border border-line bg-panel px-2 py-1 text-left hover:border-accent">
-                  <span className="flex w-full items-center gap-1">
-                    <span className="truncate font-medium">{n.title}</span>
-                    {isModel(n.type) && <ModelBadge />}
+                  className="mx-2 mb-1 flex w-[calc(100%-16px)] cursor-grab items-center gap-2 rounded-lg border border-line bg-panel px-2 py-1 text-left hover:border-accent">
+                  <NodeIcon type={n.type} stage={n.stage} className="text-accent" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex w-full items-center gap-1">
+                      <span className="truncate font-medium">{n.title}</span>
+                      {isModel(n.type) && <ModelBadge />}
+                    </span>
+                    <span className="w-full truncate text-[11px] text-muted">{n.description}</span>
                   </span>
-                  <span className="w-full truncate text-[11px] text-muted">{n.description}</span>
                 </button>
               ))}
             </div>

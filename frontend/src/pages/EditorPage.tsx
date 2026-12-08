@@ -6,7 +6,7 @@ import {
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent } from "react";
 import { api, ApiError, errorText, type DeploymentSummary, type Graph, type GraphListItem, type Issue, type PackAdded } from "../api";
 import { useCatalog } from "../catalog";
-import { Button, Empty, isTyping, SectionTitle, StatusLine, Toolbar, useConfirm, type Tone } from "../components/ui";
+import { Button, Empty, isTyping, SectionTitle, StatusLine, Toolbar, type Tone } from "../components/ui";
 import { Latest } from "../lib/async";
 import { useDirty } from "../lib/dirty";
 import { cameraOf } from "../lib/regions";
@@ -50,7 +50,6 @@ function Editor() {
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [addingMonitor, setAddingMonitor] = useState(false);
-  const [armed, confirm] = useConfirm();
   const stRef = useRef(st);
   stRef.current = st; // read-only mirror for callbacks
   const opens = useRef(new Latest());
@@ -392,30 +391,27 @@ function Editor() {
 
   return (
     <>
-      <Toolbar>
+      <Toolbar tall>
         <GraphPicker graphs={graphs} current={current} dirty={dirty}
           onOpen={(n) => {
             if (n === current) opens.current.invalidate(); // cancels a pending switch away
             else if (guardDiscard()) void open(n);
           }}
-          onCreate={createGraph} onDuplicate={duplicateGraph} onRename={renameGraph} />
+          onCreate={createGraph} onDuplicate={duplicateGraph} onRename={renameGraph} onDelete={removeGraph} />
         <div className="inline-flex overflow-hidden rounded-lg border border-line">
-          <button type="button" className="h-7 px-3 hover:bg-raised disabled:opacity-45" disabled={!st.history.past.length} onClick={doUndo} title="Undo (Ctrl+Z)">Undo</button>
-          <button type="button" className="h-7 border-l border-line px-3 hover:bg-raised disabled:opacity-45" disabled={!st.history.future.length} onClick={doRedo} title="Redo (Ctrl+Y)">Redo</button>
+          <button type="button" className="h-[34px] px-4 text-[15px] hover:bg-raised disabled:opacity-45" disabled={!st.history.past.length} onClick={doUndo} title="Undo (Ctrl+Z)">Undo</button>
+          <button type="button" className="h-[34px] border-l border-line px-4 text-[15px] hover:bg-raised disabled:opacity-45" disabled={!st.history.future.length} onClick={doRedo} title="Redo (Ctrl+Y)">Redo</button>
         </div>
-        <Button disabled={current === null} onClick={() => void validate(graphJson)} title="Check wiring, params and cycles">Validate</Button>
-        <Button onClick={() => setDrafting(true)} title="Draft a graph from a written goal with an LLM; it opens unsaved for review">Draft</Button>
-        <Button disabled={current === null} onClick={() => setAddingMonitor(true)} title="Add a ready monitor (restricted zone, count, check, procedure …) to this graph">Add monitor</Button>
-        <Button disabled={current === null || busy || !dirty} onClick={() => void save()} title="Save draft (Ctrl+S); invalid graphs are allowed">Save</Button>
-        <Button variant="danger" className="w-20" disabled={current === null} onClick={() => confirm("delete", () => void removeGraph())} title="Delete this graph">
-          {armed === "delete" ? "Confirm" : "Delete"}
-        </Button>
+        <Button large disabled={current === null} onClick={() => void validate(graphJson)} title="Check wiring, params and cycles">Validate</Button>
+        <Button large onClick={() => setDrafting(true)} title="Draft a graph from a written goal with an LLM; it opens unsaved for review">Draft</Button>
+        <Button large disabled={current === null} onClick={() => setAddingMonitor(true)} title="Add a ready monitor (restricted zone, count, check, procedure …) to this graph">Add monitor</Button>
+        <Button large disabled={current === null || busy || !dirty} onClick={() => void save()} title="Save draft (Ctrl+S); invalid graphs are allowed">Save</Button>
         <div className="flex-1" />
-        <input className="field w-56" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} title="Deployment note" aria-label="Deployment note" />
+        <input className="field w-40" style={{ height: 36 }} placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} title="Deployment note" aria-label="Deployment note" />
         {/* Deployed: nothing to send, so the button rests greyed with a check (the edge stays green). */}
         <span title={deployState.tip} className="inline-flex rounded-lg" data-testid="deploy-edge"
           style={deployState.color ? { boxShadow: `0 0 0 2px var(--panel), 0 0 0 4px ${deployState.color}` } : undefined}>
-          <Button variant={deployState.kind === "deployed" ? "default" : "primary"} className="w-28"
+          <Button large variant={deployState.kind === "deployed" ? "default" : "primary"} className="w-32"
             disabled={current === null || busy || deployState.kind === "deployed"} onClick={() => void deploy()}
             data-testid="deploy-button" data-state={deployState.kind}>
             {busy ? "Deploying…" : deployState.kind === "deployed" ? "✓ Deployed" : "Deploy"}

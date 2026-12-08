@@ -5,20 +5,21 @@ import type { Port } from "../api";
 import { useCatalog } from "../catalog";
 import type { VNode } from "../lib/graphFlow";
 import { portColor } from "../lib/ports";
+import { NodeIcon } from "./nodeIcons";
 import { isModel, ModelBadge } from "./Palette";
 
 function PortRow({ port, side, connectable }: { port: Port; side: "in" | "out"; connectable: boolean }) {
   const color = portColor(port.type);
   const tip = `${port.name}: ${port.type}${port.required ? "" : " (optional)"}${port.description ? `\n${port.description}` : ""}`;
   return (
-    <div className={`relative flex h-5 items-center px-3 text-[11px] ${side === "out" ? "justify-end" : ""}`} title={tip}>
+    <div className={`relative flex h-6 items-center px-3 text-xs ${side === "out" ? "justify-end" : ""}`} title={tip}>
       <span className="truncate text-muted">{port.name}</span>
       <Handle
         type={side === "in" ? "target" : "source"}
         position={side === "in" ? Position.Left : Position.Right}
         id={port.name}
         isConnectable={connectable}
-        style={{ background: color }}
+        style={{ background: color, width: 10, height: 10 }}
       />
     </div>
   );
@@ -51,9 +52,10 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
   const rows = Math.max(inputs.length, outputs.length);
 
   return (
-    <div className={`w-[200px] rounded-lg border bg-panel text-fg shadow-sm ${outline}`} data-testid={`node-${id}`}>
-      <div className="flex items-center gap-1 border-b border-line px-3 py-1.5" title={spec?.description ?? "Unknown node type"}>
-        <span className="truncate font-medium">{spec?.title ?? data.type}</span>
+    <div className={`w-[224px] rounded-lg border bg-panel text-fg shadow-sm ${outline}`} data-testid={`node-${id}`}>
+      <div className="flex h-10 items-center gap-2 border-b border-line px-3" title={spec?.description ?? "Unknown node type"}>
+        <NodeIcon type={data.type} stage={spec?.stage} size={20} className="text-accent" />
+        <span className="truncate text-[15px] font-medium">{spec?.title ?? data.type}</span>
         {isModel(data.type) && <ModelBadge />}
         {spec?.side_effect === "external" && (
           <span className="ml-auto text-[10px] text-warn" title="Writes outside the run; skipped in preview">
@@ -79,7 +81,7 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
           </span>
         )}
       </div>
-      <div className="flex h-4 items-center gap-1 px-3 pt-1 text-[10px] text-muted">
+      <div className="flex h-5 items-center gap-1 px-3 pt-1 text-[11px] text-muted">
         <span className="min-w-0 flex-1 truncate">{id}</span>
         {typeof data.ui?.group === "string" && (
           <span className="max-w-24 shrink-0 truncate rounded px-1 text-white" style={{ background: groupColor(data.ui.group) }}

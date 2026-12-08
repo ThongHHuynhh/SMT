@@ -4,16 +4,17 @@ import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "default" | "primary" | "danger" | "ghost";
   small?: boolean;
+  large?: boolean; // HMI size (editor toolbar)
 };
 
-export function Button({ variant = "default", small, className = "", type = "button", ...rest }: ButtonProps) {
+export function Button({ variant = "default", small, large, className = "", type = "button", ...rest }: ButtonProps) {
   const look = {
     default: "border border-line bg-panel text-fg hover:bg-raised",
     primary: "border border-accent bg-accent text-accent-fg hover:brightness-110",
     danger: "border border-line bg-panel text-danger hover:bg-raised",
     ghost: "border border-transparent bg-transparent text-fg hover:bg-raised",
   }[variant];
-  const size = small ? "h-6 px-2 rounded-md text-xs" : "h-7 px-3 rounded-lg";
+  const size = small ? "h-6 px-2 rounded-md text-xs" : large ? "h-9 px-4 rounded-lg text-[15px]" : "h-7 px-3 rounded-lg";
   return (
     <button
       type={type}
@@ -24,8 +25,8 @@ export function Button({ variant = "default", small, className = "", type = "but
 }
 
 /** Top bar of a page or panel. Fixed height so content never shifts. */
-export function Toolbar({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`flex h-11 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 ${className}`}>{children}</div>;
+export function Toolbar({ children, className = "", tall }: { children: ReactNode; className?: string; tall?: boolean }) {
+  return <div className={`flex ${tall ? "h-14 gap-3" : "h-11 gap-2"} shrink-0 items-center border-b border-line bg-panel px-3 ${className}`}>{children}</div>;
 }
 
 export type Tone = "muted" | "ok" | "warn" | "danger";
