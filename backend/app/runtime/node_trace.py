@@ -23,7 +23,7 @@ from app.platform.engine import NodeStatus, TickResult
 from app.platform.graph import CompiledGraph
 from app.platform.types import PortType
 from app.runtime.peek import CARD, Budget, picture_of, summarize
-from app.runtime.result_rows import rows_of
+from app.runtime.result_rows import one_per_decision, rows_of
 
 TRACE = Budget(depth=5, items=10, text=1000)
 KEEP_S = 120.0
@@ -75,7 +75,7 @@ class NodeTrace:
             if produced:
                 entry["outputs"] = {p: summarize(v, TRACE) for p, v in produced.items()}
                 entry["card"] = {p: summarize(v, CARD) for p, v in produced.items()}
-                rows = [r for v in produced.values() for r in rows_of(v)]
+                rows = one_per_decision([r for v in produced.values() for r in rows_of(v)])
                 if rows:
                     entry["rows"] = rows
                 picture = next((p for v in produced.values()

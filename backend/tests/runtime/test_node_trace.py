@@ -60,9 +60,12 @@ def run_actions(vision, trace_of=lambda g: NodeTrace(g)):  # noqa: F811
 
 def test_a_confirmed_action_links_back_to_the_model_calls_that_saw_it(vision):  # noqa: F811
     trace, log = run_actions(vision)
-    [confirmed] = [r for r in trace.results(["final"])
-                   if r["label"] == "occurrence_confirmed · release"]
-    assert confirmed["verdict"] == "confirmed" and confirmed["node_id"] == "final"
+    final = trace.results(["final"])
+    [confirmed] = [r for r in final if r["verdict"] == "confirmed"]
+    assert (confirmed["kind"], confirmed["label"], confirmed["node_id"]) == (
+        "action", "release", "final")  # one row per decision: its event is not listed again
+    assert not [r for r in final if r["kind"] == "event"
+                and r.get("occurrence_id") == confirmed["occurrence_id"]]
     assert "distinct confirmations" in confirmed["reason"]
     assert len(confirmed["call_ids"]) >= 2
     for call_id in confirmed["call_ids"]:

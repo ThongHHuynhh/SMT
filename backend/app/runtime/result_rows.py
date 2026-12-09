@@ -85,6 +85,13 @@ def _item(item: Any) -> dict[str, Any] | None:
     return None
 
 
+def one_per_decision(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop the event a node emits next to an action it decided (finalize gives both for one
+    occurrence), so each decision is one row."""
+    decided = {r["occurrence_id"] for r in rows if r["kind"] == "action" and "occurrence_id" in r}
+    return [r for r in rows if r["kind"] != "event" or r.get("occurrence_id") not in decided]
+
+
 def rows_of(value: Any) -> list[dict[str, Any]]:
     """Rows for one output value: a single result, a list of them or a batch."""
     items = value.items if isinstance(value, Batch) else value \
