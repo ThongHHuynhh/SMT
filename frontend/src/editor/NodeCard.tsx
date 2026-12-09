@@ -1,4 +1,5 @@
-// Canvas node: title, id, typed port handles, issue outline.
+// Canvas node: title, monitor group, typed port handles, issue outline. The id is internal
+// (fixed when the node is added) and shows only in the inspector's Details.
 import { Handle, Position, useEdges, type NodeProps } from "@xyflow/react";
 import { memo } from "react";
 import type { Port } from "../api";
@@ -94,13 +95,12 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
           </span>
         )}
       </div>
-      <div className="flex h-5 items-center gap-1 px-3 pt-1 text-[11px] text-muted">
-        <span className="min-w-0 flex-1 truncate">{id}</span>
-        {typeof data.ui?.group === "string" && (
-          <span className="max-w-24 shrink-0 truncate rounded px-1 text-white" style={{ background: groupColor(data.ui.group) }}
+      {typeof data.ui?.group === "string" && (
+        <div className="flex h-5 items-center px-3 pt-1 text-[11px]">
+          <span className="max-w-full truncate rounded px-1 text-white" style={{ background: groupColor(data.ui.group) }}
             title={`Monitor ${data.ui.group}`} data-testid="node-group">{data.ui.group}</span>
-        )}
-      </div>
+        </div>
+      )}
       <div className="grid grid-cols-2 py-1">
         {Array.from({ length: rows }, (_, i) => (
           <div key={i} className="contents">

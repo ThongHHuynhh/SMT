@@ -232,16 +232,14 @@ function ParamField({ field, params, onChange, readOnly }: {
 
 const REGION_KEYS = ["x", "y", "width", "height"] as const;
 
-export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, onParams, onRename, takenIds, note, camera }: {
+export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, onParams, note, camera }: {
   nodeId: string; spec: NodeType | undefined; nodeType: string; params: Record<string, unknown>; readOnly: boolean;
-  onParam: (key: string, v: unknown) => void; onRename: (newId: string) => string | null; takenIds: Set<string>;
+  onParam: (key: string, v: unknown) => void;
   onParams?: (values: Record<string, unknown>) => void; // several params as one change (one undo step)
   note?: string; // why the drafting assistant chose this node
   camera?: string; // the camera the node's pictures come from (its upstream Camera window)
 }) {
   const fields = useMemo(() => (spec ? schemaToFields(spec.params_schema) : []), [spec]);
-  const [idError, setIdError] = useState<string | null>(null);
-  useEffect(() => setIdError(null), [nodeId]);
   const known = new Set(fields.map((f) => f.key));
   const extra = Object.keys(params).filter((k) => !known.has(k));
   const [drawing, setDrawing] = useState(false);
@@ -260,36 +258,21 @@ export function Inspector({ nodeId, spec, nodeType, params, readOnly, onParam, o
         <div className="truncate font-medium" title={nodeType}>{spec?.title ?? nodeType}</div>
         <div className="truncate text-xs text-muted" title={spec?.description}>{spec?.description ?? "Unknown node type"}</div>
       </div>
-      <div className="px-3 py-1">
-        <div className="flex h-5 items-center gap-1 text-xs">
-          <label htmlFor="node-id" className="text-muted" title="Unique id; letters, digits, - and _">Id</label>
-          {idError && <span className="truncate text-danger">{idError}</span>}
+      <details className="px-3 py-1 text-xs" data-testid="node-details">
+        <summary className="cursor-pointer text-muted">Details</summary>
+        <div className="flex gap-1 pt-1" title="Fixed when the node is added; events, node stats and Model calls are kept under it">
+          <span className="text-muted">Id</span><span className="min-w-0 truncate font-mono select-all" data-testid="node-id">{nodeId}</span>
         </div>
-        {readOnly ? (
-          <input id="node-id" className="field w-full" readOnly value={nodeId} />
-        ) : (
-          <TextField id="node-id" value={nodeId} placeholder="" invalid={Boolean(idError)}
-            onCommit={(t) => {
-              if (!/^[A-Za-z0-9_-]{1,64}$/.test(t)) return setIdError("Letters, digits, - _");
-              if (takenIds.has(t)) return setIdError("Taken");
-              setIdError(onRename(t));
-            }} />
-        )}
-      </div>
-      {(note || (spec && (spec.inputs.length > 0 || spec.outputs.length > 0))) && (
-        <details className="px-3 py-1 text-xs" data-testid="node-details">
-          <summary className="cursor-pointer text-muted">Details</summary>
-          {note && <div className="pt-1" data-testid="assist-note"><span className="text-muted">Draft: </span>{note}</div>}
-          {spec && <div className="pt-1">{spec.description}</div>}
-          {spec && [...spec.inputs.map((p) => ["in", p] as const), ...spec.outputs.map((p) => ["out", p] as const)].map(([dir, p]) => (
-            <div key={dir + p.name} className="flex items-center gap-1 pt-1" title={p.description}>
-              <span className="inline-block h-2 w-2 rounded-full" style={{ background: portColor(p.type) }} />
-              <span className="text-muted">{dir}</span> {p.name}: {p.type}
-            </div>
-          ))}
-          {spec?.stateful && <div className="pt-1 text-muted">Keeps state between ticks</div>}
-        </details>
-      )}
+        {note && <div className="pt-1" data-testid="assist-note"><span className="text-muted">Draft: </span>{note}</div>}
+        {spec && <div className="pt-1">{spec.description}</div>}
+        {spec && [...spec.inputs.map((p) => ["in", p] as const), ...spec.outputs.map((p) => ["out", p] as const)].map(([dir, p]) => (
+          <div key={dir + p.name} className="flex items-center gap-1 pt-1" title={p.description}>
+            <span className="inline-block h-2 w-2 rounded-full" style={{ background: portColor(p.type) }} />
+            <span className="text-muted">{dir}</span> {p.name}: {p.type}
+          </div>
+        ))}
+        {spec?.stateful && <div className="pt-1 text-muted">Keeps state between ticks</div>}
+      </details>
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
         {hasRegion && (
           <div className="px-3 py-1">

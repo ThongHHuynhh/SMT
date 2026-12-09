@@ -414,20 +414,6 @@ function Editor() {
       nodes: d.nodes.map((n) => (n.id !== target ? n : { ...n, data: { ...n.data, params: { ...n.data.params, ...values } } })),
     }));
   };
-  const renameNode = (newId: string): string | null => {
-    if (!selected || newId === selected.id) return null;
-    const old = selected.id;
-    change((d) => (d.nodes.some((n) => n.id === newId) ? d : {
-      ...d,
-      nodes: d.nodes.map((n) => (n.id === old ? { ...n, id: newId } : n)),
-      edges: d.edges.map((e) => {
-        const ne = { ...e, source: e.source === old ? newId : e.source, target: e.target === old ? newId : e.target };
-        return { ...ne, id: edgeId(ne) };
-      }),
-    }));
-    return null;
-  };
-
   const { nodes: shownNodes, graphIssues } = useMemo(() => applyIssues(doc.nodes, issues), [doc.nodes, issues]);
   const shownEdges = useEdgeColors(doc.edges, doc.nodes, byType);
   const statusShown = graphIssues.length && status.tone === "ok" ? { text: issuesText(graphIssues), tone: "danger" as Tone } : status;
@@ -519,9 +505,7 @@ function Editor() {
               onParam={setParam}
               onParams={setParams}
               camera={cameraOf({ nodes: doc.nodes.map((n) => ({ id: n.id, type: n.data.type, params: n.data.params })), edges: doc.edges }, selected.id)}
-              onRename={renameNode}
               note={typeof selected.data.ui?.assist_note === "string" ? selected.data.ui.assist_note : undefined}
-              takenIds={new Set(doc.nodes.filter((n) => n.id !== selected.id).map((n) => n.id))}
             />
           ) : current !== null ? (
             <div className="px-3 py-1">
