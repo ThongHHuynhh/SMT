@@ -8,6 +8,7 @@ const PATHS: [RegExp, string][] = [
   [/input\.observations|replay/, "M4 6h16M4 12h10M4 18h7M17 14l4 3-4 3z"],
   [/roi_crop|crop/, "M7 3v14h14M3 7h14v14"],
   [/continuous_window|evidence_window/, "M3 6h6v12H3zM9 6h6v12H9zM15 6h6v12h-6z"],
+  [/vision_task/, "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM9.5 12l2 2 3-4"],
   [/event_crops|ask_image|answer/, "M4 5h16v11H8l-4 4zM8 10h8"],
   [/motion/, "M3 12c3-6 6 6 9 0s6 6 9 0M3 17c3-6 6 6 9 0"],
   [/check_condition|validate/, "M5 12.5l4 4L19 7"],

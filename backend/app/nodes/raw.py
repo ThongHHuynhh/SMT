@@ -1,4 +1,4 @@
-"""Raw prompt escape hatch and its explicit mapping (plan Part 2, C4).
+"""Vision prompt (formerly Raw prompt): the escape hatch and its explicit mapping (C4).
 
 ``inference.raw_prompt`` asks the chosen vision model a user-written prompt about the
 standard evidence. Free-text answers are kept for display, storage and replay only: nothing
@@ -120,7 +120,7 @@ def _raw_failed(ctx: NodeContext, inputs: dict, params: RawPromptParams, reason:
         for i in (batch.items if batch else ())))}
 
 
-@node("inference.raw_prompt", stage=Stage.INFERENCE, title="Raw prompt",
+@node("inference.raw_prompt", stage=Stage.INFERENCE, title="Vision prompt",
       params=RawPromptParams,
       inputs=(Port("evidence", PortType.EVIDENCE, description="Standard evidence."),),
       outputs=(Port("raw_results", PortType.RAW_RESULTS, description=(

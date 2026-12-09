@@ -104,7 +104,7 @@ export function ModelCallsPage() {
                 <th className="w-28 px-2">Node</th>
                 <th className="w-16 px-2">Camera</th>
                 <th className="px-2" title="The model's answer as it came">Answer</th>
-                <th className="w-36 px-2" title="Verdict and the value read from the answer, by the node after the model (Check answers, Validate answers, Raw prompt)">Verdict</th>
+                <th className="w-36 px-2" title="Verdict and the value read from the answer, by the node after the model (Check answers, Validate answers, Vision task, Vision prompt)">Verdict</th>
                 <th className="w-44 px-2" title="Why it was read so">Why</th>
                 <th className="w-14 px-2 text-right" title="Seconds the model took">s</th>
               </tr>

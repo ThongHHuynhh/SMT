@@ -227,8 +227,8 @@ ask the vision model about what one picture shows.
 
 **Results → Model calls** lists each vision-model call of Live and editor runs: the pictures
 and prompt sent, the answer, and the verdict with its reason from the node that read it
-(Check answers, Validate answers, Raw prompt). Kept in server memory only (newest 500 calls,
-64 MB), gone on restart; `GET /v1/model-calls`.
+(Check answers, Validate answers, Vision task, Vision prompt). Kept in server memory only
+(newest 500 calls, 64 MB), gone on restart; `GET /v1/model-calls`.
 
 **Live → Workflow** shows the running workflow with the end results per camera (verdict,
 value, why) and, for any node, what it got and gave over the last 2 minutes; a result opens

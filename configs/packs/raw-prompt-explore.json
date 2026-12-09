@@ -1,6 +1,6 @@
 {
  "id": "raw-prompt-explore",
- "title": "Raw prompt (explore)",
+ "title": "Vision prompt (explore)",
  "monitor": "action",
  "default_name": "explore",
  "description": "Ask your own prompt every 2 s and keep the answers; nothing is counted.",
