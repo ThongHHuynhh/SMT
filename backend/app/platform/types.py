@@ -418,6 +418,8 @@ class Event:
     zone_id: str | None = None
     # The node that first emitted it; the engine fills it in (nodes passing events on keep it).
     node_id: str | None = None
+    # In memory only (never stored, never compared): the model calls behind it.
+    call_ids: tuple[str, ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         for name, limit in FILTER_TEXT_LIMITS.items():

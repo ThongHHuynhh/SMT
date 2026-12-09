@@ -561,5 +561,5 @@ def answer_events(ctx: NodeContext, inputs: dict, params: AnswerEventsParams) ->
         events.append(Event(category, t.ts, t.camera_id, verification=verification,
                             observed_action=params.name, model_version=a.model_id[:64],
                             evidence=evidence, subject=t.subject, track_id=t.track_id,
-                            zone_id=t.zone_id))
+                            zone_id=t.zone_id, call_ids=(a.call_id,) if a.call_id else ()))
     return {"events": events}

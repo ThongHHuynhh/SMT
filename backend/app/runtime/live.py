@@ -49,6 +49,7 @@ from app.runtime.graph_inputs import (
     window_seconds,
 )
 from app.runtime.jobs import tick_record
+from app.runtime.node_trace import NodeTrace
 from app.runtime.runner import LiveRunner
 from app.runtime.sources import CameraSource
 from app.runtime.station import CameraFeed, StationRunner
@@ -164,6 +165,9 @@ class LiveManager:
         self._open_stays: dict[tuple[str, str, str | None, str | None], float] = {}
         self._views: dict[str, Any] = {}  # node id -> what it shows (e.g. procedure state)
         self._node_stats: NodeStatsRollup | None = None  # this run's, under _tick_lock
+        # What each node got and gave (Live → Workflow), memory only; kept after a stop
+        # until the next start.
+        self._trace: NodeTrace | None = None
         self._stop_watch = threading.Event()
         self._watcher: threading.Thread | None = None
 
@@ -296,6 +300,7 @@ class LiveManager:
             self._views = {}
             self._models = {}
             self._node_stats = NodeStatsRollup(self.station_id, deployment.revision)
+            self._trace = NodeTrace(compiled)
         runner: LiveRunner | StationRunner
         if config.cameras:
             runner = StationRunner(
@@ -445,6 +450,12 @@ class LiveManager:
         with self._tick_lock:
             if run_id != self._run_id:  # a slow tick of a run that was replaced
                 return
+            trace = self._trace
+        if trace is not None:
+            trace.add(result)  # its own lock: summaries are made outside the tick lock
+        with self._tick_lock:
+            if run_id != self._run_id:
+                return
             self._seq += 1
             self._ticks.append({"seq": self._seq, **record})
             self._failing = failing
@@ -490,6 +501,11 @@ class LiveManager:
     def last_seq(self) -> int:
         with self._tick_lock:
             return self._seq
+
+    def trace(self) -> tuple[str, int | None, NodeTrace | None]:
+        """(run id, revision, what each node got and gave) of the newest run."""
+        with self._tick_lock:
+            return self._run_id, self._revision, self._trace
 
     def ticks_after(self, seq: int, limit: int = 120) -> dict[str, Any]:
         """Ticks of the current run newer than ``seq``, oldest first, at most ``limit``

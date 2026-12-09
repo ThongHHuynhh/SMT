@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import time
+from dataclasses import replace
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -148,26 +149,26 @@ def raw_prompt(ctx: NodeContext, inputs: dict, params: RawPromptParams) -> dict:
             error = f"{type(exc).__name__}: {exc}"[:MAX_TEXT]
             result = _result(ctx, params, item, "", "failed", params.model, None,
                              ctx.tick_ts + time.monotonic() - started, error)
-            _keep(ctx, item, prompt, result, None, error)
-            out.append(result)
+            out.append(_keep(ctx, item, prompt, result, None, error))
             continue
         status = "truncated" if getattr(reply, "truncated", False) else "completed"
         result = _result(ctx, params, item, reply.text, status, reply.model_id,
                          reply.latency_s, ctx.tick_ts + time.monotonic() - started, None)
-        _keep(ctx, item, prompt, result, reply.latency_s, None)
-        out.append(result)
+        out.append(_keep(ctx, item, prompt, result, reply.latency_s, None))
     return {"raw_results": RawResultBatch(tuple(out))}
 
 
 def _keep(ctx: NodeContext, item: Any, prompt: str, result: RawResult,
-          latency: float | None, error: str | None) -> None:
-    """The call and its verdict in Results → Model calls (in memory only)."""
+          latency: float | None, error: str | None) -> RawResult:
+    """The call and its verdict in Results → Model calls (in memory only); the result
+    carries the call's id."""
     call_id = record_call(ctx, camera_id=item.camera_id, frame_ts=item.t_end, prompt=prompt,
                           images=item.images, answer=result.raw_text, model_id=result.model_id,
                           latency_s=latency, error=error,
                           truncated=result.status == "truncated")
     record_verdict(ctx, call_id, verdict=result.validity.value, value=result.parsed,
                    reason=result.reason)
+    return replace(result, call_id=call_id) if call_id else result
 
 
 # --- explicit mapping -----------------------------------------------------------------------

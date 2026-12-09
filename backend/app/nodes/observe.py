@@ -450,7 +450,7 @@ def _task_observations(p: Prediction, params: ValidateParams,
             phase=r.phase if r.validity is Validity.VALID and p.value_type is ValueType.ACTION
             and r.value != NO_ACTION else None,
             window_id=ev.window_id, prompt=p.prompt_text[:MAX_PROMPT],
-            raw=p.raw_text[:MAX_TEXT]))
+            raw=p.raw_text[:MAX_TEXT], call_id=p.call_id))
     return out
 
 
@@ -475,7 +475,7 @@ def _observation(p: Prediction, params: ValidateParams, ctx: NodeContext) -> Obs
         reason=reason[:MAX_TEXT], cycle_id=ev.cycle_id, inspection_id=ev.inspection_id,
         trigger_event_id=ev.trigger_event_id, evidence_ids=(ev.evidence_id,),
         frames=ev.frames, provenance=provenance, window_id=ev.window_id,
-        prompt=p.prompt_text[:MAX_PROMPT], raw=p.raw_text[:MAX_TEXT])
+        prompt=p.prompt_text[:MAX_PROMPT], raw=p.raw_text[:MAX_TEXT], call_id=p.call_id)
 
 
 @node("logic.validate_observations", stage=Stage.LOGIC, title="Validate answers",
@@ -563,7 +563,8 @@ def answers_to_observations(ctx: NodeContext, inputs: dict,
                                   model_id=a.model_id[:128],
                                   prompt_version=short_hash([a.question]),
                                   answer_schema=f"{params.answer_type}@1",
-                                  policy_version=policy_version(params))))
+                                  policy_version=policy_version(params)),
+            call_id=a.call_id))
     return {"observations": ObservationBatch(tuple(out))}
 
 

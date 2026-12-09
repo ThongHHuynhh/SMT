@@ -330,6 +330,8 @@ class Observation:
     window_id: str | None = None
     prompt: str = ""  # what the model was asked (for review), at most MAX_PROMPT characters
     raw: str = ""  # the model's answer as it came (for review), at most MAX_TEXT characters
+    # In memory only (never stored, never compared): its call in Results → Model calls.
+    call_id: str = field(default="", compare=False)
 
     def __post_init__(self) -> None:
         if self.validity is not Validity.VALID and self.value is not None:
@@ -483,6 +485,7 @@ class RawResult:
     completed_ts: float
     provenance: Provenance = Provenance()
     synthetic: bool = False
+    call_id: str = field(default="", compare=False)  # in memory only (Model calls)
 
     def to_dict(self) -> dict[str, Any]:
         return {"schema_version": SCHEMA_VERSION, "request_id": self.request_id,

@@ -31,6 +31,16 @@ def calls(request: Request, response: Response,
             "stats": log.stats()}
 
 
+@router.get("/{call_id}")
+def call(request: Request, response: Response,
+         call_id: Annotated[str, Path(max_length=64)]) -> dict[str, Any]:
+    response.headers.update(NO_STORE)
+    found = _log(request).get(call_id)
+    if found is None:
+        raise HTTPException(404, detail="no such call: it may be gone (too old)")
+    return found
+
+
 @router.get("/{call_id}/pictures/{index}")
 def picture(request: Request, call_id: Annotated[str, Path(max_length=64)],
             index: Annotated[int, Path(ge=0, le=64)]) -> Response:
