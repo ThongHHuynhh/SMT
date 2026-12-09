@@ -400,6 +400,17 @@ export type AssistDraft = {
   elapsed_s: number; created_at: string;
 };
 
+/** Results → Model calls: one vision-model call, kept in memory only (docs/api-v1.md). */
+export type ModelCallVerdict = { node_id: string; verdict: string; value: unknown; reason: string };
+export type ModelCall = {
+  seq: number; call_id: string; at: number; source: "live" | "editor"; run_id: string; station_id: string;
+  node_id: string; camera_id: string; frame_ts: number | null; model_id: string; prompt: string; answer: string;
+  latency_s: number | null; error: string | null; truncated: boolean; sent: number; pictures: number;
+  verdicts: ModelCallVerdict[];
+};
+export type ModelCallStats = { kept: number; bytes: number; last_seq: number; dropped: number; max_calls: number; max_bytes: number };
+export type ModelCallQuery = { source?: "live" | "editor" | ""; node_id?: string; limit?: number };
+
 const get = async <T>(path: string, signal?: AbortSignal) => (await request<T>("GET", path, undefined, { signal })).data;
 const enc = encodeURIComponent;
 
@@ -480,6 +491,16 @@ export const api = {
   packs: () => get<MonitorPack[]>("/packs"),
   /** The graph with the pack added; nothing is saved. */
   addPack: async (id: string, graph: Graph, name: string) => (await request<PackAdded>("POST", `/packs/${enc(id)}/add`, { graph, name })).data,
+  /** Newest first; in memory on the server only, never cached. */
+  modelCalls: async (q: ModelCallQuery, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (q.source) params.set("source", q.source);
+    if (q.node_id) params.set("node_id", q.node_id);
+    params.set("limit", String(q.limit ?? 100));
+    return get<{ calls: ModelCall[]; stats: ModelCallStats }>(`/model-calls?${params.toString()}`, signal);
+  },
+  modelCallPictureUrl: (id: string, n: number) => `${BASE}/model-calls/${enc(id)}/pictures/${n}`,
+  clearModelCalls: async () => (await request<{ cleared: number }>("DELETE", "/model-calls")).data,
   /** Newest first. */
   alerts: async (q: AlertQuery, signal?: AbortSignal) => {
     const params = new URLSearchParams();

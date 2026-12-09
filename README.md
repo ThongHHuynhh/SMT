@@ -217,6 +217,11 @@ memory) or Qwen3-VL 2B via Ollama (`ollama pull qwen3-vl:2b`; server address `VI
 To count products over a shift, use a counter on the object or zone events and a metric;
 ask the vision model about what one picture shows.
 
+**Results → Model calls** lists each vision-model call of Live and editor runs: the pictures
+and prompt sent, the answer, and the verdict with its reason from the node that read it
+(Check answers, Validate answers, Raw prompt). Kept in server memory only (newest 500 calls,
+64 MB), gone on restart; `GET /v1/model-calls`.
+
 ## This exact item
 
 Box features (`inference.image_embed`, DINOv2) gives each detector box a feature vector;
