@@ -35,6 +35,7 @@ from app.nodes.ask import (
 from app.nodes.logic import FILTER_WIDGET, SafeName
 from app.platform.context import NodeContext, NodeSkip
 from app.platform.filters import EventFilter
+from app.platform.model_calls import record_call, record_verdict
 from app.platform.observations import (
     MAX_PROMPT,
     MAX_TEXT,
@@ -333,14 +334,15 @@ def prompt_version(params: ObserveParams) -> str:
 
 
 def _prediction(item: EvidenceItem, params: ObserveParams, text: str, model_id: str,
-                latency: float | None, completed: float, error: str | None) -> Prediction:
+                latency: float | None, completed: float, error: str | None,
+                call_id: str = "") -> Prediction:
     return Prediction(request_id=item.request_id, evidence=item.without_images(),
                       predicate=params.predicate, value_type=VALUE_TYPES[params.answer_type],
                       raw_text=text[:MAX_TEXT], model_id=model_id[:128],
                       prompt_version=prompt_version(params), answer_schema=answer_schema(params),
                       latency_s=latency, completed_ts=completed,
                       error=None if error is None else error[:MAX_TEXT],
-                      choices=tuple(params.choices))
+                      choices=tuple(params.choices), call_id=call_id)
 
 
 def _observe_failed(ctx: NodeContext, inputs: dict, params: ObserveParams, reason: str) -> dict:
@@ -377,13 +379,20 @@ def observe(ctx: NodeContext, inputs: dict, params: ObserveParams) -> dict:
                 if len(item.images) > 1 else model.ask(item.images[0], prompt, params.timeout_s)
         except Exception as exc:  # noqa: BLE001 - reported in the prediction, never silent
             log.warning("%s: no answer for evidence %s: %s", ctx.node_id, item.evidence_id, exc)
+            error = f"{type(exc).__name__}: {exc}"
+            call_id = record_call(ctx, camera_id=item.camera_id, frame_ts=item.t_end,
+                                  prompt=prompt, images=item.images, model_id=params.model,
+                                  error=error) if item.images else ""
             out.append(_prediction(item, params, "", params.model, None,
-                                   ctx.tick_ts + time.monotonic() - started,
-                                   f"{type(exc).__name__}: {exc}"))
+                                   ctx.tick_ts + time.monotonic() - started, error, call_id))
             continue
+        call_id = record_call(ctx, camera_id=item.camera_id, frame_ts=item.t_end, prompt=prompt,
+                              images=item.images, answer=reply.text, model_id=reply.model_id,
+                              latency_s=reply.latency_s,
+                              truncated=bool(getattr(reply, "truncated", False)))
         # completion on the evidence clock: submission tick + time the job ran
         out.append(_prediction(item, params, reply.text, reply.model_id, reply.latency_s,
-                               ctx.tick_ts + time.monotonic() - started, None))
+                               ctx.tick_ts + time.monotonic() - started, None, call_id))
     return {"predictions": PredictionBatch(tuple(out))}
 
 
@@ -426,6 +435,8 @@ def _task_observations(p: Prediction, params: ValidateParams,
         span = cited or window
         t0 = min((f.ts for f in span), default=ev.t_start)
         t1 = max((f.ts for f in span), default=ev.t_end)
+        record_verdict(ctx, p.call_id, verdict=r.validity.value, value=r.value,
+                       reason=r.reason)
         out.append(Observation(
             observation_id=short_hash([p.request_id, p.predicate, k], 32),
             request_id=p.request_id, monitor_id=ev.monitor_id, station_id=ev.station_id,
@@ -451,6 +462,7 @@ def _observation(p: Prediction, params: ValidateParams, ctx: NodeContext) -> Obs
         reading = read(p.raw_text, p.value_type, choices=p.choices, strict=params.strict,
                        unobservable=tuple(params.unobservable))
         validity, value, reason = reading.validity, reading.value, reading.reason
+    record_verdict(ctx, p.call_id, verdict=validity.value, value=value, reason=reason)
     provenance = replace(ev.provenance, node_id=ctx.node_id, model_id=p.model_id,
                          prompt_version=p.prompt_version, answer_schema=p.answer_schema,
                          policy_version=policy_version(params))
@@ -535,6 +547,7 @@ def answers_to_observations(ctx: NodeContext, inputs: dict,
             reading = read(a.text, value_type, choices=tuple(params.choices),
                            strict=params.strict)
             validity, value, reason = reading.validity, reading.value, reading.reason
+        record_verdict(ctx, a.call_id, verdict=validity.value, value=value, reason=reason)
         evidence = EvidenceParams(entity=params.entity, entity_id=params.entity_id,
                                   trigger="event")
         out.append(Observation(

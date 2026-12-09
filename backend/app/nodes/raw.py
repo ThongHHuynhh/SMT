@@ -24,6 +24,7 @@ from app.models.catalog import default_catalog
 from app.nodes.logic import SafeName
 from app.nodes.tasks import ModelParams, ask_with_limit
 from app.platform.context import NodeContext
+from app.platform.model_calls import record_call, record_verdict
 from app.platform.observations import (
     MAX_PROMPT,
     MAX_RAW,
@@ -144,14 +145,29 @@ def raw_prompt(ctx: NodeContext, inputs: dict, params: RawPromptParams) -> dict:
             reply = ask_with_limit(model, item.images, prompt, params.timeout_s,
                                    params.max_tokens)
         except Exception as exc:  # noqa: BLE001 - reported in the result, never silent
-            out.append(_result(ctx, params, item, "", "failed", params.model, None,
-                               ctx.tick_ts + time.monotonic() - started,
-                               f"{type(exc).__name__}: {exc}"[:MAX_TEXT]))
+            error = f"{type(exc).__name__}: {exc}"[:MAX_TEXT]
+            result = _result(ctx, params, item, "", "failed", params.model, None,
+                             ctx.tick_ts + time.monotonic() - started, error)
+            _keep(ctx, item, prompt, result, None, error)
+            out.append(result)
             continue
         status = "truncated" if getattr(reply, "truncated", False) else "completed"
-        out.append(_result(ctx, params, item, reply.text, status, reply.model_id,
-                           reply.latency_s, ctx.tick_ts + time.monotonic() - started, None))
+        result = _result(ctx, params, item, reply.text, status, reply.model_id,
+                         reply.latency_s, ctx.tick_ts + time.monotonic() - started, None)
+        _keep(ctx, item, prompt, result, reply.latency_s, None)
+        out.append(result)
     return {"raw_results": RawResultBatch(tuple(out))}
+
+
+def _keep(ctx: NodeContext, item: Any, prompt: str, result: RawResult,
+          latency: float | None, error: str | None) -> None:
+    """The call and its verdict in Results → Model calls (in memory only)."""
+    call_id = record_call(ctx, camera_id=item.camera_id, frame_ts=item.t_end, prompt=prompt,
+                          images=item.images, answer=result.raw_text, model_id=result.model_id,
+                          latency_s=latency, error=error,
+                          truncated=result.status == "truncated")
+    record_verdict(ctx, call_id, verdict=result.validity.value, value=result.parsed,
+                   reason=result.reason)
 
 
 # --- explicit mapping -----------------------------------------------------------------------

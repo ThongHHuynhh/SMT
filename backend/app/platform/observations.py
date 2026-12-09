@@ -269,6 +269,7 @@ class Prediction:
     task_spec: dict[str, Any] | None = field(default=None, compare=False)
     prompt_text: str = ""  # exactly what the model was asked
     truncated: bool = False  # the answer hit the token limit
+    call_id: str = field(default="", compare=False)  # in Results → Model calls; "" if not kept
 
 
 @dataclass(frozen=True, slots=True)

@@ -103,6 +103,9 @@ class Services:
     # Jobs waiting or running on the engine's async worker (the engine fills it in), so a
     # source can hold back instead of overflowing the model queue.
     async_load: Callable[[], int] | None = None
+    # Vision-model calls kept in memory for Results → Model calls
+    # (``app.platform.model_calls.ModelCallSink``); None: not kept.
+    model_calls: Any = None
 
 
 @dataclass(slots=True)

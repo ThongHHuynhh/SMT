@@ -32,6 +32,7 @@ from app.models.vlm_tasks import (
     task_version,
 )
 from app.platform.context import NodeContext
+from app.platform.model_calls import record_call
 from app.platform.observations import (
     MAX_PROMPT,
     MAX_TEXT,
@@ -120,15 +121,22 @@ def run_task(ctx: NodeContext, batch: EvidenceBatch, params: ModelParams,
                 if time.monotonic() - started > params.timeout_s / 2:
                     break  # no time left for another try within the timeout
         if reply is None:
+            call_id = record_call(ctx, camera_id=item.camera_id, frame_ts=item.t_end,
+                                  prompt=text, images=item.images, model_id=params.model,
+                                  error=f"{error} (attempt {attempt})")
             out.append(Prediction(raw_text="", model_id=params.model, latency_s=None,
                                   completed_ts=ctx.tick_ts + time.monotonic() - started,
-                                  attempt=attempt, error=error, **common))
+                                  attempt=attempt, error=error, call_id=call_id, **common))
             continue
+        truncated = bool(getattr(reply, "truncated", False))
+        call_id = record_call(ctx, camera_id=item.camera_id, frame_ts=item.t_end, prompt=text,
+                              images=item.images, answer=reply.text, model_id=reply.model_id,
+                              latency_s=reply.latency_s, truncated=truncated)
         out.append(Prediction(raw_text=reply.text[:MAX_TEXT * 4], model_id=reply.model_id[:128],
-                              attempt=attempt,
+                              attempt=attempt, call_id=call_id,
                               latency_s=reply.latency_s,
                               completed_ts=ctx.tick_ts + time.monotonic() - started,
-                              truncated=bool(getattr(reply, "truncated", False)), **common))
+                              truncated=truncated, **common))
     return PredictionBatch(tuple(out))
 
 

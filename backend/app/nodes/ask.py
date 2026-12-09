@@ -27,6 +27,7 @@ from app.models.vlm import OLLAMA_QWEN3_VL_2B, ServerVision, TransformersQwen, V
 from app.nodes.logic import FILTER_WIDGET, SafeName
 from app.platform.context import NodeContext, NodeSkip
 from app.platform.filters import EventFilter
+from app.platform.model_calls import record_call, record_verdict
 from app.platform.registry import AsyncPolicy, Port, Stage, node
 from app.platform.types import (
     Answer,
@@ -362,11 +363,20 @@ def ask_image(ctx: NodeContext, inputs: dict, params: AskImageParams) -> dict:
         except Exception as exc:  # noqa: BLE001 - reported in the answer, never silent
             log.warning("%s: no answer for the picture at %.2f s: %s", ctx.node_id,
                         crop.frame_ts, exc)
+            error = f"{type(exc).__name__}: {exc}"[:500]
+            call_id = record_call(ctx, camera_id=crops.camera_id, frame_ts=crop.frame_ts,
+                                  prompt=params.question, images=(crop.image, *crop.more),
+                                  model_id=params.model, error=error)
             answers.append(Answer(crop.trigger, crop.frame_ts, params.question, "",
-                                  params.model, None, f"{type(exc).__name__}: {exc}"[:500]))
+                                  params.model, None, error, call_id=call_id))
             continue
+        call_id = record_call(ctx, camera_id=crops.camera_id, frame_ts=crop.frame_ts,
+                              prompt=params.question, images=(crop.image, *crop.more),
+                              answer=reply.text, model_id=reply.model_id,
+                              latency_s=reply.latency_s,
+                              truncated=bool(getattr(reply, "truncated", False)))
         answers.append(Answer(crop.trigger, crop.frame_ts, params.question, reply.text,
-                              reply.model_id, reply.latency_s))
+                              reply.model_id, reply.latency_s, call_id=call_id))
     return {"answers": answers}
 
 
@@ -490,6 +500,32 @@ def read_answer(text: str, params: AnswerEventsParams
     return text[:500], VerificationStatus.NOT_APPLICABLE, {}
 
 
+def answer_reason(read_as: str | float | None, verification: VerificationStatus,
+                  params: AnswerEventsParams) -> str:
+    """Why ``read_answer`` decided so, in a few words (Results → Model calls)."""
+    if params.kind == "yes_no":
+        if read_as is None:
+            return "first word is not yes or no"
+        return f"answered {read_as}, expected {params.expected}"
+    if params.kind == "number":
+        if read_as is None:
+            return "no number in the answer"
+        if verification is VerificationStatus.NOT_APPLICABLE:
+            return "no good range set"
+        low = "-∞" if params.min_value is None else f"{params.min_value:g}"
+        high = "∞" if params.max_value is None else f"{params.max_value:g}"
+        where = "inside" if verification is VerificationStatus.VERIFIED else "outside"
+        return f"{read_as:g} is {where} {low} to {high}"
+    if params.kind == "choice":
+        if read_as is None:
+            return f"names none or several of: {', '.join(params.choices)}"
+        if verification is VerificationStatus.NOT_APPLICABLE:
+            return "no good choices set"
+        good = "a good" if verification is VerificationStatus.VERIFIED else "not a good"
+        return f"{read_as} is {good} choice"
+    return "free text, not checked"
+
+
 @node("logic.answer_events", stage=Stage.LOGIC, title="Check answers",
       params=AnswerEventsParams, inputs=(Port("answers", PortType.ANSWERS),),
       outputs=(Port("events", PortType.EVENTS,
@@ -513,8 +549,11 @@ def answer_events(ctx: NodeContext, inputs: dict, params: AnswerEventsParams) ->
         if a.error is not None:
             category, verification = EventCategory.STATE_CHECK_FAILED, VerificationStatus.UNKNOWN
             evidence["error"] = a.error[:500]
+            record_verdict(ctx, a.call_id, verdict="failed", value=None, reason=a.error)
         else:
             read_as, verification, extra = read_answer(a.text, params)
+            record_verdict(ctx, a.call_id, verdict=verification.value, value=read_as,
+                           reason=answer_reason(read_as, verification, params))
             category = EventCategory.STATE_CHECKED
             evidence.update({"answer": a.text[:500], "kind": params.kind, "read_as": read_as,
                              "latency_s": None if a.latency_s is None
