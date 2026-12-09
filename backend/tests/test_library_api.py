@@ -89,6 +89,19 @@ def test_graph_library_is_seeded_and_saves_drafts(client):
     assert client.delete("/v1/graphs/draft-1").status_code == 204
 
 
+
+def test_a_deleted_example_graph_stays_deleted_after_a_restart(tmp_path):
+    from app.library.graphs import GraphLibrary
+
+    seed = REPO_ROOT / "configs" / "graphs"
+    library = GraphLibrary(tmp_path, seed_dir=seed)
+    assert "motion-demo" in [g["name"] for g in library.list()]
+    library.delete("motion-demo")
+    again = GraphLibrary(tmp_path, seed_dir=seed)  # the server starting again
+    names = [g["name"] for g in again.list()]
+    assert "motion-demo" not in names and "zones-hands" in names  # others still seeded
+    assert ".removed-examples" not in " ".join(names)
+
 def test_run_replays_video_and_returns_a_timeline(client, test_video):
     video = upload(client, test_video)
 

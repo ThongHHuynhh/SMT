@@ -1,6 +1,7 @@
 """Saved graphs (editor drafts). A saved graph may be invalid; deploying validates it.
 
-Example graphs in ``configs/graphs`` are copied in when missing.
+Example graphs in ``configs/graphs`` are copied in when missing, except those deleted here
+(their names are kept in ``.removed-examples.txt`` so a restart does not bring them back).
 """
 
 import json
@@ -19,14 +20,18 @@ class GraphNotFound(LookupError):
     pass
 
 
+REMOVED = ".removed-examples.txt"  # one deleted graph name per line; not a *.json file
+
+
 class GraphLibrary:
     def __init__(self, root: Path, *, seed_dir: Path | None = None) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         if seed_dir and seed_dir.is_dir():  # add example graphs the library does not have yet
+            removed = self._removed()
             for path in seed_dir.glob("*.json"):
-                if not (self.root / path.name).exists():
+                if path.stem not in removed and not (self.root / path.name).exists():
                     shutil.copyfile(path, self.root / path.name)
 
     def list(self) -> list[dict[str, Any]]:
@@ -53,9 +58,19 @@ class GraphLibrary:
 
     def delete(self, name: str) -> None:
         path = self._path(name)
-        if not path.is_file():
-            raise GraphNotFound(f"graph {name!r} not found")
-        path.unlink()
+        with self._lock:
+            if not path.is_file():
+                raise GraphNotFound(f"graph {name!r} not found")
+            removed = self._removed() | {name}
+            replace_atomic(self.root / REMOVED, "".join(f"{n}\n" for n in sorted(removed)))
+            path.unlink()
+
+    def _removed(self) -> set[str]:
+        try:
+            text = (self.root / REMOVED).read_text(encoding="utf-8")
+        except OSError:
+            return set()
+        return {line.strip() for line in text.splitlines() if is_safe_name(line.strip())}
 
     def _path(self, name: str) -> Path:
         if not is_safe_name(name):
