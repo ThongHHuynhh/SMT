@@ -122,6 +122,14 @@ the palette, still run in saved and deployed graphs.
    stream, or `video:<id>` to play an uploaded video as if it were a camera.
 3. Press **Start**. Events are stored; counts, zones and the skeleton show over the camera.
 
+Cameras are opened and closed on **Cameras → Devices** (**Open** / **Close**). Live opens
+the cameras it needs when it starts and leaves them open when it stops; **Close** is refused
+while Live (or an editor test run) uses the camera. The editor's **▶ Once** / **↻ Continuous**
+reads only open cameras: open the camera on Devices first (Live need not run). A workflow's
+camera id (e.g. `cam0`) is found in Live's camera list, then as a camera set up on Devices
+under that name, then as Live's one source. When Live and an editor run both wait for the
+in-process vision model, Live goes first.
+
 Turn on **Auto** to start monitoring whenever the server starts (an edge PC after a reboot).
 A new deployment restarts the live run by itself. Live monitoring runs on `VI_ROLE=edge` or
 `all`, not on a cloud-only server.

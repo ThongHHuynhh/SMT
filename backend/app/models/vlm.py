@@ -13,7 +13,6 @@ the model's place.
 """
 
 import base64
-import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -22,6 +21,7 @@ import cv2
 import numpy as np
 
 from app.models.detect import ModelUnavailable, to_rgb
+from app.platform.priority import PriorityLock
 
 QWEN3_VL_2B = ("Qwen/Qwen3-VL-2B-Instruct", "89644892e4d85e24eaac8bacfd4f463576704203")
 OLLAMA_QWEN3_VL_2B = "qwen3-vl:2b"
@@ -49,7 +49,8 @@ class VisionModel(Protocol):
 
 
 class TransformersQwen:
-    """Qwen3-VL in this process. One question at a time per loaded model."""
+    """Qwen3-VL in this process. One question at a time per loaded model; a waiting Live
+    question goes before a waiting editor question (``PriorityLock``)."""
 
     def __init__(self, *, device: str = "auto") -> None:
         try:
@@ -69,7 +70,7 @@ class TransformersQwen:
             repo, revision=revision, dtype=dtype, use_safetensors=True)
         self._model = model.to(device).eval()
         self._torch, self.device = torch, device
-        self._lock = threading.Lock()
+        self._lock = PriorityLock()
         self.model_id = f"qwen3-vl-2b@{revision[:8]}"
 
     def ask(self, image: np.ndarray, question: str, timeout_s: float,
@@ -77,7 +78,7 @@ class TransformersQwen:
         """``timeout_s`` is enforced by the async node that calls this, not here."""
         pictures = [{"type": "image", "image": to_rgb(i)} for i in (image, *more)]
         messages = [{"role": "user", "content": [*pictures, {"type": "text", "text": question}]}]
-        with self._lock:
+        with self._lock.hold():
             started = time.monotonic()
             inputs = self._processor.apply_chat_template(
                 messages, tokenize=True, add_generation_prompt=True, return_dict=True,

@@ -1,10 +1,12 @@
-"""HTTP API v1 for this edge PC's cameras and stations (camera setup). Edge only."""
+"""HTTP API v1 for this edge PC's cameras and stations (camera setup), and opening and
+closing cameras (camera hub). Edge only."""
 
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, ValidationError
 
+from app.runtime.camera_hub import CameraBusy, CameraHub, CameraHubError
 from app.runtime.cameras import (
     Camera,
     CameraSetup,
@@ -12,7 +14,6 @@ from app.runtime.cameras import (
     CameraStore,
     Picture,
     Station,
-    live_sources,
     small_picture,
 )
 
@@ -30,6 +31,15 @@ class StationBody(BaseModel):
     name: str = Field(default="", max_length=80)
 
 
+class OpenBody(BaseModel):
+    source: str = Field(min_length=1, max_length=2048)
+    max_side: int | None = Field(default=960, ge=64, le=4096)
+
+
+class CloseBody(BaseModel):
+    source: str = Field(min_length=1, max_length=2048)
+
+
 def _problem(exc: ValidationError) -> str:
     def one(e: Any) -> str:
         msg = str(e["msg"]).removeprefix("Value error, ")
@@ -42,6 +52,13 @@ def _store(request: Request) -> CameraStore:
     if store is None:
         raise HTTPException(409, detail="cameras are set up on an edge server (role edge or all)")
     return store
+
+
+def _hub(request: Request) -> CameraHub:
+    hub: CameraHub | None = getattr(request.app.state, "camera_hub", None)
+    if hub is None:
+        raise HTTPException(409, detail="cameras are opened on an edge server (role edge or all)")
+    return hub
 
 
 def _view(store: CameraStore, setup: CameraSetup) -> dict[str, Any]:
@@ -64,12 +81,44 @@ def get_setup(request: Request) -> dict[str, Any]:
 
 @router.post("/scan")
 def scan(request: Request) -> dict[str, Any]:
-    """Probe USB cameras and list library videos; a camera Live has open is not touched."""
+    """Probe USB cameras and list library videos; a camera that is open is not touched."""
     store = _store(request)
-    live = request.app.state.live
     videos = [(v.id, v.name) for v in request.app.state.videos.list()]
-    store.scan(videos, set() if live is None else live_sources(live.status()))
+    store.scan(videos, _hub(request).sources())
     return _run(store, store.get)
+
+
+@router.get("/open")
+def open_cameras(request: Request) -> list[dict[str, Any]]:
+    """Cameras open now, with who reads them (live, editor)."""
+    return _hub(request).status()
+
+
+@router.post("/open")
+def open_camera(request: Request, body: OpenBody) -> list[dict[str, Any]]:
+    """Open a camera (its device opens in the background; the status says when it gives
+    frames). Opening one that is open changes nothing."""
+    hub = _hub(request)
+    try:
+        hub.open(body.source, max_side=body.max_side)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    except CameraHubError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    return hub.status()
+
+
+@router.post("/close")
+def close_camera(request: Request, body: CloseBody) -> list[dict[str, Any]]:
+    """Close a camera; refused (409) while Live or an editor run reads it."""
+    hub = _hub(request)
+    try:
+        hub.close(body.source)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    except CameraBusy as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    return hub.status()
 
 
 @router.put("/cameras/{camera_id}")
@@ -107,17 +156,15 @@ def delete_station(request: Request, station_id: str) -> dict[str, Any]:
 @router.get("/picture")
 def picture(request: Request,
             source: Annotated[str, Query(min_length=1, max_length=2048)]) -> Response:
-    """A camera's small picture (JPEG). From Live's newest frame while Live uses the source;
-    otherwise see CameraStore.picture. Header X-Picture says which: live, scan, video, stream."""
+    """A camera's small picture (JPEG). The newest frame while the camera is open; otherwise
+    see CameraStore.picture. Header X-Picture says which: live, scan, video, stream."""
     store = _store(request)
-    live = request.app.state.live
-    status = live.status() if live is not None else {}
-    if source in live_sources(status):
-        cameras = status["config"].get("cameras") or []
-        camera = next((c["id"] for c in cameras if c["source"] == source), None)
-        frame = live.latest_frame(camera)
+    hub = _hub(request)
+    if hub.holds(source):  # never a second open of a camera the hub holds
+        frame = hub.latest(source)
         if frame is not None and (shot := small_picture(frame.image)) is not None:
             return _jpeg(shot, "live")
+        raise HTTPException(404, detail="no picture yet")
     kind = "scan" if source.isdigit() else "video" if source.startswith("video:") else "stream"
     shot = store.picture(source, request.app.state.videos.path)
     if shot is None:

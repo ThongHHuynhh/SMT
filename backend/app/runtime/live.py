@@ -1,8 +1,10 @@
 """Live monitoring on the edge PC: the deployed graph on a camera, all day.
 
 One camera per station by default (the graph's window nodes read one camera); with
-``cameras`` in the settings, one station with several cameras, each with its own thread,
-buffer, reconnects and source session (``app.runtime.station``). The manager runs the
+``cameras`` in the settings, one station with several cameras. Live does not open camera
+devices itself: it reads them from the camera hub (``app.runtime.camera_hub``, owned by the
+Cameras page), opening the ones it needs when it starts and leaving them open when it stops.
+A camera a Video / image node plays is a file Live reads itself. The manager runs the
 active deployment in deployed mode, so its event store node writes events. It is built to
 run unattended:
 
@@ -10,12 +12,12 @@ run unattended:
   Stop is pressed; a failed start or restart is retried every ``RETRY_S`` seconds.
 - A new deployment or new settings restart it. Each run has a number (``run_id``);
   ticks from an older run are dropped, and the page resets when the number changes.
-- A run whose threads have not finished stopping blocks the next start, so a camera
-  is never opened twice.
+- A run whose threads have not finished stopping blocks the next start.
 - Camera drops and returns become events (``camera_disconnected`` / ``_reconnected``),
   from changes the camera records as they happen.
 - Nodes failing on the latest tick are reported in the status.
-- If the camera thread dies (an exception in the capture backend), the run restarts.
+- A capture backend that throws is read again by the hub; a Video / image file thread
+  that dies restarts the run.
 - Open zone stays are tracked here from every tick, so a page that missed ticks still
   shows which zones are occupied.
 """
@@ -26,7 +28,7 @@ import time
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -39,6 +41,7 @@ from app.platform.graph import CompiledGraph, compile_graph
 from app.platform.registry import Registry
 from app.platform.types import Event, EventCategory, Frame
 from app.runtime.call_log import ModelCallLog
+from app.runtime.camera_hub import CameraHub, CameraHubError, CameraView, valid_source
 from app.runtime.evidence import EvidenceWriter
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.graph_inputs import (
@@ -50,8 +53,7 @@ from app.runtime.graph_inputs import (
 )
 from app.runtime.jobs import tick_record
 from app.runtime.node_trace import NodeTrace
-from app.runtime.runner import LiveRunner
-from app.runtime.sources import CameraSource
+from app.runtime.sources import CameraChange, CameraSource
 from app.runtime.station import CameraFeed, StationRunner
 from app.storage.alerts import AlertStore
 from app.storage.events import EventStore
@@ -71,12 +73,22 @@ class LiveError(RuntimeError):
     pass
 
 
-def valid_source(value: str) -> str:
-    value = value.strip()
-    if value.isdigit() or value.startswith(("rtsp://", "rtsps://", "http://", "https://",
-                                            "video:")):
-        return value
-    raise ValueError("use a camera index, an rtsp:// or http(s):// URL, or video:<id>")
+__all__ = ["LiveConfig", "LiveError", "LiveManager", "valid_source"]
+
+
+class _ChangeSource(Protocol):
+    """A camera whose drops and returns become events: a hub view or Live's own file."""
+
+    camera_id: str
+
+    @property
+    def source(self) -> str: ...
+
+    def drain_changes(self) -> list[CameraChange]: ...
+
+
+def _no_videos(video_id: str) -> Path:
+    raise LookupError(f"no video library for {video_id}")
 
 
 class CameraConfig(BaseModel):
@@ -128,8 +140,12 @@ class LiveManager:
                  alerts: AlertStore | None = None,
                  evidence: EvidenceWriter | None = None,
                  records: RecordStore | None = None,
-                 model_calls: ModelCallLog | None = None) -> None:
+                 model_calls: ModelCallLog | None = None,
+                 hub: CameraHub | None = None) -> None:
         self.root = root
+        # Who opens cameras (the Cameras page's); a private one when none is given.
+        self.hub = hub if hub is not None else CameraHub(
+            videos.path if videos is not None else _no_videos)
         self.model_calls = model_calls  # in memory only (Results → Model calls)
         self.root.mkdir(parents=True, exist_ok=True)
         self.deployments, self.registry, self.events = deployments, registry, events
@@ -142,12 +158,13 @@ class LiveManager:
         # Ticks have their own lock: the tick thread's callback must never wait for _lock,
         # or stop() (holding _lock while joining that thread) would deadlock.
         self._tick_lock = threading.Lock()
-        self._runner: LiveRunner | StationRunner | None = None
+        self._runner: StationRunner | None = None
         # stopped, but a thread has not ended yet
-        self._retired: LiveRunner | StationRunner | None = None
-        self._sources: list[CameraSource] = []  # first: the camera shown by default
+        self._retired: StationRunner | None = None
+        self._sources: list[_ChangeSource] = []  # first: the camera shown by default
+        self._views: list[CameraView] = []  # this run's cameras from the hub, released on stop
         self._engine: Engine | None = None
-        self._buffers: dict[str, FrameBuffer] = {}
+        self._buffers: dict[str, FrameBuffer | CameraView] = {}
         self._models: dict[str, str] = {}  # node id -> loading / ready / error (warm-up)
         self._revision: int | None = None
         self._started_at: float | None = None
@@ -163,7 +180,7 @@ class LiveManager:
         self._failing: dict[str, str] = {}  # node id -> message, from the latest tick
         # (node, zone, subject, track) -> entered ts, for stays not yet exited
         self._open_stays: dict[tuple[str, str, str | None, str | None], float] = {}
-        self._views: dict[str, Any] = {}  # node id -> what it shows (e.g. procedure state)
+        self._node_views: dict[str, Any] = {}  # node id -> what it shows (procedure state)
         self._node_stats: NodeStatsRollup | None = None  # this run's, under _tick_lock
         # What each node got and gave (Live → Workflow), memory only; kept after a stop
         # until the next start.
@@ -254,6 +271,8 @@ class LiveManager:
         try:
             compiled = compile_graph(deployment.graph, self.registry)
             media = media_cameras(compiled)  # cameras a Video / image node plays
+            # (camera id, source, max side) per camera the graph reads
+            plan: list[tuple[str, str, int | None]]
             if config.cameras:  # a station with several cameras
                 wanted = window_cameras(compiled)
                 configured = {c.id: c for c in config.cameras}
@@ -261,20 +280,51 @@ class LiveManager:
                 if missing:
                     raise LiveError(f"the graph reads cameras {missing} that are not in the "
                                     "live settings")
-                sources = [self._camera(f"video:{media[c]}", c, config.max_side, run_id)
-                           if c in media else
-                           self._camera(configured[c].source, c, configured[c].max_side,
-                                        run_id) for c in wanted]
+                plan = [(c, f"video:{media[c]}", config.max_side) if c in media else
+                        (c, configured[c].source, configured[c].max_side) for c in wanted]
             else:
                 camera_id = window_camera(compiled)
-                source = f"video:{media[camera_id]}" if camera_id in media else config.source
-                sources = [self._camera(source, camera_id, config.max_side, run_id)]
+                plan = [(camera_id, f"video:{media[camera_id]}" if camera_id in media
+                         else config.source, config.max_side)]
         except (GraphInputError, VideoNotFound, ValueError) as exc:
             raise LiveError(str(exc)) from exc
         seconds = max(4.0, window_seconds(compiled) + 1.0)
-        buffers = {s.camera_id: FrameBuffer(s.camera_id, max_seconds=seconds,
-                                            max_frames=int(seconds * MAX_BUFFER_FPS) + 10)
-                   for s in sources}
+        feeds: list[CameraFeed] = []
+        views: list[CameraView] = []
+        down_at_start: list[CameraView] = []  # open before; reported if down (as a new open)
+        try:
+            for camera_id, source, max_side in plan:
+                if camera_id in media:  # a file this run plays itself
+                    feeds.append(CameraFeed(camera_id, self._camera(source, camera_id, max_side,
+                                                                    run_id),
+                                            FrameBuffer(camera_id, max_seconds=seconds,
+                                                        max_frames=int(seconds * MAX_BUFFER_FPS)
+                                                        + 10)))
+                    continue
+                view = self.hub.lease(source, camera_id=camera_id, user="live",
+                                      seconds=seconds, session_prefix=f"{run_id}:",
+                                      open_closed=True, max_side=max_side)
+                views.append(view)
+                if not view.opened_now:  # drops before this run are not this run's events
+                    view.drain_changes()
+                    down_at_start.append(view)
+                feeds.append(CameraFeed(camera_id, None, view))
+        except (CameraHubError, VideoNotFound, ValueError) as exc:
+            for view in views:
+                view.release()
+            raise LiveError(str(exc)) from exc
+        try:
+            self._start_feeds(deployment, config, compiled, run_id, feeds, views)
+            self._report_down(down_at_start)
+        except BaseException:
+            if self._views is not views:  # the run did not start: give the cameras back
+                for view in views:
+                    view.release()
+            raise
+
+    def _start_feeds(self, deployment: Any, config: LiveConfig, compiled: CompiledGraph,
+                     run_id: str, feeds: list[CameraFeed], views: list[CameraView]) -> None:
+        buffers = {f.camera_id: f.buffer for f in feeds}
         services = Services(station_id=self.station_id, deployment_revision=deployment.revision,
                             frames=dict(buffers), events=self.events, alerts=self.alerts,
                             evidence=self.evidence,
@@ -297,28 +347,26 @@ class LiveManager:
             self._ticks.clear()
             self._failing = {}
             self._open_stays = {}
-            self._views = {}
+            self._node_views = {}
             self._models = {}
             self._node_stats = NodeStatsRollup(self.station_id, deployment.revision)
             self._trace = NodeTrace(compiled)
-        runner: LiveRunner | StationRunner
-        if config.cameras:
-            runner = StationRunner(
-                [CameraFeed(s.camera_id, s, buffers[s.camera_id]) for s in sources], engine,
-                stride_s=config.stride_s,
-                on_tick=lambda result: self._on_tick(run_id, result, engine))
-        else:
-            runner = LiveRunner(sources[0], buffers[sources[0].camera_id], engine,
-                                stride_s=config.stride_s, pace_to_source=False,
-                                on_tick=lambda result: self._on_tick(run_id, result, engine))
-        runner.start()  # cameras open in their acquisition threads, not here
-        self._runner, self._sources, self._buffers = runner, sources, buffers
+        runner = StationRunner(feeds, engine, stride_s=config.stride_s,
+                               on_tick=lambda result: self._on_tick(run_id, result, engine))
+        runner.start()  # files open in their acquisition threads; cameras are the hub's
+        changes: list[_ChangeSource] = []
+        for f in feeds:
+            if isinstance(f.buffer, CameraView):
+                changes.append(f.buffer)
+            elif isinstance(f.source, CameraSource):
+                changes.append(f.source)
+        self._runner, self._buffers, self._sources, self._views = runner, buffers, changes, views
         self._engine = engine
         self._revision, self._started_at = deployment.revision, time.time()
         if config.warmup:
             self._warm_up(run_id, compiled)
         log.info("live run %s started: revision %s on cameras %s", run_id,
-                 deployment.revision, [s.camera_id for s in sources])
+                 deployment.revision, [f.camera_id for f in feeds])
 
     def _warm_up(self, run_id: str, compiled: CompiledGraph) -> None:
         """Load the graph's models in the background, one after another; the status says
@@ -358,7 +406,9 @@ class LiveManager:
         self._error = stats.error or self._error
         if self._engine is not None:
             self._engine.close()  # drops pending async jobs; a running one finishes unseen
-        self._runner, self._sources, self._engine = None, [], None
+        for view in self._views:  # the cameras stay open (Cameras page closes them)
+            view.release()
+        self._runner, self._sources, self._views, self._engine = None, [], [], None
         log.info("live stopped")
 
     def reload(self, reason: str) -> None:
@@ -410,7 +460,21 @@ class LiveManager:
             elif time.monotonic() >= self._next_try:
                 self._try_start()
 
-    def _store_camera_changes(self, source: CameraSource) -> None:
+    def _report_down(self, views: list[CameraView]) -> None:
+        """A camera that was open before this run and is down now gets the disconnect event a
+        camera opened by the run would have recorded at its first failure."""
+        events = [Event(EventCategory.CAMERA_DISCONNECTED, time.time(), v.camera_id,
+                        evidence={"source": v.source, "error": v.status.last_error,
+                                  "reconnects": v.status.reconnects})
+                  for v in views if v.status.connected is False]
+        if events:
+            try:
+                self.events.write(events, station_id=self.station_id,
+                                  deployment_revision=self._revision)
+            except Exception:
+                log.exception("could not store camera events")
+
+    def _store_camera_changes(self, source: _ChangeSource) -> None:
         events = [Event(EventCategory.CAMERA_RECONNECTED if change.connected
                         else EventCategory.CAMERA_DISCONNECTED, change.at, source.camera_id,
                         evidence={"source": source.source, "error": change.error,
@@ -459,7 +523,7 @@ class LiveManager:
             self._seq += 1
             self._ticks.append({"seq": self._seq, **record})
             self._failing = failing
-            self._views = views
+            self._node_views = views
             if self._node_stats is not None:
                 self._node_stats.add(time.time(), result.runs, result.outputs)
             for node, e in zone_events:
@@ -473,13 +537,13 @@ class LiveManager:
 
     def status(self) -> dict[str, Any]:
         with self._lock:
-            runner, sources, engine = self._runner, self._sources, self._engine
+            runner, engine = self._runner, self._engine
             running = self.running
             stats = runner.stats if runner is not None else None
             with self._tick_lock:
                 failing, run_id, seq = dict(self._failing), self._run_id, self._seq
                 models = dict(self._models)
-            cameras = self._camera_status(runner, sources) if running else []
+            cameras = runner.cameras() if running and runner is not None else []
             return {
                 "running": running,
                 "want_running": self._want_running,
@@ -516,29 +580,7 @@ class LiveManager:
             stays = [{"node": n, "zone_id": z, "subject": su, "track_id": t, "since": since}
                      for (n, z, su, t), since in self._open_stays.items()]
             return {"run_id": self._run_id, "ticks": newer[:limit],
-                    "more": len(newer) > limit, "open_stays": stays, "views": self._views}
-
-    def _camera_status(self, runner: LiveRunner | StationRunner | None,
-                       sources: list[CameraSource]) -> list[dict[str, Any]]:
-        if isinstance(runner, StationRunner):
-            return runner.cameras()
-        out = []
-        for source in sources:
-            buffer = self._buffers.get(source.camera_id)
-            latest = buffer.latest() if buffer is not None else None
-            out.append({"id": source.camera_id, "connected": bool(source.status.connected),
-                        "frames": source.status.frames, "reconnects": source.status.reconnects,
-                        "error": source.status.last_error, "fps": round(source.nominal_fps, 2),
-                        "last_frame_age_s": None if latest is None
-                        else round(max(0.0, time.time() - latest.ts), 3),
-                        "session": None if latest is None else latest.session})
-        return out
-
-    def frame_reader(self, camera_id: str) -> FrameBuffer | None:
-        """This run's frame buffer of ``camera_id`` (read only for others), or None."""
-        if not self.running:
-            return None
-        return self._buffers.get(camera_id)
+                    "more": len(newer) > limit, "open_stays": stays, "views": self._node_views}
 
     def latest_frame(self, camera_id: str | None = None) -> Frame | None:
         """The newest frame of ``camera_id`` (default: the first camera)."""

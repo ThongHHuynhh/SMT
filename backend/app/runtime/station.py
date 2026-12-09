@@ -1,11 +1,12 @@
 """Drive one engine from several cameras of one station.
 
-``StationRunner`` (live) runs one acquisition thread per camera, each with its own buffer,
-reconnect loop and source session, and one tick thread. A camera that fails, stalls or
-whose capture backend throws never stops the others: its thread logs, waits and reads
-again, and its branch of the graph skips while it has no frames. Ticks run every stride on
-the newest frame time of any camera (the station clock: every live camera stamps frames on
-the same steady wall clock).
+``StationRunner`` (live) runs one acquisition thread per camera it reads itself, each with its
+own buffer, reconnect loop and source session, and one tick thread. A feed without a source
+reads a camera someone else fills (a camera hub view): no thread here, only its frames. A
+camera that fails, stalls or whose capture backend throws never stops the others: its thread
+logs, waits and reads again, and its branch of the graph skips while it has no frames. Ticks
+run every stride on the newest frame time of any camera (the station clock: every live camera
+stamps frames on the same steady wall clock).
 
 ``OfflineStationRunner`` replays several recordings on one station timeline: each file's
 frame times plus an explicit ``offset_s`` (the recording's start on the timeline), merged in
@@ -22,7 +23,6 @@ from typing import Any
 
 from app.platform.engine import Engine, TickResult
 from app.platform.types import Frame
-from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.runner import RunStats, _record
 from app.runtime.sources import FrameSource
 
@@ -35,8 +35,8 @@ RETRY_S = 1.0  # wait before reading again after a capture backend error
 @dataclass(slots=True)
 class CameraFeed:
     camera_id: str
-    source: FrameSource
-    buffer: FrameBuffer
+    source: FrameSource | None  # None: the buffer is filled elsewhere (a camera hub view)
+    buffer: Any  # FrameBuffer, or a CameraView when ``source`` is None
     offset_s: float = 0.0  # recorded files only: where the file starts on the station timeline
     frames: int = 0
     errors: int = 0
@@ -74,12 +74,13 @@ class StationRunner:
         self.stats = RunStats()
         self.engine.reset_state()
         for feed in self.feeds:
-            feed.buffer.clear()
+            feed.buffer.clear()  # a hub view: only frames from now on
             feed.finished, feed.frames, feed.errors, feed.last_error = False, 0, 0, None
-            feed.source.open()
+            if feed.source is not None:
+                feed.source.open()
         self._acquirers = [threading.Thread(target=self._acquire, args=(feed,),
                                             name=f"vi-acquire-{feed.camera_id}", daemon=True)
-                           for feed in self.feeds]
+                           for feed in self.feeds if feed.source is not None]
         self._threads = [*self._acquirers,
                          threading.Thread(target=self._tick_loop, name="vi-tick", daemon=True)]
         for thread in self._threads:
@@ -95,27 +96,39 @@ class StationRunner:
             thread.join(timeout)
             if thread.is_alive():
                 log.warning("thread %s did not stop within %.1fs", thread.name, timeout)
+        self._count_frames()
         return self.stats
+
+    @staticmethod
+    def _frames(feed: CameraFeed) -> int:
+        return feed.frames if feed.source is not None else int(getattr(feed.buffer, "frames", 0))
+
+    def _count_frames(self) -> None:
+        self.stats.frames = sum(self._frames(feed) for feed in self.feeds)
 
     def cameras(self) -> list[dict[str, Any]]:
         """Health per camera: connection, frames, errors, last frame age, session."""
         now = time.time()
         out = []
         for feed in self.feeds:
-            status = getattr(feed.source, "status", None)
+            own = feed.source is not None
+            camera = feed.source if own else feed.buffer  # a hub view tells its camera's state
+            status = getattr(camera, "status", None)
             latest = feed.buffer.latest()
             out.append({
                 "id": feed.camera_id,
                 "connected": bool(getattr(status, "connected", None)) and not feed.finished,
-                "frames": feed.frames, "reconnects": getattr(status, "reconnects", 0),
-                "error": feed.last_error or getattr(status, "last_error", None),
-                "fps": round(float(getattr(feed.source, "nominal_fps", 0.0)), 2),
+                "frames": self._frames(feed), "reconnects": getattr(status, "reconnects", 0),
+                "error": (feed.last_error if own else getattr(camera, "backend_error", None))
+                or getattr(status, "last_error", None),
+                "fps": round(float(getattr(camera, "nominal_fps", 0.0)), 2),
                 "last_frame_age_s": None if latest is None else round(max(0.0, now - latest.ts), 3),
                 "session": None if latest is None else latest.session,
-                "backend_errors": feed.errors})
+                "backend_errors": feed.errors if own else getattr(camera, "backend_errors", 0)})
         return out
 
     def _acquire(self, feed: CameraFeed) -> None:
+        assert feed.source is not None
         try:
             while not self._stop.is_set():
                 try:
@@ -139,7 +152,6 @@ class StationRunner:
                     feed.last_error = str(exc)
                     continue
                 feed.frames += 1
-                self.stats.frames += 1
         finally:
             feed.finished = True
             try:
@@ -155,6 +167,7 @@ class StationRunner:
         next_wake = time.monotonic() + self.stride_s
         last_tick_ts: float | None = None
         while not self._stop.wait(max(0.0, next_wake - time.monotonic())):
+            self._count_frames()
             tick_ts = self._newest()
             if tick_ts is None or tick_ts == last_tick_ts:
                 self.stats.ticks_without_new_frames += 1
@@ -191,6 +204,7 @@ class OfflineStationRunner:
         self.stats = RunStats()
 
     def _shifted(self, feed: CameraFeed) -> Frame | None:
+        assert feed.source is not None
         frame = feed.source.read()
         if frame is None:
             return None
@@ -199,6 +213,7 @@ class OfflineStationRunner:
 
     def run(self) -> RunStats:
         for feed in self.feeds:
+            assert feed.source is not None, "a recording plays from its own source"
             feed.source.open()
         try:
             heap: list[tuple[float, int, Frame]] = []
@@ -229,7 +244,8 @@ class OfflineStationRunner:
                 self._tick(last_ts)
         finally:
             for feed in self.feeds:
-                feed.source.close()
+                if feed.source is not None:
+                    feed.source.close()
         return self.stats
 
     def _tick(self, tick_ts: float) -> None:

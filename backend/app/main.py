@@ -47,7 +47,8 @@ from app.platform.deployments import DeploymentStore
 from app.platform.packs import load_packs
 from app.platform.registry import default_registry
 from app.runtime.call_log import ModelCallLog
-from app.runtime.cameras import CameraStore
+from app.runtime.camera_hub import CameraHub
+from app.runtime.cameras import CameraStore, camera_for
 from app.runtime.editor import EditorSession
 from app.runtime.evidence import EvidenceWriter
 from app.runtime.jobs import RunManager
@@ -97,12 +98,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     deployments = DeploymentStore(settings.deployments_dir, default_registry,
                                   station_id=settings.station_id)
     model_calls = ModelCallLog()  # recent vision-model calls, in memory only
-    # Live monitoring belongs to the edge; a cloud-only server has none.
-    live = None if settings.role is Role.CLOUD else LiveManager(
+    # Cameras and Live monitoring belong to the edge; a cloud-only server has none. The hub
+    # opens and closes cameras (Cameras page); Live and the editor's run only read them.
+    hub = None if settings.role is Role.CLOUD else CameraHub(videos.path)
+    camera_setup = None if hub is None else CameraStore(data / "cameras")
+    live = None if hub is None else LiveManager(
         data / "live", deployments=deployments, registry=default_registry, events=events,
         videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes",
         examples_dir=data / "examples", alerts=alerts, evidence=evidence, records=records,
-        model_calls=model_calls)
+        model_calls=model_calls, hub=hub)
     # The edge's link to the cloud: idle until `vi edge enroll` has run.
     sync = None if settings.role is Role.CLOUD else EdgeSync(
         data / "edge", deployments=deployments, events=events, registry=default_registry,
@@ -127,9 +131,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         if sync is not None:
             sync.stop()
-        editor.close()  # before Live: it may read Live's frames
+        editor.close()
         if live is not None:
             live.close()
+        if hub is not None:
+            hub.close_all()  # after its readers
         learning.stop()
         runs.stop()
         if webhook is not None:
@@ -146,10 +152,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.evidence = evidence
     api.state.deployments = deployments
     api.state.live = live
-    api.state.cameras = None if live is None else CameraStore(data / "cameras")
+    api.state.cameras = camera_setup
+    api.state.camera_hub = hub
     api.state.layouts = LayoutStore(data / "dashboards")
     api.state.editor = editor = EditorSession(
-        default_registry, video_path=videos.path, live=live, station_id=settings.station_id,
+        default_registry, video_path=videos.path, hub=hub,
+        resolve=None if live is None or camera_setup is None
+        else lambda camera_id: camera_for(camera_id, live.config(), camera_setup),
+        station_id=settings.station_id,
         prototypes_dir=data / "prototypes", examples_dir=data / "examples",
         model_calls=model_calls)
     api.state.model_calls = model_calls

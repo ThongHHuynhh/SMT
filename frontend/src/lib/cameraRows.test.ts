@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CameraSetup, FoundCamera } from "../api";
+import type { CameraSetup, FoundCamera, OpenCamera } from "../api";
 import { deviceRows, suggestId } from "./cameraRows";
 
 const found = (source: string, state: FoundCamera["state"] = "free"): FoundCamera => ({
@@ -19,8 +19,21 @@ describe("device rows", () => {
       scan: { scanned_at: "", found: [found("0", "in_use"), found("1"), found("video:v1")], providers: [] },
     };
     expect(deviceRows(setup).map((r) => [r.camera?.id ?? null, r.source, r.state])).toEqual([
-      ["webcam", "0", "in_use"], ["gone", "3", "missing"], ["door", "rtsp://cam/1", "unchecked"],
+      ["webcam", "0", "unchecked"], ["gone", "3", "missing"], ["door", "rtsp://cam/1", "unchecked"],
       [null, "1", "free"], [null, "video:v1", "free"],
+    ]);
+  });
+  it("shows what is open now, also cameras neither set up nor found", () => {
+    const open = (source: string, frames: number): OpenCamera => ({
+      source, connected: frames > 0, closing: false, users: ["live"], frames, reconnects: 0, error: null, fps: 30,
+      size: null, last_frame_age_s: null, opened_at: 0, seconds: 4, max_side: 960,
+    });
+    const setup: CameraSetup = {
+      cameras: [{ id: "webcam", name: "", source: "0", max_side: 960, station: null }],
+      stations: [], scan: { scanned_at: "", found: [found("0", "in_use"), found("1")], providers: [] },
+    };
+    expect(deviceRows(setup, [open("0", 5), open("1", 0), open("rtsp://x/1", 3)]).map((r) => [r.source, r.state, r.open?.users])).toEqual([
+      ["0", "open", ["live"]], ["1", "opening", ["live"]], ["rtsp://x/1", "open", ["live"]],
     ]);
   });
   it("leaves cameras unchecked before the first scan", () => {

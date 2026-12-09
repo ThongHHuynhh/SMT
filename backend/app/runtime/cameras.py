@@ -6,8 +6,9 @@ one station, which is why the station is a field of the camera. Stored as one JS
 nothing here starts or changes monitoring (Live keeps its own settings until a station
 runs a workflow).
 
-Finding cameras probes USB indices with OpenCV (a camera Live is using is reported, never
-opened) and lists library videos; streams are added by URL, never guessed.
+Finding cameras probes USB indices with OpenCV (a camera that is open is reported, never
+probed) and lists library videos; streams are added by URL, never guessed. Opening and
+closing cameras is the camera hub's (``app.runtime.camera_hub``).
 
 Each camera has a small picture: a USB camera's comes from its last scan (never a new open,
 so it cannot take the camera from another program between scans), a video's is read from
@@ -20,7 +21,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -28,7 +29,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from app.core.files import replace_atomic
 from app.core.names import check_safe_name
-from app.runtime.live import valid_source
+from app.runtime.camera_hub import valid_source
+from app.runtime.live import LiveConfig
 from app.runtime.sources import OPEN_TIMEOUT_MS, READ_TIMEOUT_MS
 
 USB_PROBE_MAX = 6  # indices 0..5
@@ -349,10 +351,18 @@ def _ms(start: float) -> int:
     return round((time.monotonic() - start) * 1000)
 
 
-def live_sources(status: dict[str, Any]) -> set[str]:
-    """Sources Live has open (from its status): its cameras, or its one source, while it runs."""
-    if not status.get("running"):
-        return set()
-    config = status.get("config") or {}
-    cameras = config.get("cameras") or []
-    return {str(c["source"]) for c in cameras} if cameras else {str(config.get("source"))}
+def camera_for(camera_id: str, live: LiveConfig,
+               setup: CameraStore) -> tuple[str, int | None] | None:
+    """The source (and max side) of a workflow's camera id: a camera of Live's camera list,
+    then a camera set up here under that name, then Live's one source (when Live has no
+    camera list). None: nothing gives it a picture."""
+    listed = next((c for c in live.cameras if c.id == camera_id), None)
+    if listed is not None:
+        return listed.source, listed.max_side
+    try:
+        named = next((c for c in setup.get().cameras if c.id == camera_id), None)
+    except CameraSetupError:
+        named = None
+    if named is not None:
+        return named.source, named.max_side
+    return None if live.cameras else (live.source, live.max_side)

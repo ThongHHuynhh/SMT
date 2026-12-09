@@ -42,6 +42,18 @@ class FrameBuffer:
             while frame.ts - self._frames[0].ts > self.max_seconds:
                 self._frames.popleft()
 
+    def set_limits(self, max_seconds: float, max_frames: int) -> None:
+        """Keep up to ``max_seconds`` / ``max_frames`` from now on; shrinking drops the oldest
+        frames at once."""
+        if max_seconds <= 0 or max_frames <= 0:
+            raise ValueError("max_seconds and max_frames must be positive")
+        with self._lock:
+            self.max_seconds = max_seconds
+            if self._frames.maxlen != max_frames:
+                self._frames = deque(self._frames, maxlen=max_frames)  # keeps the newest
+            while self._frames and self._frames[-1].ts - self._frames[0].ts > max_seconds:
+                self._frames.popleft()
+
     def clear(self) -> None:
         with self._lock:
             self._frames.clear()
@@ -60,18 +72,20 @@ class FrameBuffer:
             return len(self._frames)
 
     def window(self, seconds: float, *, end_ts: float | None = None,
-               sample_fps: float | None = None) -> Clip | None:
+               sample_fps: float | None = None, after_ts: float | None = None) -> Clip | None:
         """Frames with ``end_ts - seconds < ts <= end_ts``, optionally thinned to ``sample_fps``.
 
         ``end_ts`` defaults to the newest frame. Returns None when no frame falls
         in the window. Only frames already received are used. Frames of an older source
-        session than the newest frame in the window (before a reconnect) are left out.
+        session than the newest frame in the window (before a reconnect) are left out, and
+        with ``after_ts`` the frames at or before it too (a reader that started later).
         """
         with self._lock:
             if not self._frames:
                 return None
             end = self._frames[-1].ts if end_ts is None else end_ts
-            selected = [f for f in self._frames if end - seconds < f.ts <= end]
+            start = end - seconds if after_ts is None else max(end - seconds, after_ts)
+            selected = [f for f in self._frames if start < f.ts <= end]
         if selected and selected[0].session != selected[-1].session:
             selected = [f for f in selected if f.session == selected[-1].session]
         if sample_fps is not None:

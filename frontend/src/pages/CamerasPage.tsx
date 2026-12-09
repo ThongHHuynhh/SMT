@@ -1,6 +1,8 @@
-// Cameras of this PC (Devices) and the stations they belong to (Stations).
+// Cameras of this PC (Devices) and the stations they belong to (Stations). Devices also opens
+// and closes cameras: Live and the editor's test run only read cameras open here (Live opens
+// the ones it needs when it starts).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, errorText, type CameraSetup, type SetupCamera } from "../api";
+import { api, ApiError, errorText, type CameraSetup, type OpenCamera, type SetupCamera } from "../api";
 import { PageBar } from "../components/subtabs";
 import { Button, Empty, fmtDate, StatusLine, useConfirm, type Tone } from "../components/ui";
 import { deviceRows, STATE_LABEL, suggestId, type DeviceRow } from "../lib/cameraRows";
@@ -46,16 +48,45 @@ function useSetup() {
   return { setup, status, setStatus, run, scan, scanning };
 }
 
+const USER_LABEL: Record<string, string> = { live: "Live", editor: "editor run" };
+
+/** The state, with what an open camera is doing in the tooltip. */
 function StateCell({ row }: { row: DeviceRow }) {
   const s = STATE_LABEL[row.state];
-  return <span className={TONE_CLASS[s.tone]} title={s.tip}>{s.text}</span>;
+  const o = row.open;
+  const tip = o
+    ? [s.tip, o.users.length ? `Used by ${o.users.map((u) => USER_LABEL[u] ?? u).join(", ")}` : "Not used", o.fps ? `${o.fps} fps` : "", o.error ?? ""].filter(Boolean).join("\n")
+    : s.tip;
+  return <span className={TONE_CLASS[s.tone]} title={tip}>{s.text}</span>;
+}
+
+const OPEN_POLL_MS = 2000;
+
+/** Cameras open now, polled while the page is visible. */
+function useOpenCameras() {
+  const [open, setOpen] = useState<OpenCamera[]>([]);
+  useEffect(() => {
+    const ctl = new AbortController();
+    const load = async () => {
+      if (document.hidden) return;
+      try {
+        setOpen(await api.openCameras(ctl.signal));
+      } catch {
+        // the next poll tries again; actions report their own errors
+      }
+    };
+    void load();
+    const timer = setInterval(() => void load(), OPEN_POLL_MS);
+    return () => { ctl.abort(); clearInterval(timer); };
+  }, []);
+  return [open, setOpen] as const;
 }
 
 const REFRESH_MS: Record<string, number | null> = { live: 1000, stream: 30_000, scan: null, video: null };
 const KIND_TIP: Record<string, string> = { live: "Live picture", scan: "Picture from the last scan", video: "Picture from the video", stream: "Picture from the stream" };
 
-/** A camera's raw picture in a fixed 96x54 box: live while Live uses it, otherwise the last
- * scan's (USB), the video's or the stream's. `version` changes when a new scan may have one. */
+/** A camera's raw picture in a fixed 96x54 box: live while the camera is open, otherwise the
+ * last scan's (USB), the video's or the stream's. `version` changes when a new scan may have one. */
 function CameraThumb({ source, version }: { source: string; version: string }) {
   const [shot, setShot] = useState<{ url: string; tip: string } | null>(null);
   const [missing, setMissing] = useState("");
@@ -98,14 +129,27 @@ function NameInput({ value, onCommit, label }: { value: string; onCommit: (v: st
 }
 
 export function DevicesPage() {
-  const { setup, status, run, scan, scanning } = useSetup();
+  const { setup, status, setStatus, run, scan, scanning } = useSetup();
+  const [open, setOpen] = useOpenCameras();
+  const [toggling, setToggling] = useState<string | null>(null);
   const [showVideos, setShowVideos] = useState(false);
   const [stream, setStream] = useState<{ id: string; url: string } | null>(null);
   const [armed, confirm] = useConfirm();
 
-  const rows = useMemo(() => (setup ? deviceRows(setup) : []), [setup]);
-  const shown = rows.filter((r) => r.camera || r.kind !== "video");
-  const videos = rows.filter((r) => !r.camera && r.kind === "video");
+  const rows = useMemo(() => (setup ? deviceRows(setup, open) : []), [setup, open]);
+  const toggle = async (r: DeviceRow) => {
+    const name = r.camera?.id ?? r.label;
+    setToggling(r.source);
+    try {
+      setOpen(r.open ? await api.closeCamera(r.source) : await api.openCamera(r.source, r.camera?.max_side ?? 960));
+      setStatus({ text: `${r.open ? "Closed" : "Opened"} ${name}`, tone: "ok" });
+    } catch (e) {
+      setStatus({ text: `${r.open ? "Close" : "Open"} ${name}: ${errorText(e)}`, tone: "danger" });
+    }
+    setToggling(null);
+  };
+  const shown = rows.filter((r) => r.camera || r.open || r.kind !== "video");
+  const videos = rows.filter((r) => !r.camera && !r.open && r.kind === "video");
   const taken = setup?.cameras.map((c) => c.id) ?? [];
 
   const save = (c: SetupCamera, done?: string) => run(`Save ${c.id}`, () => api.putCamera(c), done);
@@ -130,8 +174,15 @@ export function DevicesPage() {
       <td className="truncate px-2 font-medium" title={r.camera?.id ?? "Not set up"}>{r.camera?.id ?? <span className="text-muted">—</span>}</td>
       <td className="px-2">{r.camera ? <NameInput value={r.camera.name} label={`${r.camera.id} name`} onCommit={(name) => void save({ ...r.camera!, name })} /> : <span className="truncate text-muted">{r.label}</span>}</td>
       <td className="truncate px-2 font-mono text-xs" title={r.source}>{r.source}</td>
-      <td className="px-2 text-muted">{r.found?.width ? `${r.found.width}x${r.found.height}` : "—"}</td>
+      <td className="px-2 text-muted">{r.open?.size ? `${r.open.size[0]}x${r.open.size[1]}` : r.found?.width ? `${r.found.width}x${r.found.height}` : "—"}</td>
       <td className="px-2"><StateCell row={r} /></td>
+      <td className="px-2">
+        <Button small className="w-20" disabled={toggling === r.source} data-testid={`toggle-${r.camera?.id ?? r.source}`}
+          title={r.open ? (r.open.users.length ? `Used by ${r.open.users.map((u) => USER_LABEL[u] ?? u).join(", ")}: stop it first` : "Close the camera") : "Open the camera for Live and the editor's test run"}
+          onClick={() => void toggle(r)}>
+          {r.open ? "Close" : "Open"}
+        </Button>
+      </td>
       <td className="px-2">
         {r.camera && (
           <select className="field h-7 w-full" value={r.camera.station ?? ""} aria-label={`${r.camera.id} station`} title="Station this camera belongs to"
@@ -157,7 +208,7 @@ export function DevicesPage() {
   return (
     <>
       <PageBar>
-        <Button className="w-28" disabled={scanning} onClick={() => void scan()} title="Look for USB cameras and list library videos; a camera Live uses is not touched">
+        <Button className="w-28" disabled={scanning} onClick={() => void scan()} title="Look for USB cameras and list library videos; an open camera is not touched">
           {scanning ? "Scanning…" : "Scan"}
         </Button>
         <span className="truncate text-xs text-muted" title={scanTip} data-testid="scan-info">
@@ -170,19 +221,20 @@ export function DevicesPage() {
         <table className="w-full table-fixed text-sm">
           <thead className="sticky top-0 z-10 bg-panel text-left text-xs text-muted">
             <tr className="h-8 border-b border-line">
-              <th className="w-28 px-2" title="Raw picture: live while Live uses the camera, otherwise from the last scan">Picture</th>
+              <th className="w-28 px-2" title="Raw picture: live while the camera is open, otherwise from the last scan">Picture</th>
               <th className="w-40 px-2" title="Name a station and workflow use">Camera</th>
               <th className="w-56 px-2">Name</th>
               <th className="px-2">Source</th>
-              <th className="w-28 px-2" title="Picture size at the last scan">Size</th>
+              <th className="w-28 px-2" title="Picture size: open now, or at the last scan">Size</th>
               <th className="w-24 px-2">State</th>
+              <th className="w-24 px-2" />
               <th className="w-48 px-2">Station</th>
               <th className="w-28 px-2" />
             </tr>
           </thead>
           <tbody>
-            {setup === null && <tr className="h-9"><td colSpan={8} className="px-2 text-muted">Loading…</td></tr>}
-            {setup && shown.length === 0 && !stream && <tr className="h-9"><td colSpan={8} className="px-2 text-muted">No cameras · Scan or Add stream</td></tr>}
+            {setup === null && <tr className="h-9"><td colSpan={9} className="px-2 text-muted">Loading…</td></tr>}
+            {setup && shown.length === 0 && !stream && <tr className="h-9"><td colSpan={9} className="px-2 text-muted">No cameras · Scan or Add stream</td></tr>}
             {shown.map(row)}
             {stream && (
               <tr className="h-10 border-b border-line" data-testid="add-stream">
@@ -190,13 +242,13 @@ export function DevicesPage() {
                 <td className="px-2"><input autoFocus className="field h-7 w-full" placeholder="name" aria-label="Stream camera name" value={stream.id} onChange={(e) => setStream({ ...stream, id: e.target.value })} /></td>
                 <td colSpan={3} className="px-2"><input className="field h-7 w-full font-mono text-xs" placeholder="rtsp://…" aria-label="Stream address" value={stream.url}
                   onChange={(e) => setStream({ ...stream, url: e.target.value })} onKeyDown={(e) => e.key === "Enter" && void addStream()} /></td>
-                <td colSpan={2} className="truncate px-2 text-xs text-danger" title={streamProblem ?? ""}>{(stream.id || stream.url) && streamProblem}</td>
+                <td colSpan={3} className="truncate px-2 text-xs text-danger" title={streamProblem ?? ""}>{(stream.id || stream.url) && streamProblem}</td>
                 <td className="px-2 text-right"><Button small variant="primary" className="w-20" disabled={!!streamProblem} onClick={() => void addStream()}>Add</Button></td>
               </tr>
             )}
             {videos.length > 0 && (
               <tr className="h-8 border-b border-line">
-                <td colSpan={8} className="px-2">
+                <td colSpan={9} className="px-2">
                   <button type="button" className="flex items-center gap-1 text-xs text-muted hover:text-fg" aria-expanded={showVideos} onClick={() => setShowVideos(!showVideos)}
                     title="Library videos can stand in for a camera">
                     {showVideos ? "▾" : "▸"} Library videos ({videos.length})

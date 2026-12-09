@@ -291,9 +291,12 @@ def test_open_stays_are_tracked_from_every_tick(tmp_path):
     assert live.ticks_after(0)["open_stays"] == []
 
 
-def test_a_dead_camera_thread_restarts_the_run(tmp_path, monkeypatch):
+def test_a_throwing_capture_backend_is_read_again_and_live_keeps_its_run(tmp_path,
+                                                                        monkeypatch):
+    import app.runtime.camera_hub as camera_hub
     import app.runtime.live as live_module
     monkeypatch.setattr(live_module, "WATCH_S", 0.2)
+    monkeypatch.setattr(camera_hub, "RETRY_S", 0.05)
 
     def explode(self):
         raise RuntimeError("capture backend crashed")
@@ -310,7 +313,13 @@ def test_a_dead_camera_thread_restarts_the_run(tmp_path, monkeypatch):
         monkeypatch.setattr(FakeCapture, "read", explode)
         first = client.post("/v1/live/start").json()["run_id"]
 
-        assert _wait(lambda: client.get("/v1/live").json()["run_id"] != first, timeout=5)
+        def failing() -> bool:
+            camera = client.get("/v1/live").json()["camera"]
+            return camera is not None and camera["backend_errors"] >= 3
+        assert _wait(failing, timeout=5)  # the hub keeps reading it again
+        status = client.get("/v1/live").json()
+        assert status["run_id"] == first and status["running"]
+        assert "capture backend crashed" in status["camera"]["error"]
         client.post("/v1/live/stop")
 
 

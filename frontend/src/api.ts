@@ -294,6 +294,12 @@ export type CameraSetup = {
   cameras: SetupCamera[]; stations: SetupStation[];
   scan: { scanned_at: string; found: FoundCamera[]; providers: ProviderReport[] } | null;
 };
+/** A camera open now (camera hub): Live and the editor's run read it, only Cameras closes it. */
+export type OpenCamera = {
+  source: string; connected: boolean; closing: boolean; users: string[]; frames: number; reconnects: number;
+  error: string | null; fps: number; size: [number, number] | null; last_frame_age_s: number | null;
+  opened_at: number; seconds: number; max_side: number | null;
+};
 
 export type EditorNode = { status: string; ms: number; message: string; summary: Record<string, unknown>; picture: boolean };
 export type EditorRun = {
@@ -442,8 +448,12 @@ export const api = {
   deleteCamera: async (id: string) => (await request<CameraSetup>("DELETE", `/camera-setup/cameras/${enc(id)}`)).data,
   putStation: async ({ id, ...body }: SetupStation) => (await request<CameraSetup>("PUT", `/camera-setup/stations/${enc(id)}`, body)).data,
   deleteStation: async (id: string) => (await request<CameraSetup>("DELETE", `/camera-setup/stations/${enc(id)}`)).data,
+  openCameras: (signal?: AbortSignal) => get<OpenCamera[]>("/camera-setup/open", signal),
+  openCamera: async (source: string, max_side: number | null) => (await request<OpenCamera[]>("POST", "/camera-setup/open", { source, max_side })).data,
+  /** Refused (409) while Live or an editor run reads the camera. */
+  closeCamera: async (source: string) => (await request<OpenCamera[]>("POST", "/camera-setup/close", { source })).data,
 
-  /** A camera's small picture: live (Live uses it), scan (USB, at the last scan), video or stream. */
+  /** A camera's small picture: live (the camera is open), scan (USB, at the last scan), video or stream. */
   cameraPicture: async (source: string, signal?: AbortSignal) => {
     const res = await fetch(`${BASE}/camera-setup/picture?source=${enc(source)}`, { signal, cache: "no-store" });
     if (!res.ok) throw new ApiError(res.status, res.status === 404 ? "No picture" : `HTTP ${res.status}`);

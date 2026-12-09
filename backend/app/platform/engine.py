@@ -31,6 +31,7 @@ from typing import Any
 from app.platform.async_jobs import AsyncJobs, Job
 from app.platform.context import ExecutionMode, NodeContext, NodeSkip, Services
 from app.platform.graph import CompiledGraph, CompiledNode
+from app.platform.priority import background_work
 from app.platform.registry import (
     AsyncPolicy,
     SideEffect,
@@ -182,7 +183,8 @@ class Engine:
                               self._states.get(node.id))
             node_started = time.perf_counter()
             try:
-                produced = node.spec.handler(ctx, inputs, node.params)
+                with background_work(self.mode is ExecutionMode.PREVIEW):  # Live goes first
+                    produced = node.spec.handler(ctx, inputs, node.params)
                 if not isinstance(produced, dict):
                     raise TypeError(f"handler returned {type(produced).__name__}, expected dict")
                 undeclared = set(produced) - {port.name for port in node.spec.outputs}
@@ -231,7 +233,8 @@ class Engine:
         """Runs on the worker thread (or inline): the handler plus output checks only."""
         node = self._nodes[job.node_id]
         assert job.inputs is not None
-        produced = node.spec.handler(job.ctx, job.inputs, node.params)
+        with background_work(self.mode is ExecutionMode.PREVIEW):  # Live goes first at models
+            produced = node.spec.handler(job.ctx, job.inputs, node.params)
         _check_async_outputs(node, produced)
         return produced
 

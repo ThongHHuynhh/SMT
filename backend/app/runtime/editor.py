@@ -2,9 +2,11 @@
 
 One run at a time. It runs the graph as shown, unsaved, in preview mode: nodes that write
 outside the run (store events, records, alerts) are skipped, so nothing is stored. Cameras a
-Video / image node plays are read from that file; other cameras share Live's frames while
-Live runs (read only: Live is not disturbed). After each tick every node's status, run time,
-output summary and picture are kept for the node cards, Probe nodes and the Viewer.
+Video / image node plays are read from that file; other cameras are read from the camera hub
+while they are open there (Cameras → Open, or Live opened them): the run has its own engine
+and never opens, closes or disturbs a camera. A camera id is found as Live's settings name
+it, then as a camera set up in Cameras (``resolve``). After each tick every node's status,
+run time, output summary and picture are kept for the node cards, Probe nodes and the Viewer.
 
 A continuous run stops by itself when nobody has asked for its status for ``IDLE_S`` (the
 page was closed), and a run once stops after the first tick whose inputs all produced frames.
@@ -14,6 +16,7 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -25,6 +28,7 @@ from app.platform.graph import CompiledGraph, GraphError, compile_graph
 from app.platform.registry import Registry
 from app.platform.types import PortType
 from app.runtime.call_log import ModelCallLog
+from app.runtime.camera_hub import CameraClosed, CameraHub, CameraHubError, CameraView
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.graph_inputs import (
     WINDOW_NODES,
@@ -51,11 +55,14 @@ class EditorError(ValueError):
         self.issues = issues or []
 
 
+Resolve = Callable[[str], tuple[str, int | None] | None]  # camera id -> (source, max side)
+
+
 @dataclass(slots=True)
 class _Feed:
     camera_id: str
-    buffer: Any  # FrameBuffer we fill, or Live's (read only)
-    source: CameraSource | None  # None: Live's camera
+    buffer: Any  # FrameBuffer we fill, or a CameraView of an open camera
+    source: CameraSource | None  # None: a camera of the hub
     label: str
 
 
@@ -80,13 +87,14 @@ class _Run:
 
 
 class EditorSession:
-    def __init__(self, registry: Registry, *, video_path: Any, live: Any = None,
-                 station_id: str = "station-1", prototypes_dir: Any = None,
-                 examples_dir: Any = None, model_calls: ModelCallLog | None = None) -> None:
+    def __init__(self, registry: Registry, *, video_path: Any, hub: CameraHub | None = None,
+                 resolve: Resolve | None = None, station_id: str = "station-1",
+                 prototypes_dir: Any = None, examples_dir: Any = None,
+                 model_calls: ModelCallLog | None = None) -> None:
         self.registry = registry
         self.model_calls = model_calls  # in memory only (Results → Model calls)
         self._video_path = video_path  # video id -> Path (raises LookupError when missing)
-        self._live = live
+        self._hub, self._resolve = hub, resolve
         self.station_id = station_id
         self.prototypes_dir, self.examples_dir = prototypes_dir, examples_dir
         self._lock = threading.Lock()  # start / stop / the run handle
@@ -110,30 +118,39 @@ class EditorSession:
                 raise EditorError(str(exc), issues) from exc
             run_id = uuid.uuid4().hex[:8]
             feeds = self._feeds(compiled, run_id)
-            services = Services(station_id=self.station_id,
-                                frames={f.camera_id: f.buffer for f in feeds},
-                                prototypes_dir=self.prototypes_dir,
-                                examples_dir=self.examples_dir,
-                                model_calls=None if self.model_calls is None else
-                                self.model_calls.scope("editor", run_id, self.station_id))
-            engine = Engine(compiled, services, ExecutionMode.PREVIEW, async_inline=False)
-            run = _Run(run_id, mode, engine, feeds,
-                       inputs=[n.id for n in compiled.nodes if n.spec.type in WINDOW_NODES],
-                       probes={n.id for n in compiled.nodes if n.spec.type == PROBE_TYPE},
-                       stride_s=stride_s)
-            for feed in feeds:
-                if feed.source is not None:
-                    feed.source.open()
-                    t = threading.Thread(target=self._acquire, args=(run, feed),
-                                         name=f"vi-editor-{feed.camera_id}", daemon=True)
-                    run.threads.append(t)
-            run.threads.append(threading.Thread(target=self._tick_loop, args=(run,),
-                                                name="vi-editor-tick", daemon=True))
+            try:
+                run = self._prepare(compiled, run_id, feeds, mode, stride_s)
+            except BaseException:
+                _release(feeds)
+                raise
             self._run = self._last_run = run
             self._seen = time.monotonic()
             for t in run.threads:
                 t.start()
         return self.status()
+
+    def _prepare(self, compiled: CompiledGraph, run_id: str, feeds: list[_Feed], mode: Mode,
+                 stride_s: float) -> _Run:
+        services = Services(station_id=self.station_id,
+                            frames={f.camera_id: f.buffer for f in feeds},
+                            prototypes_dir=self.prototypes_dir,
+                            examples_dir=self.examples_dir,
+                            model_calls=None if self.model_calls is None else
+                            self.model_calls.scope("editor", run_id, self.station_id))
+        engine = Engine(compiled, services, ExecutionMode.PREVIEW, async_inline=False)
+        run = _Run(run_id, mode, engine, feeds,
+                   inputs=[n.id for n in compiled.nodes if n.spec.type in WINDOW_NODES],
+                   probes={n.id for n in compiled.nodes if n.spec.type == PROBE_TYPE},
+                   stride_s=stride_s)
+        for feed in feeds:
+            if feed.source is not None:
+                feed.source.open()
+                t = threading.Thread(target=self._acquire, args=(run, feed),
+                                     name=f"vi-editor-{feed.camera_id}", daemon=True)
+                run.threads.append(t)
+        run.threads.append(threading.Thread(target=self._tick_loop, args=(run,),
+                                            name="vi-editor-tick", daemon=True))
+        return run
 
     def stop(self) -> dict[str, Any]:
         with self._lock:
@@ -155,6 +172,7 @@ class EditorSession:
             if t is not threading.current_thread():
                 t.join(5.0)
         run.engine.close()
+        _release(run.feeds)
         self._run = None
 
     def _feeds(self, compiled: CompiledGraph, run_id: str) -> list[_Feed]:
@@ -165,29 +183,40 @@ class EditorSession:
         except GraphInputError as exc:
             raise EditorError(str(exc)) from exc
         seconds = max(4.0, window_seconds(compiled) + 1.0)
-        feeds = []
-        for camera in window_cameras(compiled):
-            if camera in media:
-                try:
-                    path = self._video_path(media[camera])
-                except LookupError as exc:
-                    raise EditorError(f"camera {camera}: {exc}") from exc
-                feeds.append(_Feed(camera, FrameBuffer(camera, max_seconds=seconds,
-                                                       max_frames=int(seconds * MAX_BUFFER_FPS)
-                                                       + 10),
-                                   CameraSource(str(path), camera_id=camera, max_side=960,
-                                                session_prefix=f"editor-{run_id}:"),
-                                   f"video:{media[camera]}"))
-                continue
-            shared = self._live.frame_reader(camera) if self._live is not None else None
-            if shared is None:
-                raise EditorError(f"camera {camera} has no picture: add a Video / image node "
-                                  f"for it, or start Live")
-            if shared.max_seconds < seconds - 1.0:
-                raise EditorError(f"camera {camera}: Live keeps {shared.max_seconds:.0f} s of "
-                                  f"frames, this workflow needs {seconds - 1.0:.0f} s")
-            feeds.append(_Feed(camera, shared, None, "live"))
+        feeds: list[_Feed] = []
+        try:
+            for camera in window_cameras(compiled):
+                feeds.append(self._feed(camera, media, seconds, run_id))
+        except BaseException:
+            _release(feeds)
+            raise
         return feeds
+
+    def _feed(self, camera: str, media: dict[str, str], seconds: float, run_id: str) -> _Feed:
+        if camera in media:
+            try:
+                path = self._video_path(media[camera])
+            except LookupError as exc:
+                raise EditorError(f"camera {camera}: {exc}") from exc
+            return _Feed(camera, FrameBuffer(camera, max_seconds=seconds,
+                                             max_frames=int(seconds * MAX_BUFFER_FPS) + 10),
+                         CameraSource(str(path), camera_id=camera, max_side=960,
+                                      session_prefix=f"editor-{run_id}:"),
+                         f"video:{media[camera]}")
+        found = self._resolve(camera) if self._resolve is not None else None
+        if self._hub is None or found is None:
+            raise EditorError(f"camera {camera} has no picture: add a Video / image node for "
+                              "it, or set it up in Cameras (or as Live's camera)")
+        source = found[0]
+        try:
+            view = self._hub.lease(source, camera_id=camera, user="editor", seconds=seconds,
+                                   session_prefix=f"editor-{run_id}:")
+        except CameraClosed as exc:
+            raise EditorError(f"camera {camera}: {exc}, or add a Video / image node for "
+                              "it") from exc
+        except (CameraHubError, ValueError) as exc:
+            raise EditorError(f"camera {camera}: {exc}") from exc
+        return _Feed(camera, view, None, f"camera:{source}")
 
     # --- threads ----------------------------------------------------------------------------
 
@@ -257,6 +286,7 @@ class EditorSession:
         for feed in run.feeds:
             if feed.source is not None:
                 feed.source.interrupt()
+        _release(run.feeds)  # the cameras can be closed again
 
     def _publish(self, run: _Run, result: TickResult) -> None:
         spec = {n.id: n for n in run.engine.graph.nodes}
@@ -308,3 +338,10 @@ class EditorSession:
         with self._state:
             image = run.pictures.get(node_id)
         return jpeg(image, min(max_side, VIEWER_SIDE)) if image is not None else None
+
+
+def _release(feeds: list[_Feed]) -> None:
+    """Stop reading the hub's cameras (idempotent)."""
+    for feed in feeds:
+        if isinstance(feed.buffer, CameraView):
+            feed.buffer.release()

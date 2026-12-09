@@ -85,7 +85,10 @@ def test_continuous_runs_until_stopped(client, tmp_path):
 def test_a_camera_without_a_picture_is_refused_with_how_to_fix_it(client):
     g = {"schema_version": 1, "nodes": [{"id": "w", "type": "input.window"}], "edges": []}
     r = client.post("/v1/editor/run", json={"graph": g})
-    assert r.status_code == 422 and "add a Video / image node" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert r.status_code == 422 and "camera 0 is closed: open it in Cameras" in detail
+    assert "add a Video / image node" in detail
+    assert client.get("/v1/camera-setup/open").json() == []  # the editor never opens one
     bad = client.post("/v1/editor/run", json={"graph": {"schema_version": 1, "nodes": [
         {"id": "x", "type": "no.such"}], "edges": []}})
     assert bad.status_code == 422 and bad.json()["detail"]["issues"]
@@ -113,14 +116,33 @@ def test_live_plays_the_video_of_a_video_image_node(client, tmp_path):
     client.post("/v1/live/start")
     assert wait(lambda: client.get("/v1/live").json()["last_seq"] >= 2)  # USB 7 never opened
     assert client.get("/v1/live/frame.jpg").status_code == 200
-    # The editor can watch Live's frames for cameras without their own video.
+    assert client.get("/v1/camera-setup/open").json() == []  # a Video / image node's file
+    client.post("/v1/live/stop")
+
+
+def test_the_editor_reads_a_camera_opened_in_cameras_and_never_closes_it(client, tmp_path):
+    video = upload(client, write_test_video(tmp_path / "v.avi", frames=120), "v.avi")["id"]
+    source = f"video:{video}"
+    client.put("/v1/camera-setup/cameras/cam0", json={"source": source, "max_side": None})
     g = {"schema_version": 1, "nodes": [{"id": "w", "type": "input.window",
                                          "params": {"seconds": 1.0}}], "edges": []}
-    client.post("/v1/editor/run", json={"graph": g, "mode": "once", "stride_s": 0.2})
-    assert wait(lambda: not client.get("/v1/editor/run").json()["running"])
-    s = client.get("/v1/editor/run").json()
-    assert s["sources"] == {"cam0": "live"} and s["nodes"]["w"]["status"] == "ok"
-    client.post("/v1/live/stop")
+    closed = client.post("/v1/editor/run", json={"graph": g, "mode": "once"})
+    assert closed.status_code == 422 and "open it in Cameras" in closed.json()["detail"]
+    opened = client.post("/v1/camera-setup/open", json={"source": source})
+    assert [c["source"] for c in opened.json()] == [source]
+    assert wait(lambda: client.get("/v1/camera-setup/open").json()[0]["frames"] > 10)
+    r = client.post("/v1/editor/run", json={"graph": g, "mode": "continuous", "stride_s": 0.2})
+    assert r.status_code == 200, r.text
+    assert wait(lambda: client.get("/v1/editor/run").json()["nodes"].get("w", {})
+                .get("status") == "ok")
+    assert client.get("/v1/camera-setup/open").json()[0]["users"] == ["editor"]
+    busy = client.post("/v1/camera-setup/close", json={"source": source})
+    assert busy.status_code == 409 and "editor" in busy.json()["detail"]
+    s = client.post("/v1/editor/stop").json()
+    assert s["sources"] == {"cam0": f"camera:{source}"}
+    status = client.get("/v1/camera-setup/open").json()
+    assert status[0]["users"] == [] and status[0]["connected"]  # still open after the run
+    assert client.post("/v1/camera-setup/close", json={"source": source}).json() == []
 
 
 def test_two_videos_on_one_camera_are_refused():

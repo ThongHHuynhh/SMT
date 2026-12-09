@@ -4,7 +4,8 @@ from fastapi.testclient import TestClient
 
 from app.core.settings import Role, Settings
 from app.main import create_app
-from app.runtime.cameras import Camera, CameraStore, Probed, live_sources
+from app.runtime.cameras import Camera, CameraStore, Probed, camera_for
+from app.runtime.live import CameraConfig, LiveConfig
 
 
 def frame(w: int, h: int) -> np.ndarray:
@@ -68,11 +69,11 @@ def test_a_cloud_server_has_no_camera_setup(tmp_path):
         assert client.get("/v1/camera-setup").status_code == 409
 
 
-def test_scan_probes_usb_until_two_misses_and_never_opens_a_camera_live_uses(tmp_path):
+def test_scan_probes_usb_until_two_misses_and_never_opens_an_open_camera(tmp_path):
     probe, calls = fake_probe({0: frame(1280, 720), 2: None})
     store = CameraStore(tmp_path, probe=probe)
     found = store.scan([("v1", "line.mp4"), ("v2", "b.mp4")], in_use={"1", "video:v2"})
-    assert calls == [0, 2, 3, 4]  # 1 is Live's; 3 and 4 are absent
+    assert calls == [0, 2, 3, 4]  # 1 is open; 3 and 4 are absent
     assert [(f.source, f.state, f.width) for f in found.found] == [
         ("0", "free", 1280), ("1", "in_use", None), ("2", "busy", None), ("video:v1", "free", None),
         ("video:v2", "in_use", None)]
@@ -95,13 +96,15 @@ def test_scan_marks_sources_already_set_up(tmp_path):
     assert store.scan([], in_use=set()).found[0].camera == "webcam"
 
 
-def test_live_sources_are_its_cameras_or_its_one_source_while_running():
-    def status(running: bool, **config):
-        return {"running": running, "config": config}
-    assert live_sources(status(True, source="0", cameras=[])) == {"0"}
-    two = [{"source": "2"}, {"source": "video:x"}]
-    assert live_sources(status(True, source="0", cameras=two)) == {"2", "video:x"}
-    assert live_sources(status(False, source="0")) == set()
+def test_a_workflow_camera_is_found_in_live_settings_then_cameras_then_live_source(tmp_path):
+    store = CameraStore(tmp_path, probe=lambda i: None)
+    store.put_camera(Camera(id="webcam", source="3", max_side=640))
+    one = LiveConfig(source="0", max_side=800)
+    assert camera_for("webcam", one, store) == ("3", 640)  # set up under that name
+    assert camera_for("cam0", one, store) == ("0", 800)  # Live's one source
+    listed = LiveConfig(source="0", cameras=[CameraConfig(id="webcam", source="2")])
+    assert camera_for("webcam", listed, store) == ("2", 960)  # Live's list comes first
+    assert camera_for("cam9", listed, store) is None  # a camera list has no catch-all
 
 
 def test_a_usb_camera_picture_comes_from_its_last_scan_only(tmp_path):
