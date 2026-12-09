@@ -121,23 +121,14 @@
   },
   {
    "id": "lid-observe",
-   "type": "inference.observe",
+   "type": "inference.vision_task",
    "params": {
-    "predicate": "lid_closed",
-    "question": "Is the lid of the item closed?",
-    "answer_type": "yes_no"
+    "task": "yes_no",
+    "name": "lid_closed",
+    "thing": "The lid of the item is closed."
    },
    "position": {
     "x": 1200,
-    "y": 200
-   }
-  },
-  {
-   "id": "lid-validate",
-   "type": "logic.validate_observations",
-   "params": {},
-   "position": {
-    "x": 1440,
     "y": 200
    }
   },
@@ -288,12 +279,6 @@
   },
   {
    "source": "lid-observe",
-   "source_port": "predictions",
-   "target": "lid-validate",
-   "target_port": "predictions"
-  },
-  {
-   "source": "lid-validate",
    "source_port": "observations",
    "target": "lid-confirm",
    "target_port": "observations"

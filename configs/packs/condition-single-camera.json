@@ -4,7 +4,7 @@
  "monitor": "action",
  "default_name": "lid",
  "description": "Ask the vision model every 2 s; act only on a confirmed change.",
- "details": "Every 2 s a picture of the region goes to the vision model with one focused question (Observe). Strict reading (Validate answers) keeps unclear answers out; Confirm state needs 2 of the last 3 answers from different frames, so one wrong answer changes nothing. State events gives one event per confirmed change (the first state after a start is 'established', not a change). Change the question, predicate and region; observations and transitions are stored for review.",
+ "details": "Every 2 s a picture of the region goes to the vision model (Vision task, Yes / No: true, false or unknown); an unclear answer is never a value; Confirm state needs 2 of the last 3 answers from different frames, so one wrong answer changes nothing. State events gives one event per confirmed change (the first state after a start is 'established', not a change). Change the statement, result name and region; observations and transitions are stored for review.",
  "nodes": [
   {
    "id": "window",
@@ -40,23 +40,14 @@
   },
   {
    "id": "observe",
-   "type": "inference.observe",
+   "type": "inference.vision_task",
    "params": {
-    "predicate": "lid_closed",
-    "question": "Is the lid of the item closed?",
-    "answer_type": "yes_no"
+    "task": "yes_no",
+    "name": "lid_closed",
+    "thing": "The lid of the item is closed."
    },
    "position": {
     "x": 480,
-    "y": 0
-   }
-  },
-  {
-   "id": "validate",
-   "type": "logic.validate_observations",
-   "params": {},
-   "position": {
-    "x": 720,
     "y": 0
    }
   },
@@ -109,12 +100,6 @@
   },
   {
    "source": "observe",
-   "source_port": "predictions",
-   "target": "validate",
-   "target_port": "predictions"
-  },
-  {
-   "source": "validate",
    "source_port": "observations",
    "target": "confirm",
    "target_port": "observations"
@@ -126,7 +111,7 @@
    "target_port": "states"
   },
   {
-   "source": "validate",
+   "source": "observe",
    "source_port": "observations",
    "target": "store",
    "target_port": "observations"

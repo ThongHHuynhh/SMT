@@ -36,21 +36,16 @@
     },
     {
       "id": "observe-cam0",
-      "type": "inference.observe_actions",
+      "type": "inference.vision_task",
       "params": {
-        "name": "release"
+        "task": "actions",
+        "name": "release",
+        "thing": "A worker puts an item into the finished-output area.",
+        "done_when": "The item rests in the area and the hand has let go.",
+        "not_this": "Touching or moving an item that stays in the area; taking one out."
       },
       "position": {
         "x": 480,
-        "y": 0
-      }
-    },
-    {
-      "id": "validate-cam0",
-      "type": "logic.validate_observations",
-      "params": {},
-      "position": {
-        "x": 720,
         "y": 0
       }
     },
@@ -88,21 +83,16 @@
     },
     {
       "id": "observe-cam1",
-      "type": "inference.observe_actions",
+      "type": "inference.vision_task",
       "params": {
-        "name": "release"
+        "task": "actions",
+        "name": "release",
+        "thing": "A worker puts an item into the finished-output area.",
+        "done_when": "The item rests in the area and the hand has let go.",
+        "not_this": "Touching or moving an item that stays in the area; taking one out."
       },
       "position": {
         "x": 480,
-        "y": 160
-      }
-    },
-    {
-      "id": "validate-cam1",
-      "type": "logic.validate_observations",
-      "params": {},
-      "position": {
-        "x": 720,
         "y": 160
       }
     },
@@ -228,12 +218,6 @@
       "target_port": "evidence"
     },
     {
-      "source": "observe-cam0",
-      "source_port": "predictions",
-      "target": "validate-cam0",
-      "target_port": "predictions"
-    },
-    {
       "source": "window-cam1",
       "source_port": "clip",
       "target": "windows-cam1",
@@ -246,19 +230,13 @@
       "target_port": "evidence"
     },
     {
-      "source": "observe-cam1",
-      "source_port": "predictions",
-      "target": "validate-cam1",
-      "target_port": "predictions"
-    },
-    {
-      "source": "validate-cam0",
+      "source": "observe-cam0",
       "source_port": "observations",
       "target": "merge",
       "target_port": "a"
     },
     {
-      "source": "validate-cam1",
+      "source": "observe-cam1",
       "source_port": "observations",
       "target": "merge",
       "target_port": "b"

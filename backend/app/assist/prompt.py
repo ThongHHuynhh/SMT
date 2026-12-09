@@ -62,7 +62,7 @@ def strip_schema(schema: Any, in_properties: bool = False) -> Any:
 def catalogue_lines(registry: Registry) -> list[str]:
     lines = []
     for spec in sorted(registry, key=lambda s: s.type):
-        if spec.deprecated:
+        if spec.deprecated or spec.hidden:
             continue
         entry: dict[str, Any] = {
             "type": spec.type,

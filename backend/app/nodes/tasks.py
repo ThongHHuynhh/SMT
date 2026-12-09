@@ -1,10 +1,10 @@
-"""Predefined perception blocks over one shared vision-model runner (plan Part 2, C3).
+"""Task blocks over one shared vision-model runner (plan Part 2, C3).
 
-``inference.check_condition``, ``inference.observe_state``, ``inference.observe_actions`` and
-``inference.measure_scene`` take the standard evidence and a task definition
-(``app.models.vlm_tasks``) and return predictions that **Validate answers** reads strictly.
-They share the Ask-about-picture model catalogue, the process-wide model cache (one load per
-model and device, whatever block uses it) and the engine's one async worker.
+``run_task`` builds the prompt from a task definition (``app.models.vlm_tasks``), asks the
+model per evidence item and returns predictions; **Vision task** (``app.nodes.vision``) uses
+it and reads the answers itself. ``inference.check_condition`` and
+``inference.observe_actions`` are the older blocks whose predictions **Validate answers**
+reads: hidden from the palette, kept so saved and deployed workflows run.
 """
 
 import inspect
@@ -23,8 +23,6 @@ from app.models.vlm_tasks import (
     ActionDef,
     ActionTask,
     ConditionTask,
-    MeasureTask,
-    StateDef,
     StateTask,
     TaskSpec,
     evidence_problem,
@@ -195,40 +193,9 @@ class CheckConditionParams(ModelParams):
       params=CheckConditionParams, inputs=EVIDENCE_IN, outputs=PREDICTIONS_OUT,
       asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0,
                                on_failure=failed_predictions(lambda p: p.task())),
-      warmup=warm_model)
+      warmup=warm_model, hidden=True)
 def check_condition(ctx: NodeContext, inputs: dict, params: CheckConditionParams) -> dict:
     """Is a condition true in the region? true, false or unknown (never a guess)."""
-    return {"predictions": run_task(ctx, inputs["evidence"], params, params.task())}
-
-
-# --- state ----------------------------------------------------------------------------------
-
-
-class ObserveStateParams(ModelParams):
-    name: str = Field(default="state", min_length=1, max_length=48, description="Predicate name.")
-    states: list[StateDef] = Field(default=StateTask().states, min_length=2,
-                                   max_length=12, json_schema_extra=TABLE,
-                                   description="Allowed states with what each means.")
-    examples: list[str] = Field(default_factory=list, max_length=6,
-                                json_schema_extra=TEXT_LIST, description="Short examples.")
-
-    def task(self) -> StateTask:
-        return StateTask(name=self.name, states=self.states, examples=self.examples)
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, value: str) -> str:
-        StateTask(name=value)
-        return value
-
-
-@node("inference.observe_state", stage=Stage.INFERENCE, title="Observe state",
-      params=ObserveStateParams, inputs=EVIDENCE_IN, outputs=PREDICTIONS_OUT,
-      asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0,
-                               on_failure=failed_predictions(lambda p: p.task())),
-      warmup=warm_model)
-def observe_state(ctx: NodeContext, inputs: dict, params: ObserveStateParams) -> dict:
-    """Which of the allowed states is it? One state name or unknown."""
     return {"predictions": run_task(ctx, inputs["evidence"], params, params.task())}
 
 
@@ -264,49 +231,9 @@ class ObserveActionsParams(ModelParams):
       params=ObserveActionsParams, inputs=EVIDENCE_IN, outputs=PREDICTIONS_OUT,
       asynchronous=AsyncPolicy(max_pending=4, timeout_s=90.0,
                                on_failure=failed_predictions(lambda p: p.task())),
-      warmup=warm_model)
+      warmup=warm_model, hidden=True)
 def observe_actions(ctx: NodeContext, inputs: dict, params: ObserveActionsParams) -> dict:
     """Which of the defined actions happen in the window: zero or more candidates, each with
     its phase (started, ongoing, completed) and the pictures that show it. Times and ids
     come from the frames, never from the model."""
     return {"predictions": run_task(ctx, inputs["evidence"], params, params.task())}
-
-
-# --- measure --------------------------------------------------------------------------------
-
-
-class MeasureSceneParams(ModelParams):
-    name: str = Field(default="quantity", min_length=1, max_length=48,
-                      description="Predicate name.")
-    quantity: str = Field(default="Number of items in the tray", min_length=1, max_length=200,
-                          description="What to measure.")
-    unit: str = Field(default="items", max_length=40, description="Unit.")
-    min_value: float | None = Field(default=0, allow_inf_nan=False,
-                                    description="Lowest possible value; below is invalid.")
-    max_value: float | None = Field(default=None, allow_inf_nan=False,
-                                    description="Highest possible value; above is invalid.")
-    examples: list[str] = Field(default_factory=list, max_length=6,
-                                json_schema_extra=TEXT_LIST, description="Short examples.")
-
-    def task(self) -> MeasureTask:
-        return MeasureTask(name=self.name, quantity=self.quantity, unit=self.unit,
-                           min_value=self.min_value, max_value=self.max_value,
-                           examples=self.examples)
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, value: str) -> str:
-        MeasureTask(name=value)
-        return value
-
-
-@node("inference.measure_scene", stage=Stage.INFERENCE, title="Measure scene",
-      params=MeasureSceneParams, inputs=EVIDENCE_IN, outputs=PREDICTIONS_OUT,
-      asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0,
-                               on_failure=failed_predictions(lambda p: p.task())),
-      warmup=warm_model)
-def measure_scene(ctx: NodeContext, inputs: dict, params: MeasureSceneParams) -> dict:
-    """A number about what is visible now (e.g. items in the tray), or unknown. Counting
-    actions over time is Observe actions + occurrences, never this."""
-    return {"predictions": run_task(ctx, inputs["evidence"], params, params.task())}
-

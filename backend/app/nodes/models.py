@@ -1,7 +1,8 @@
 """Video embedding. ``inference.video_embed`` is the function block: every video encoder
 outputs ``embedding``, so swapping the model is changing its Model setting. The
-per-model nodes ``model.vjepa2`` and ``model.color_motion_baseline`` are deprecated and
-kept so old graphs and the prototypes taught with them still run.
+per-model node ``model.vjepa2`` is deprecated and kept so old graphs and the prototypes
+taught with it still run (``model.color_motion_baseline`` was used by none and is gone:
+Video embedding, Model colour + motion, gives the same vectors).
 
 Models load on first use and stay cached per process (shared by every node and
 run with the same settings). The first tick after a load is slow.
@@ -52,22 +53,6 @@ def vjepa2(ctx: NodeContext, inputs: dict, params: VJepa2Params) -> dict:
     encoder = cached(key, lambda: VJepa2Encoder(params.checkpoint, device=params.device,
                                                 precision=params.precision,
                                                 frames=params.frames))
-    return _embed(encoder, inputs["clip"])
-
-
-class BaselineParams(BaseModel):
-    size: int = Field(default=96, ge=32, le=256, multiple_of=4,
-                      description="Frames are resized to size x size (multiple of 4).")
-
-
-@node("model.color_motion_baseline", stage=Stage.INFERENCE, title="Colour + motion baseline",
-      params=BaselineParams, inputs=CLIP_IN, outputs=EMBEDDING_OUT, deprecated=True,
-      description="Replaced by Video embedding (inference.video_embed), Model: colour + motion.")
-def color_motion_baseline(ctx: NodeContext, inputs: dict, params: BaselineParams) -> dict:
-    """Classical colour and motion statistics. No AI; use it to measure what a model adds."""
-    from app.models.video_encoder.baseline import ColorMotionEncoder
-
-    encoder = cached(("baseline", params.size), lambda: ColorMotionEncoder(params.size))
     return _embed(encoder, inputs["clip"])
 
 

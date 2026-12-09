@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app.assist.config import AssistStore, ConfigError, ConfigPatch, ProviderPatch
 from app.assist.draft import Drafter, DraftParseError, check_reply, extract_json
-from app.assist.prompt import strip_schema, system_prompt_with_examples
+from app.assist.prompt import catalogue_lines, strip_schema, system_prompt_with_examples
 from app.assist.providers import (
     AnthropicProvider,
     ClaudeCliProvider,
@@ -97,9 +97,12 @@ def test_defaults_local_first_and_claude_model(tmp_path):
 
 def test_prompt_lists_every_current_node_and_keeps_fields_named_title():
     prompt = system_prompt_with_examples(default_registry, REPO_ROOT / "configs")
+    catalogue = "\n".join(catalogue_lines(default_registry))
+    assert catalogue in prompt
     for spec in default_registry:
-        listed = f'"type":"{spec.type}"' in prompt
-        assert listed != spec.deprecated, spec.type  # deprecated nodes are never offered
+        listed = f'"type":"{spec.type}"' in catalogue
+        # deprecated and hidden nodes are never offered (examples may still show hidden ones)
+        assert listed != (spec.deprecated or spec.hidden), spec.type
     assert '"rtmw-balanced"' in prompt  # model choices reach the drafter
     assert '"writes_outside_the_run":true' in prompt
     schema = {"title": "X", "properties": {"title": {"title": "Title", "type": "string"}}}

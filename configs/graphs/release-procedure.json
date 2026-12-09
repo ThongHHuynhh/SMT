@@ -32,22 +32,14 @@
     },
     {
       "id": "check",
-      "type": "inference.check_condition",
+      "type": "inference.vision_task",
       "params": {
+        "task": "yes_no",
         "name": "lid_closed",
-        "condition": "The lid of the box is closed."
+        "thing": "The lid of the box is closed."
       },
       "position": {
         "x": 480,
-        "y": -120
-      }
-    },
-    {
-      "id": "check-read",
-      "type": "logic.validate_observations",
-      "params": {},
-      "position": {
-        "x": 720,
         "y": -120
       }
     },
@@ -84,21 +76,16 @@
     },
     {
       "id": "actions",
-      "type": "inference.observe_actions",
+      "type": "inference.vision_task",
       "params": {
-        "name": "release"
+        "task": "actions",
+        "name": "release",
+        "thing": "A worker puts an item into the finished-output area.",
+        "done_when": "The item rests in the area and the hand has let go.",
+        "not_this": "Touching or moving an item that stays in the area; taking one out."
       },
       "position": {
         "x": 480,
-        "y": 120
-      }
-    },
-    {
-      "id": "actions-read",
-      "type": "logic.validate_observations",
-      "params": {},
-      "position": {
-        "x": 720,
         "y": 120
       }
     },
@@ -205,12 +192,6 @@
     },
     {
       "source": "check",
-      "source_port": "predictions",
-      "target": "check-read",
-      "target_port": "predictions"
-    },
-    {
-      "source": "check-read",
       "source_port": "observations",
       "target": "lid",
       "target_port": "observations"
@@ -229,12 +210,6 @@
     },
     {
       "source": "actions",
-      "source_port": "predictions",
-      "target": "actions-read",
-      "target_port": "predictions"
-    },
-    {
-      "source": "actions-read",
       "source_port": "observations",
       "target": "track",
       "target_port": "observations"

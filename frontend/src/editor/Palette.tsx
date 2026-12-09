@@ -19,8 +19,8 @@ export function ModelBadge() {
 
 /** Palette categories, in the order a workflow is usually built; first match wins. */
 export const CATEGORIES: { name: string; types: string[] }[] = [
-  { name: "Camera & pictures", types: ["input.window", "input.media", "input.observations", "preprocess.roi_crop", "select.continuous_window", "select.evidence_window", "select.event_crops", "inference.motion"] },
-  { name: "Vision", types: ["inference.vision_task", "inference.raw_prompt", "logic.map_observation", "inference.check_condition", "inference.observe_state", "inference.observe_actions", "inference.measure_scene", "inference.observe", "inference.ask_image", "logic.validate_observations", "logic.answers_to_observations", "logic.answer_events"] },
+  { name: "Camera & pictures", types: ["input.window", "input.media", "input.observations", "preprocess.roi_crop", "select.continuous_window", "select.evidence_window", "inference.motion"] },
+  { name: "Vision", types: ["inference.vision_task", "inference.raw_prompt", "logic.map_observation"] },
   { name: "Objects & people", types: ["inference.detect", "select.detection_points", "inference.image_embed", "logic.match_examples", "inference.pose", "select.pose_points", "logic.zones", "logic.contact"] },
   { name: "States & actions", types: ["logic.stabilize_state", "logic.state_events", "logic.track_occurrences", "logic.finalize_occurrences"] },
   { name: "Several cameras", types: ["logic.associate_entity", "logic.merge_observations", "logic.fuse_evidence"] },
@@ -70,7 +70,7 @@ function readClosed(): Set<string> {
 export function Palette({ catalog, onAdd }: { catalog: Catalog; onAdd: (type: string) => void }) {
   const [query, setQuery] = useState("");
   const [closed, setClosed] = useState<Set<string>>(readClosed);
-  const groups = useMemo(() => groupNodes(catalog.nodes.filter((n) => !n.deprecated)), [catalog]);
+  const groups = useMemo(() => groupNodes(catalog.nodes.filter((n) => !n.deprecated && !n.hidden)), [catalog]);
   const searching = query.trim() !== "";
   const toggle = (name: string) => setClosed((cur) => {
     const next = new Set(cur);

@@ -4,7 +4,7 @@
  "monitor": "action",
  "default_name": "sealed",
  "description": "Check a condition every few seconds; act on confirmed changes only.",
- "details": "Every 2 s two pictures of the region go to the vision model (Check condition: true, false or unknown). Confirm state needs 2 of the last 3 answers from different frames; State events gives one event per confirmed change. Change the condition text and region.",
+ "details": "Every 2 s two pictures of the region go to the vision model (Vision task, Yes / No: true, false or unknown). Confirm state needs 2 of the last 3 answers from different frames; State events gives one event per confirmed change. Change the condition text and region.",
  "nodes": [
   {
    "id": "window",
@@ -43,22 +43,14 @@
   },
   {
    "id": "check",
-   "type": "inference.check_condition",
+   "type": "inference.vision_task",
    "params": {
+    "task": "yes_no",
     "name": "{name}",
-    "condition": "The package is sealed."
+    "thing": "The package is sealed."
    },
    "position": {
     "x": 480,
-    "y": 0
-   }
-  },
-  {
-   "id": "validate",
-   "type": "logic.validate_observations",
-   "params": {},
-   "position": {
-    "x": 720,
     "y": 0
    }
   },
@@ -111,12 +103,6 @@
   },
   {
    "source": "check",
-   "source_port": "predictions",
-   "target": "validate",
-   "target_port": "predictions"
-  },
-  {
-   "source": "validate",
    "source_port": "observations",
    "target": "confirm",
    "target_port": "observations"
@@ -128,7 +114,7 @@
    "target_port": "states"
   },
   {
-   "source": "validate",
+   "source": "check",
    "source_port": "observations",
    "target": "store",
    "target_port": "observations"

@@ -354,17 +354,6 @@ def test_validated_observation_keeps_evidence_times_and_provenance(vision):
     assert o.provenance.answer_schema == "yes_no@1"
 
 
-def test_answers_adapter_feeds_old_ask_image_answers_into_states():
-    trigger = event(1.0)
-    answers = [Answer(trigger, 1.5, "q", "Yes it is", "m", 0.4),
-               Answer(trigger, 2.5, "q", "", "m", None, "timeout")]
-    out, _ = run("logic.answers_to_observations", {"answers": answers},
-                 {"monitor_id": "lid", "predicate": "lid_closed", "entity": "track"})
-    a, b = out["observations"].items
-    assert a.value is True and a.entity_id == "item:object:mug#7" and a.t_start == 1.5
-    assert b.validity is Validity.FAILED and b.reason == "timeout"
-
-
 # --- whole pipeline ----------------------------------------------------------------------
 
 

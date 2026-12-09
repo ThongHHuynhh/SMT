@@ -35,23 +35,14 @@
     },
     {
       "id": "observe-cam0",
-      "type": "inference.observe",
+      "type": "inference.vision_task",
       "params": {
-        "predicate": "lid_closed",
-        "question": "Is the lid of the item closed?",
-        "answer_type": "yes_no"
+        "task": "yes_no",
+        "name": "lid_closed",
+        "thing": "The lid of the item is closed."
       },
       "position": {
         "x": 480,
-        "y": 0
-      }
-    },
-    {
-      "id": "validate-cam0",
-      "type": "logic.validate_observations",
-      "params": {},
-      "position": {
-        "x": 720,
         "y": 0
       }
     },
@@ -88,23 +79,14 @@
     },
     {
       "id": "observe-cam1",
-      "type": "inference.observe",
+      "type": "inference.vision_task",
       "params": {
-        "predicate": "lid_closed",
-        "question": "Is the lid of the item closed?",
-        "answer_type": "yes_no"
+        "task": "yes_no",
+        "name": "lid_closed",
+        "thing": "The lid of the item is closed."
       },
       "position": {
         "x": 480,
-        "y": 160
-      }
-    },
-    {
-      "id": "validate-cam1",
-      "type": "logic.validate_observations",
-      "params": {},
-      "position": {
-        "x": 720,
         "y": 160
       }
     },
@@ -254,12 +236,6 @@
       "target_port": "evidence"
     },
     {
-      "source": "observe-cam0",
-      "source_port": "predictions",
-      "target": "validate-cam0",
-      "target_port": "predictions"
-    },
-    {
       "source": "window-cam1",
       "source_port": "clip",
       "target": "evidence-cam1",
@@ -272,19 +248,13 @@
       "target_port": "evidence"
     },
     {
-      "source": "observe-cam1",
-      "source_port": "predictions",
-      "target": "validate-cam1",
-      "target_port": "predictions"
-    },
-    {
-      "source": "validate-cam0",
+      "source": "observe-cam0",
       "source_port": "observations",
       "target": "merge",
       "target_port": "a"
     },
     {
-      "source": "validate-cam1",
+      "source": "observe-cam1",
       "source_port": "observations",
       "target": "merge",
       "target_port": "b"

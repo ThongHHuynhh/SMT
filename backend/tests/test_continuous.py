@@ -6,6 +6,7 @@ accuracy."""
 import dataclasses
 import json
 import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -238,20 +239,11 @@ def validated(block: str, params: dict, batch: EvidenceBatch) -> list[Observatio
     return list(out["observations"].items)
 
 
-def test_check_condition_state_and_measure(vision):
+def test_check_condition_still_reads_through_validate_answers(vision):
     vision.text = "Yes."
     [o] = validated("inference.check_condition", {"name": "lid_closed"}, windows())
     assert o.value is True and o.provenance.task_version.startswith("condition:lid_closed@")
     assert o.prompt and o.raw == "Yes."
-    vision.text = "closed"
-    [s] = validated("inference.observe_state", {"name": "lid"}, windows())
-    assert s.value == "closed" and s.value_type is ValueType.CHOICE
-    vision.text = "99"
-    [m] = validated("inference.measure_scene", {"max_value": 20}, windows())
-    assert m.validity is Validity.INVALID and "outside" in m.reason
-    vision.text = "unknown"
-    [u] = validated("inference.measure_scene", {}, windows())
-    assert u.validity is Validity.UNOBSERVABLE and u.value is None  # unknown is not zero
 
 
 def test_observe_actions_maps_pictures_to_frames_and_times(vision):
@@ -437,8 +429,7 @@ def test_every_block_shares_one_loaded_model(monkeypatch):
     monkeypatch.setattr(ask_nodes, "TransformersQwen", Model)
     monkeypatch.setattr(model_cache, "_cache", {})
     batch = windows()
-    for block in ("inference.check_condition", "inference.observe_state",
-                  "inference.measure_scene", "inference.observe_actions",
+    for block in ("inference.check_condition", "inference.observe_actions",
                   "inference.vision_task",
                   "inference.observe", "inference.raw_prompt"):
         run(block, {"evidence": batch}, {})
@@ -809,3 +800,53 @@ def test_a_wire_whose_answers_the_next_node_cannot_use_is_refused(task, target, 
 ])
 def test_wires_whose_answers_fit_compile(task, target):
     compile_graph(parse_graph(contract_graph(task, target)), default_registry)
+
+
+# --- palette cleanup ------------------------------------------------------------------------
+
+HIDDEN = ("inference.ask_image", "logic.answer_events", "select.event_crops", "inference.observe",
+          "logic.validate_observations", "inference.check_condition",
+          "inference.observe_actions")
+GONE = ("inference.measure_scene", "inference.observe_state", "logic.answers_to_observations",
+        "model.color_motion_baseline")
+
+
+def test_older_vision_nodes_are_hidden_but_run_and_unused_ones_are_gone():
+    catalog = {n["type"]: n for n in default_registry.catalog()["nodes"]}
+    for node_type in HIDDEN:
+        assert catalog[node_type]["hidden"] and not catalog[node_type]["deprecated"]
+    assert not [t for t in GONE if t in catalog]
+    assert not catalog["inference.vision_task"]["hidden"]
+    # a saved workflow with them compiles with no warning
+    graph = {"nodes": [{"id": "win", "type": "input.window"},
+                       {"id": "cw", "type": "select.continuous_window"},
+                       {"id": "obs", "type": "inference.observe"},
+                       {"id": "val", "type": "logic.validate_observations"}],
+             "edges": [{"source": "win", "source_port": "clip", "target": "cw",
+                        "target_port": "clip"},
+                       {"source": "cw", "source_port": "evidence", "target": "obs",
+                        "target_port": "evidence"},
+                       {"source": "obs", "source_port": "predictions", "target": "val",
+                        "target_port": "predictions"}]}
+    assert not compile_graph(parse_graph(graph), default_registry).warnings
+
+
+def test_bundled_graphs_and_packs_use_vision_task():
+    root = Path(__file__).resolve().parents[2] / "configs"
+    for path in sorted([*root.glob("graphs/*.json"), *root.glob("packs/*.json")]):
+        types = {n["type"] for n in json.loads(path.read_text("utf-8"))["nodes"]}
+        old = types & {"inference.observe", "logic.validate_observations",
+                       "inference.check_condition", "inference.observe_actions"}
+        assert not old, (path.name, old)
+
+
+def test_the_action_counter_pack_keeps_its_release_action(vision):
+    # a pack named line-a still counts "release" (metrics and rules filter on it)
+    pack = json.loads((Path(__file__).resolve().parents[2] / "configs" / "packs"
+                       / "continuous-action-counter.json").read_text("utf-8"))
+    [node] = [n for n in pack["nodes"] if n["type"] == "inference.vision_task"]
+    params = json.loads(json.dumps(node["params"]).replace("{name}", "line-a"))
+    vision.text = json.dumps({"actions": [
+        {"action": "release", "phase": "completed", "pictures": [3]}]})
+    [o] = task_run(params)
+    assert (o.predicate, o.value, o.validity) == ("line-a", "release", Validity.VALID)

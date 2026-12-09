@@ -4,7 +4,7 @@
  "monitor": "action",
  "default_name": "exit",
  "description": "Each item leaving the station gets pass, fail, unknown or missed.",
- "details": "An object found by name (YOLOE, needs the yoloe extra) and followed (ByteTrack) that leaves the zone opens an inspection. Two pictures of that object go to the vision model; the inspection passes or fails on its answer, is unknown when the answers were unclear, and missed when none came within 30 s, so every item has an outcome. A late answer never changes it. Inspections are stored (Results \u2192 Inspections) and can be corrected with a reason.",
+ "details": "An object found by name (YOLOE, needs the yoloe extra) and followed (ByteTrack) that leaves the zone opens an inspection. Two pictures of that object go to the vision model; the inspection passes or fails on its answer, is unknown when the answers were unclear, and missed when none came within 30 s, so every item has an outcome. A late answer never changes it. Inspections are stored (Results → Inspections) and can be corrected with a reason.",
  "nodes": [
   {
    "id": "window",
@@ -119,23 +119,14 @@
   },
   {
    "id": "observe",
-   "type": "inference.observe",
+   "type": "inference.vision_task",
    "params": {
-    "predicate": "lid_closed",
-    "question": "Is the lid of the mug closed?",
-    "answer_type": "yes_no"
+    "task": "yes_no",
+    "name": "lid_closed",
+    "thing": "The lid of the mug is closed."
    },
    "position": {
     "x": 1200,
-    "y": 0
-   }
-  },
-  {
-   "id": "validate",
-   "type": "logic.validate_observations",
-   "params": {},
-   "position": {
-    "x": 1440,
     "y": 0
    }
   },
@@ -218,25 +209,19 @@
    "target_port": "evidence"
   },
   {
-   "source": "observe",
-   "source_port": "predictions",
-   "target": "validate",
-   "target_port": "predictions"
-  },
-  {
    "source": "zones",
    "source_port": "events",
    "target": "inspect",
    "target_port": "events"
   },
   {
-   "source": "validate",
+   "source": "observe",
    "source_port": "observations",
    "target": "inspect",
    "target_port": "observations"
   },
   {
-   "source": "validate",
+   "source": "observe",
    "source_port": "observations",
    "target": "store",
    "target_port": "observations"

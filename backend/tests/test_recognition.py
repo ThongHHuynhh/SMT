@@ -63,7 +63,7 @@ GRAPH = {
     "name": "steps",
     "nodes": [
         {"id": "win", "type": "input.window", "params": {"seconds": 1.0, "sample_fps": 10}},
-        {"id": "model", "type": "model.color_motion_baseline"},
+        {"id": "model", "type": "inference.video_embed", "params": {"model": "color-motion"}},
         {"id": "match", "type": "inference.match_action",
          "params": {"prototypes": "toy", "unknown_threshold": 0.3}},
         {"id": "acts", "type": "logic.action_events"},
@@ -232,10 +232,10 @@ def test_action_events_smooth_and_report_transitions():
 
 
 def test_baseline_size_must_fit_the_motion_grid():
-    spec = default_registry.get("model.color_motion_baseline")
+    spec = default_registry.get("inference.video_embed")
     assert spec is not None
     with pytest.raises(ValueError):
-        spec.params.model_validate({"size": 33})
+        spec.params.model_validate({"model": "color-motion", "size": 33})
 
 
 def test_upstream_graph_keeps_only_what_the_model_needs():

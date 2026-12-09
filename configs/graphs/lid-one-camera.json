@@ -8,12 +8,10 @@
      "params": {"monitor_id": "lid", "trigger": "interval", "every_s": 2.0, "entity": "fixed",
                 "entity_id": "item", "x": 0.25, "y": 0.2, "width": 0.5, "height": 0.6},
      "position": {"x": 240, "y": 0}},
-    {"id": "observe", "type": "inference.observe",
-     "params": {"predicate": "lid_closed", "question": "Is the lid of the item closed?",
-                "answer_type": "yes_no"},
+    {"id": "observe", "type": "inference.vision_task",
+     "params": {"task": "yes_no", "name": "lid_closed",
+                "thing": "The lid of the item is closed."},
      "position": {"x": 480, "y": 0}},
-    {"id": "validate", "type": "logic.validate_observations", "params": {},
-     "position": {"x": 720, "y": 0}},
     {"id": "confirm", "type": "logic.stabilize_state",
      "params": {"n": 2, "m": 3, "change_n": 2, "change_m": 3, "max_gap_s": 10, "expire_s": 30},
      "position": {"x": 960, "y": 0}},
@@ -34,8 +32,7 @@
   "edges": [
     {"source": "window", "source_port": "clip", "target": "evidence", "target_port": "clip"},
     {"source": "evidence", "source_port": "evidence", "target": "observe", "target_port": "evidence"},
-    {"source": "observe", "source_port": "predictions", "target": "validate", "target_port": "predictions"},
-    {"source": "validate", "source_port": "observations", "target": "confirm", "target_port": "observations"},
+    {"source": "observe", "source_port": "observations", "target": "confirm", "target_port": "observations"},
     {"source": "confirm", "source_port": "states", "target": "lid-events", "target_port": "states"}
   ],
   "ui": {}

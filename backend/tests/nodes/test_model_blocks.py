@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[3]
 BLOCKS = {"inference.pose": "pose", "inference.video_embed": "video_embed",
           "inference.detect": "detect", "inference.ask_image": "ask_image",
           "inference.image_embed": "image_embed"}
-DEPRECATED = ["model.rtmw", "model.mediapipe_pose", "model.vjepa2", "model.color_motion_baseline"]
+DEPRECATED = ["model.rtmw", "model.mediapipe_pose", "model.vjepa2"]
 
 
 def graph_with(node_type: str, params: dict) -> dict:
@@ -145,17 +145,6 @@ def test_pose_block_output_matches_the_old_node(fake_module):
     for fa, fb in zip(a.frames, b.frames, strict=True):
         for pa, pb in zip(fa.people, fb.people, strict=True):
             np.testing.assert_array_equal(pa.left_hand, pb.left_hand)
-
-
-@pytest.mark.parametrize("size", [96, 128])
-def test_video_block_baseline_matches_the_old_node(size):
-    rng = np.random.default_rng(0)
-    clip = Clip("cam0", rng.integers(0, 255, (8, 64, 64, 3), dtype=np.uint8),
-                np.arange(8) / 8.0)
-    new, _ = run("inference.video_embed", {"clip": clip}, {"model": "color-motion", "size": size})
-    old, _ = run("model.color_motion_baseline", {"clip": clip}, {"size": size})
-    assert new["embedding"].encoder_id == old["embedding"].encoder_id
-    np.testing.assert_array_equal(new["embedding"].vector, old["embedding"].vector)
 
 
 @pytest.mark.parametrize("checkpoint", ["vitl", "vith", "vitg"])

@@ -112,8 +112,13 @@ Each function is one node (a function block) with a Model setting: Hands + body
 gives the same output, so changing the model keeps the wires and the other settings.
 `uv run vi models` (or `GET /v1/models`) lists every model with its licence, source, the install
 extra it needs and whether it is installed. The old per-model nodes (`model.rtmw`,
-`model.mediapipe_pose`, `model.vjepa2`, `model.color_motion_baseline`) are deprecated: hidden in
-the palette, still run in saved and deployed graphs.
+`model.mediapipe_pose`, `model.vjepa2`) are deprecated: hidden in the palette, still run in
+saved and deployed graphs.
+
+Vision-model questions use **Vision task** (Yes / No, State, Count or Actions, fixed answer
+format, read strictly) or **Vision prompt** (your own prompt). The older vision nodes (Ask
+about picture, Check answers, Picture at event, Observe, Validate answers, Check condition,
+Observe actions) are hidden in the palette and still run in saved and deployed graphs.
 
 ## Live monitoring
 

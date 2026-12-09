@@ -135,6 +135,9 @@ class NodeSpec:
     side_effect: SideEffect = SideEffect.NONE
     state_factory: StateFactory | None = None
     deprecated: bool = False
+    # Left out of the palette and the assistant's catalogue (a newer node does the job), but
+    # a normal node otherwise: no warning, no "old" badge, saved workflows run unchanged.
+    hidden: bool = False
     # Run every tick even when an input got no value (its source skipped), so nodes that
     # keep time (moving windows, timeouts, idle) still see the clock advance.
     every_tick: bool = False
@@ -167,6 +170,7 @@ class NodeSpec:
             "side_effect": self.side_effect.value,
             "stateful": self.state_factory is not None,
             "deprecated": self.deprecated,
+            "hidden": self.hidden,
             "every_tick": self.every_tick,
             "async": self.asynchronous.to_dict() if self.asynchronous else None,
             "all_events": self.all_events,
@@ -213,6 +217,7 @@ class Registry:
              inputs: tuple[Port, ...] = (), outputs: tuple[Port, ...] = (),
              params: type[BaseModel] = NoParams, side_effect: SideEffect = SideEffect.NONE,
              state: StateFactory | None = None, deprecated: bool = False,
+             hidden: bool = False,
              description: str = "", every_tick: bool = False,
              asynchronous: AsyncPolicy | None = None,
              all_events: bool = False,
@@ -234,7 +239,7 @@ class Registry:
             self.register(NodeSpec(
                 type=node_type, stage=stage, title=title, description=description or doc,
                 inputs=inputs, outputs=outputs, params=params, handler=handler,
-                side_effect=side_effect, state_factory=state, deprecated=deprecated,
+                side_effect=side_effect, state_factory=state, deprecated=deprecated, hidden=hidden,
                 every_tick=every_tick, asynchronous=asynchronous, all_events=all_events,
                 view=view, warmup=warmup,
             ))

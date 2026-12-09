@@ -195,7 +195,7 @@ def _picture(node_id: str, clip: Clip, index: int, event: Event, state: EventCro
     return cut(clip, index, region, params.max_side)
 
 
-@node("select.event_crops", stage=Stage.PREPROCESS, title="Picture at event",
+@node("select.event_crops", stage=Stage.PREPROCESS, title="Picture at event", hidden=True,
       params=EventCropsParams, state=lambda params: EventCropsState(),
       inputs=(Port("events", PortType.EVENTS, required=False,
                    description="Events that may take a picture."),
@@ -340,7 +340,7 @@ def _failed(ctx: NodeContext, inputs: dict, params: AskImageParams, reason: str)
                                reason) for c in (crops.items if crops else ())]}
 
 
-@node("inference.ask_image", stage=Stage.INFERENCE, title="Ask about picture",
+@node("inference.ask_image", stage=Stage.INFERENCE, title="Ask about picture", hidden=True,
       params=AskImageParams, inputs=(Port("crops", PortType.CROPS),),
       outputs=(Port("answers", PortType.ANSWERS,
                     description="The model's answer per picture, or why there is none."),),
@@ -526,7 +526,7 @@ def answer_reason(read_as: str | float | None, verification: VerificationStatus,
     return "free text, not checked"
 
 
-@node("logic.answer_events", stage=Stage.LOGIC, title="Check answers",
+@node("logic.answer_events", stage=Stage.LOGIC, title="Check answers", hidden=True,
       params=AnswerEventsParams, inputs=(Port("answers", PortType.ANSWERS),),
       outputs=(Port("events", PortType.EVENTS,
                     description="state_checked per answer; state_check_failed when none."),))

@@ -5,9 +5,9 @@ N seconds) and records exactly which frames and regions, of which camera and sou
 session, for which monitor and entity. ``inference.observe`` asks the chosen vision model
 one focused question per evidence item, in the background. ``logic.validate_observations``
 reads each answer strictly: a typed value, or invalid / unobservable / failed with the
-reason. ``logic.answers_to_observations`` turns the older Ask about picture answers into
-observations, so existing graphs can feed the new state nodes. ``input.observations``
-replays recorded observations (``vi replay-observations``).
+reason. Both are hidden from the palette (Vision task does both in one node) and kept so
+saved and deployed workflows run. ``input.observations`` replays recorded observations
+(``vi replay-observations``).
 
 The application supplies every id, time and version; the model is never asked for
 timestamps, ids or confidence.
@@ -57,7 +57,7 @@ from app.platform.observations import (
     short_hash,
 )
 from app.platform.registry import AsyncPolicy, Port, Stage, node
-from app.platform.types import FULL_FRAME, Answer, Clip, Event, Points, PortType, Region
+from app.platform.types import Clip, Event, Points, PortType, Region
 
 log = logging.getLogger(__name__)
 
@@ -352,7 +352,7 @@ def _observe_failed(ctx: NodeContext, inputs: dict, params: ObserveParams, reaso
         for item in (batch.items if batch else ())))}
 
 
-@node("inference.observe", stage=Stage.INFERENCE, title="Observe",
+@node("inference.observe", stage=Stage.INFERENCE, title="Observe", hidden=True,
       params=ObserveParams, inputs=(Port("evidence", PortType.EVIDENCE),),
       outputs=(Port("predictions", PortType.PREDICTIONS, description=(
           "The model's raw answer per piece of evidence, or why there is none.")),),
@@ -478,7 +478,7 @@ def _observation(p: Prediction, params: ValidateParams, ctx: NodeContext) -> Obs
         prompt=p.prompt_text[:MAX_PROMPT], raw=p.raw_text[:MAX_TEXT], call_id=p.call_id)
 
 
-@node("logic.validate_observations", stage=Stage.LOGIC, title="Validate answers",
+@node("logic.validate_observations", stage=Stage.LOGIC, title="Validate answers", hidden=True,
       params=ValidateParams, inputs=(Port("predictions", PortType.PREDICTIONS),),
       outputs=(Port("observations", PortType.OBSERVATIONS, description=(
           "One observation per answer: a typed value, or invalid / unobservable / failed "
@@ -498,73 +498,6 @@ def validate_observations(ctx: NodeContext, inputs: dict, params: ValidateParams
             out.extend(task_observations(p, params, ctx))
         else:
             out.append(_observation(p, params, ctx))
-    return {"observations": ObservationBatch(tuple(out))}
-
-
-# --- adapter from Ask about picture ----------------------------------------------------------
-
-
-class AnswersToObservationsParams(BaseModel):
-    monitor_id: SafeName = Field(default="monitor", description="Monitor name.")
-    predicate: SafeName = Field(default="state", description="What was asked, e.g. lid_closed.")
-    answer_type: AnswerType = Field(default="yes_no", description="How to read the answers.")
-    choices: list[str] = Field(default_factory=list, max_length=12,
-                               json_schema_extra={"x-widget": "list"},
-                               description="choice: the allowed answers.")
-    entity: Literal["fixed", "track", "zone"] = Field(
-        default="fixed", description="Which item: fixed name, the trigger's track or zone.")
-    entity_id: SafeName = Field(default="item", description="fixed: name; else a prefix.")
-    strict: bool = Field(default=False, description=(
-        "Off (default): read like Check answers (first word, first number). On: exact."))
-
-    @model_validator(mode="after")
-    def _choices_for_choice(self) -> "AnswersToObservationsParams":
-        if self.answer_type == "choice" and len(self.choices) < 2:
-            raise ValueError("answer type choice needs at least two choices")
-        return self
-
-
-@node("logic.answers_to_observations", stage=Stage.LOGIC, title="Answers to observations",
-      params=AnswersToObservationsParams, inputs=(Port("answers", PortType.ANSWERS),),
-      outputs=(Port("observations", PortType.OBSERVATIONS),))
-def answers_to_observations(ctx: NodeContext, inputs: dict,
-                            params: AnswersToObservationsParams) -> dict:
-    """Turns Ask about picture answers into observations, for graphs built before Observe.
-
-    The picture's region was not recorded by Ask about picture, so frames show the whole
-    camera frame and the interval is the picture's time. The Check answers node beside it
-    keeps working unchanged.
-    """
-    value_type = VALUE_TYPES[params.answer_type]
-    out = []
-    answers: list[Answer] = inputs.get("answers") or []
-    for a in answers:
-        t = a.trigger
-        frame = FrameRef(t.camera_id, "", a.frame_ts, FULL_FRAME)
-        if a.error is not None:
-            validity, value, reason = Validity.FAILED, None, a.error
-        else:
-            reading = read(a.text, value_type, choices=tuple(params.choices),
-                           strict=params.strict)
-            validity, value, reason = reading.validity, reading.value, reading.reason
-        record_verdict(ctx, a.call_id, verdict=validity.value, value=value, reason=reason)
-        evidence = EvidenceParams(entity=params.entity, entity_id=params.entity_id,
-                                  trigger="event")
-        out.append(Observation(
-            observation_id=new_id(), request_id=t.event_id, monitor_id=params.monitor_id,
-            station_id=ctx.services.station_id, entity_id=_entity(evidence, t),
-            camera_id=t.camera_id, source_session="", predicate=params.predicate,
-            value=value, value_type=value_type, validity=validity, t_start=a.frame_ts,
-            t_end=a.frame_ts, completed_ts=a.frame_ts + (a.latency_s or 0.0),
-            reason=reason[:MAX_TEXT], cycle_id=t.cycle_id, trigger_event_id=t.event_id,
-            evidence_ids=(evidence_id([frame]),), frames=(frame,),
-            provenance=Provenance(node_id=ctx.node_id, graph_hash=ctx.services.graph_hash,
-                                  deployment_revision=ctx.services.deployment_revision,
-                                  model_id=a.model_id[:128],
-                                  prompt_version=short_hash([a.question]),
-                                  answer_schema=f"{params.answer_type}@1",
-                                  policy_version=policy_version(params)),
-            call_id=a.call_id))
     return {"observations": ObservationBatch(tuple(out))}
 
 

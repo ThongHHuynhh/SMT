@@ -59,6 +59,7 @@ export type NodeType = {
   side_effect: "none" | "external";
   stateful: boolean;
   deprecated: boolean;
+  hidden?: boolean; // left out of the palette (a newer node does the job); runs as usual
 };
 export type Catalog = { stages: string[]; port_types: Record<string, string>; nodes: NodeType[] };
 

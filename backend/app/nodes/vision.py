@@ -18,7 +18,7 @@ questions with any answer are Vision prompt (``inference.raw_prompt``).
 from dataclasses import replace
 from typing import Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.logic.validate import DEFAULT_UNOBSERVABLE
 from app.models.vlm_tasks import (
@@ -53,7 +53,7 @@ KIND_LABELS: dict[str, Any] = {"yes_no": "Yes / No", "state": "State", "count": 
 OPTION_LABELS: dict[str, Any] = {"x-option-labels": KIND_LABELS}  # JsonDict for pydantic
 
 
-class VisionTaskParams(ModelParams):
+class _TaskFields(BaseModel):
     task: Kind = Field(default="yes_no", title="Type",
                        json_schema_extra=OPTION_LABELS, description=(
                            "The answer contract. Yes / No: true or false. State: one of the "
@@ -75,7 +75,11 @@ class VisionTaskParams(ModelParams):
         "Actions only (optional): similar things that must not count."))
     name: str = Field(default="check", min_length=1, max_length=40, title="Result name",
                       description=("Name of the result in observations, e.g. left_station; "
-                                   "for Actions the action's name in its events, e.g. release."))
+                                   "for Actions also the action's name in its events, e.g. "
+                                   "release, unless Action name is set."))
+    action_name: str = Field(default="", max_length=40, title="Action name", description=(
+        "Actions only (optional): the action's name in its events when it differs from the "
+        "result name."))
 
     @field_validator("name")
     @classmethod
@@ -101,7 +105,7 @@ class VisionTaskParams(ModelParams):
         return out
 
     @model_validator(mode="after")
-    def _valid(self) -> "VisionTaskParams":
+    def _valid(self) -> "_TaskFields":
         if self.task == "state" and len(self.states) < 2:
             raise ValueError("type State needs at least two states")
         self.spec()  # state names are checked here
@@ -117,12 +121,19 @@ class VisionTaskParams(ModelParams):
                              states=[StateDef(name=s) for s in self.states])
         if self.task == "actions":
             return ActionTask(name=self.name, actions=[ActionDef(
-                name=self.name, definition=self.thing, completion=self.done_when.strip(),
+                name=self.action_name.strip() or self.name, definition=self.thing,
+                completion=self.done_when.strip(),
                 exclusions=self.not_this.strip())])
         if self.task == "count":
             return MeasureTask(name=self.name, quantity=self.thing, unit="", min_value=0,
                                max_value=None, whole=True)
         return ConditionTask(name=self.name, condition=self.thing)
+
+
+
+class VisionTaskParams(ModelParams, _TaskFields):
+    """The task fields first, the model settings after them (pydantic lists the fields of
+    the last base first)."""
 
 
 def _observations(ctx: NodeContext, params: VisionTaskParams,

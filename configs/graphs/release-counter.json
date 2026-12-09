@@ -39,22 +39,16 @@
     },
     {
       "id": "release-observe",
-      "type": "inference.observe_actions",
+      "type": "inference.vision_task",
       "params": {
-        "name": "release"
+        "task": "actions",
+        "name": "release",
+        "thing": "A worker puts an item into the finished-output area.",
+        "done_when": "The item rests in the area and the hand has let go.",
+        "not_this": "Touching or moving an item that stays in the area; taking one out."
       },
       "position": {
         "x": 480.0,
-        "y": 0.0
-      },
-      "ui": {}
-    },
-    {
-      "id": "release-validate",
-      "type": "logic.validate_observations",
-      "params": {},
-      "position": {
-        "x": 720.0,
         "y": 0.0
       },
       "ui": {}
@@ -154,12 +148,6 @@
     },
     {
       "source": "release-observe",
-      "source_port": "predictions",
-      "target": "release-validate",
-      "target_port": "predictions"
-    },
-    {
-      "source": "release-validate",
       "source_port": "observations",
       "target": "release-track",
       "target_port": "observations"
@@ -177,7 +165,7 @@
       "target_port": "occurrences"
     },
     {
-      "source": "release-validate",
+      "source": "release-observe",
       "source_port": "observations",
       "target": "release-store",
       "target_port": "observations"

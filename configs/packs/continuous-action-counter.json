@@ -4,7 +4,7 @@
  "monitor": "action",
  "default_name": "release",
  "description": "Count each confirmed release into the output area, no trigger needed.",
- "details": "Every 2 s a 4 s window of the region (overlapping) goes to the vision model with the action definitions (Observe actions). Track actions joins the same release seen in several windows into one; Confirm actions counts it once when two distinct windows saw it completed, otherwise reports it uncertain. Coverage reports say how much footage was analysed. A release count is not a product count unless you checked that. Measure first: vi bench-continuous.",
+ "details": "Every 2 s a 4 s window of the region (overlapping) goes to the vision model with the action definition (Vision task, Actions). Track actions joins the same release seen in several windows into one; Confirm actions counts it once when two distinct windows saw it completed, otherwise reports it uncertain. Coverage reports say how much footage was analysed. A release count is not a product count unless you checked that. Measure first: vi bench-continuous.",
  "nodes": [
   {
    "id": "window",
@@ -42,21 +42,17 @@
   },
   {
    "id": "observe",
-   "type": "inference.observe_actions",
+   "type": "inference.vision_task",
    "params": {
-    "name": "{name}"
+    "task": "actions",
+    "name": "{name}",
+    "action_name": "release",
+    "thing": "A worker puts an item into the finished-output area.",
+    "done_when": "The item rests in the area and the hand has let go.",
+    "not_this": "Touching or moving an item that stays in the area; taking one out."
    },
    "position": {
     "x": 480,
-    "y": 0
-   }
-  },
-  {
-   "id": "validate",
-   "type": "logic.validate_observations",
-   "params": {},
-   "position": {
-    "x": 720,
     "y": 0
    }
   },
@@ -108,12 +104,6 @@
   },
   {
    "source": "observe",
-   "source_port": "predictions",
-   "target": "validate",
-   "target_port": "predictions"
-  },
-  {
-   "source": "validate",
    "source_port": "observations",
    "target": "track",
    "target_port": "observations"
@@ -131,7 +121,7 @@
    "target_port": "occurrences"
   },
   {
-   "source": "validate",
+   "source": "observe",
    "source_port": "observations",
    "target": "store",
    "target_port": "observations"

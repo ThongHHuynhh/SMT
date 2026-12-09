@@ -334,7 +334,7 @@ No accuracy claim from fixtures or from schema-valid output.
 ## C-10. Operator instructions
 
 1. Measure first: `uv run vi bench-continuous --video <recording> --block actions --window 4 --stride 2 --frames 6`. Use a stride at or above `shortest_live_stride_s`; if `keeps_up_at_this_stride` is false, live mode will skip windows (shown as coverage gaps).
-2. Editor → Add monitor → Continuous action counter. Set the region on the output area and the action definitions (name, definition, completion, what is not it) in Observe actions. Deploy.
+2. Editor → Add monitor → Continuous action counter. Set the region on the output area and the action (Look for, Done when, Not this) in its Vision task. Deploy.
 3. Live: Status → Models (warm-up), Model queue; States → Windows (sent, skipped) and actions in progress.
 4. Results → Actions: review counted and uncertain actions, the prompt, the cited frames and raw answers; correct with a reason. Results → Metrics: `releases`, `releases-uncertain`, `release-reporting-delay`, `analysis-coverage`, `failed-windows`, `skipped-footage`.
 5. Evaluate on labelled recordings: `uv run vi run-station configs/graphs/release-counter.json --video cam0=<file> --preview --export-observations obs.jsonl`, then `uv run vi replay-observations obs.jsonl --graph <graph with input.observations → Track actions → Confirm actions>` to try confirmation settings without calling the model again. Compare the confirmed occurrences with your labels: event precision / recall, duplicates, count error, uncertain share, coverage, reporting delay.

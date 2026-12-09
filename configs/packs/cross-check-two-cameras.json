@@ -4,7 +4,7 @@
  "monitor": "action",
  "default_name": "lid-2cam",
  "description": "Both cameras must agree before a state counts.",
- "details": "Each camera (cam0, cam1; set both in Live settings \u2192 cameras) asks the vision model about the item every 2 s. Same item on each camera names it the same; Cross-check cameras pairs answers about the same moment (frame times within 1 s, waiting at most 4 s) and needs both to agree. A disagreement or a camera that cannot see is never a value: Confirm state ignores it, a disagreement warns. Change the question, region and policy (any valid positive, preferred camera).",
+ "details": "Each camera (cam0, cam1; set both in Live settings → cameras) asks the vision model about the item every 2 s. Same item on each camera names it the same; Cross-check cameras pairs answers about the same moment (frame times within 1 s, waiting at most 4 s) and needs both to agree. A disagreement or a camera that cannot see is never a value: Confirm state ignores it, a disagreement warns. Change the question, region and policy (any valid positive, preferred camera).",
  "nodes": [
   {
    "id": "window",
@@ -59,23 +59,14 @@
   },
   {
    "id": "cam0-observe",
-   "type": "inference.observe",
+   "type": "inference.vision_task",
    "params": {
-    "predicate": "lid_closed",
-    "question": "Is the lid of the item closed?",
-    "answer_type": "yes_no"
+    "task": "yes_no",
+    "name": "lid_closed",
+    "thing": "The lid of the item is closed."
    },
    "position": {
     "x": 480,
-    "y": 0
-   }
-  },
-  {
-   "id": "cam0-validate",
-   "type": "logic.validate_observations",
-   "params": {},
-   "position": {
-    "x": 720,
     "y": 0
    }
   },
@@ -100,23 +91,14 @@
   },
   {
    "id": "cam1-observe",
-   "type": "inference.observe",
+   "type": "inference.vision_task",
    "params": {
-    "predicate": "lid_closed",
-    "question": "Is the lid of the item closed?",
-    "answer_type": "yes_no"
+    "task": "yes_no",
+    "name": "lid_closed",
+    "thing": "The lid of the item is closed."
    },
    "position": {
     "x": 480,
-    "y": 160
-   }
-  },
-  {
-   "id": "cam1-validate",
-   "type": "logic.validate_observations",
-   "params": {},
-   "position": {
-    "x": 720,
     "y": 160
    }
   },
@@ -215,12 +197,6 @@
    "target_port": "evidence"
   },
   {
-   "source": "cam0-observe",
-   "source_port": "predictions",
-   "target": "cam0-validate",
-   "target_port": "predictions"
-  },
-  {
    "source": "window-cam1",
    "source_port": "clip",
    "target": "cam1-evidence",
@@ -233,19 +209,13 @@
    "target_port": "evidence"
   },
   {
-   "source": "cam1-observe",
-   "source_port": "predictions",
-   "target": "cam1-validate",
-   "target_port": "predictions"
-  },
-  {
-   "source": "cam0-validate",
+   "source": "cam0-observe",
    "source_port": "observations",
    "target": "merge",
    "target_port": "a"
   },
   {
-   "source": "cam1-validate",
+   "source": "cam1-observe",
    "source_port": "observations",
    "target": "merge",
    "target_port": "b"

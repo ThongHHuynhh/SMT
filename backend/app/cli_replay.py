@@ -191,29 +191,54 @@ def add_prune_command(sub: Any) -> None:
     prune.set_defaults(func=cmd_db_prune)
 
 
-BLOCKS = {"actions": "inference.observe_actions", "condition": "inference.check_condition",
-          "state": "inference.observe_state", "measure": "inference.measure_scene"}
+# Vision task settings per --block name (the names of the older task blocks, kept for scripts)
+BLOCKS: dict[str, dict[str, Any]] = {
+    "actions": {"task": "actions", "name": "release",
+                "thing": "A worker puts an item into the finished-output area.",
+                "done_when": "The item rests in the area and the hand has let go.",
+                "not_this": "Touching or moving an item that stays in the area; taking one "
+                            "out."},
+    "condition": {"task": "yes_no", "name": "condition",
+                  "thing": "The lid of the item is closed."},
+    "state": {"task": "state", "name": "state", "thing": "the lid",
+              "states": ["open", "closed"]},
+    "measure": {"task": "count", "name": "quantity", "thing": "items in the tray"}}
+
+
+class _BenchCalls:
+    """Keeps the time and picture count of each model call (no pictures, no answers)."""
+
+    def __init__(self) -> None:
+        self.latencies: list[float] = []
+        self.frames: list[int] = []
+
+    def record(self, *, images: Any, latency_s: float | None, **_: Any) -> str:
+        if latency_s is not None:
+            self.latencies.append(latency_s)
+        self.frames.append(len(images))
+        return ""
+
+    def verdict(self, call_id: str, **_: Any) -> None:
+        pass
 
 
 def bench_graph(block: str, model: str, window_s: float, stride_s: float, frames: int,
                 camera: str = "cam0") -> dict[str, Any]:
-    """Camera window → Continuous windows (complete) → the block → Validate answers."""
+    """Camera window → Continuous windows (complete) → Vision task."""
     return {"nodes": [
         {"id": "win", "type": "input.window",
          "params": {"camera_id": camera, "seconds": min(30.0, window_s + 1.0),
                     "sample_fps": None}},
         {"id": "windows", "type": "select.continuous_window",
          "params": {"window_s": window_s, "stride_s": stride_s, "frames": frames,
-                    "min_frames": min(frames, 2 if BLOCKS[block].endswith("actions") else 1),
+                    "min_frames": min(frames, 2 if block == "actions" else 1),
                     "policy": "complete", "max_queue": 64}},
-        {"id": "block", "type": BLOCKS[block], "params": {"model": model}},
-        {"id": "read", "type": "logic.validate_observations"}],
+        {"id": "block", "type": "inference.vision_task",
+         "params": {**BLOCKS[block], "model": model}}],
         "edges": [{"source": "win", "source_port": "clip", "target": "windows",
                    "target_port": "clip"},
                   {"source": "windows", "source_port": "evidence", "target": "block",
-                   "target_port": "evidence"},
-                  {"source": "block", "source_port": "predictions", "target": "read",
-                   "target_port": "predictions"}]}
+                   "target_port": "evidence"}]}
 
 
 def cmd_bench_continuous(args: argparse.Namespace, settings: Settings) -> int:
@@ -230,25 +255,21 @@ def cmd_bench_continuous(args: argparse.Namespace, settings: Settings) -> int:
                              default_registry)
     buffer = FrameBuffer("cam0", max_seconds=min(30.0, args.window + 1.0) + 1.0,
                          max_frames=4000)
-    engine = Engine(compiled, Services(frames={"cam0": buffer}), ExecutionMode.PREVIEW)
-    latencies: list[float] = []
-    frames: list[int] = []
+    calls = _BenchCalls()
+    engine = Engine(compiled, Services(frames={"cam0": buffer}, model_calls=calls),
+                    ExecutionMode.PREVIEW)
+    latencies, frames = calls.latencies, calls.frames
     outcomes: dict[str, int] = {}
+    windows: set[str] = set()
     cancel = threading.Event()
 
     def on_tick(result: TickResult) -> None:
-        preds = result.outputs.get("block", {}).get("predictions")
-        for p in preds.items if preds else ():
-            if p.latency_s is not None:
-                latencies.append(p.latency_s)
-            frames.append(len(p.evidence.frames))
-        read = result.outputs.get("read", {}).get("observations")
-        seen: set[str] = set()
+        read = result.outputs.get("block", {}).get("observations")
         for o in read.items if read else ():
-            if o.request_id not in seen:
-                seen.add(o.request_id)
+            if o.request_id not in windows:  # one outcome per window (actions give several)
+                windows.add(o.request_id)
                 outcomes[o.validity.value] = outcomes.get(o.validity.value, 0) + 1
-        if len(frames) >= args.max_windows:
+        if len(windows) >= args.max_windows:
             cancel.set()
 
     source = VideoFileSource(args.video, camera_id="cam0", max_side=args.max_side)
@@ -260,7 +281,7 @@ def cmd_bench_continuous(args: argparse.Namespace, settings: Settings) -> int:
     p50 = statistics.median(lat) if lat else None
     p95 = lat[min(len(lat) - 1, int(0.95 * len(lat)))] if lat else None
     report = {"block": args.block, "model": args.model, "window_s": args.window,
-              "stride_s": args.stride, "windows": len(frames),
+              "stride_s": args.stride, "windows": len(windows),
               "frames_per_window": statistics.median(frames) if frames else None,
               "latency_s_p50": round(p50, 3) if p50 else None,
               "latency_s_p95": round(p95, 3) if p95 else None,
