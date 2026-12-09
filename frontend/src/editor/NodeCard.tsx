@@ -1,4 +1,4 @@
-// Canvas node: title, monitor group, typed port handles, issue outline. The id is internal
+// Canvas node: title, typed port handles, issue outline (monitor group in the tooltip). The id is internal
 // (fixed when the node is added) and shows only in the inspector's Details.
 import { Handle, Position, useEdges, type NodeProps } from "@xyflow/react";
 import { memo } from "react";
@@ -27,15 +27,6 @@ function PortRow({ port, side, connectable }: { port: Port; side: "in" | "out"; 
   );
 }
 
-const GROUP_COLORS = ["#7c3aed", "#0891b2", "#c2410c", "#15803d", "#be185d", "#4d7c0f", "#1d4ed8", "#a16207"];
-
-/** A steady colour per monitor name, so its nodes read as one group. */
-function groupColor(name: string): string {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return GROUP_COLORS[h % GROUP_COLORS.length]!;
-}
-
 export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps<VNode>) {
   const { byType } = useCatalog();
   const edges = useEdges();
@@ -59,7 +50,7 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
 
   return (
     <div className={`w-[224px] rounded-lg border bg-panel text-fg shadow-sm ${outline}`} data-testid={`node-${id}`}>
-      <div className="flex h-10 items-center gap-2 border-b border-line px-3" title={spec?.description ?? "Unknown node type"}>
+      <div className="flex h-10 items-center gap-2 border-b border-line px-3" title={[spec?.description ?? "Unknown node type", typeof data.ui?.group === "string" ? `Monitor: ${data.ui.group}` : ""].filter(Boolean).join("\n")}>
         <NodeIcon type={data.type} stage={spec?.stage} size={20} className="text-accent" />
         <span className="min-w-0 truncate text-[15px] font-medium">{spec?.title ?? data.type}</span>
         {isModel(data.type) && <ModelBadge />}
@@ -95,12 +86,6 @@ export const NodeCard = memo(function NodeCard({ id, data, selected }: NodeProps
           </span>
         )}
       </div>
-      {typeof data.ui?.group === "string" && (
-        <div className="flex h-5 items-center px-3 pt-1 text-[11px]">
-          <span className="max-w-full truncate rounded px-1 text-white" style={{ background: groupColor(data.ui.group) }}
-            title={`Monitor ${data.ui.group}`} data-testid="node-group">{data.ui.group}</span>
-        </div>
-      )}
       <div className="grid grid-cols-2 py-1">
         {Array.from({ length: rows }, (_, i) => (
           <div key={i} className="contents">
