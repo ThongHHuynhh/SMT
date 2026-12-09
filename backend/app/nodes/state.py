@@ -21,6 +21,7 @@ from app.platform.observations import (
     StateBatch,
     StateUpdate,
     Transition,
+    ValueType,
     policy_version,
     short_hash,
     value_text,
@@ -73,7 +74,9 @@ def _view(state: StateMachine, params: BaseModel) -> Any:
 
 @node("logic.stabilize_state", stage=Stage.LOGIC, title="Confirm state",
       params=StabilizeParams, state=lambda params: StateMachine(params.policy()),
-      inputs=(Port("observations", PortType.OBSERVATIONS, required=False, description=(
+      inputs=(Port("observations", PortType.OBSERVATIONS, required=False,
+                   accepts=frozenset({ValueType.BOOL, ValueType.CHOICE, ValueType.NUMBER}),
+                   description=(
           "Observations (one camera, several, or fused). Runs every tick so expiry fires "
           "without new ones.")),),
       outputs=(Port("states", PortType.STATES, description=(

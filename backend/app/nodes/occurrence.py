@@ -26,6 +26,7 @@ from app.platform.observations import (
     ObservationBatch,
     OccurrenceBatch,
     OccurrenceStatus,
+    ValueType,
     short_hash,
 )
 from app.platform.registry import Port, Stage, node
@@ -62,8 +63,9 @@ def _track_view(state: _TrackState, params: BaseModel) -> Any:
 
 @node("logic.track_occurrences", stage=Stage.LOGIC, title="Track actions",
       params=TrackParams, state=_TrackState, view=_track_view,
-      inputs=(Port("observations", PortType.OBSERVATIONS, required=False, description=(
-          "Action observations (from Observe actions → Validate answers).")),
+      inputs=(Port("observations", PortType.OBSERVATIONS, required=False,
+                   accepts=frozenset({ValueType.ACTION}), description=(
+          "Action observations (from Vision task with Type Actions).")),
               Port("events", PortType.EVENTS, required=False, description=(
                   "coverage_gap events of the windows, for the coverage report."))),
       outputs=(Port("occurrences", PortType.OCCURRENCES, description=(

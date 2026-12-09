@@ -22,6 +22,7 @@ from pydantic import Field, field_validator, model_validator
 
 from app.logic.validate import DEFAULT_UNOBSERVABLE
 from app.models.vlm_tasks import (
+    VALUE_TYPES,
     ActionDef,
     ActionTask,
     ConditionTask,
@@ -40,7 +41,7 @@ from app.nodes.tasks import (
     warm_model,
 )
 from app.platform.context import NodeContext
-from app.platform.observations import ObservationBatch, PredictionBatch
+from app.platform.observations import ObservationBatch, PredictionBatch, ValueType
 from app.platform.registry import AsyncPolicy, Port, Stage, node
 from app.platform.types import PortType
 
@@ -105,6 +106,10 @@ class VisionTaskParams(ModelParams):
             raise ValueError("type State needs at least two states")
         self.spec()  # state names are checked here
         return self
+
+    def observation_types(self) -> frozenset[ValueType]:
+        """What this node gives, so the graph refuses a wire to a node that cannot use it."""
+        return frozenset({VALUE_TYPES[self.spec().kind]})
 
     def spec(self) -> TaskSpec:
         if self.task == "state":

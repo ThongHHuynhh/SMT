@@ -5,6 +5,7 @@ accuracy."""
 
 import dataclasses
 import json
+import re
 
 import numpy as np
 import pytest
@@ -771,3 +772,40 @@ def test_continuous_example_graphs_compile():
         raw = json.loads((Path(__file__).resolve().parents[2] / "configs" / "graphs" /
                           f"{name}.json").read_text("utf-8"))
         compile_graph(parse_graph(raw), default_registry)
+
+
+# --- wiring by answer contract ---------------------------------------------------------------
+
+
+def contract_graph(task: dict, target: str) -> dict:
+    return {"nodes": [
+        {"id": "win", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 3}},
+        {"id": "cw", "type": "select.continuous_window", "params": WINDOW},
+        {"id": "ask", "type": "inference.vision_task", "params": task},
+        {"id": "next", "type": target}],
+        "edges": [{"source": a, "source_port": sp, "target": b, "target_port": tp}
+                  for a, sp, b, tp in (("win", "clip", "cw", "clip"),
+                                       ("cw", "evidence", "ask", "evidence"),
+                                       ("ask", "observations", "next", "observations"))]}
+
+
+@pytest.mark.parametrize("task, target, problem", [
+    ({}, "logic.track_occurrences", "gives Yes / No answers; 'Track actions' uses only Actions"),
+    ({"task": "count", "thing": "items"}, "logic.track_occurrences", "gives Count answers"),
+    (RELEASE, "logic.stabilize_state", "gives Actions answers; 'Confirm state' uses only "
+                                       "Count, State, Yes / No"),
+])
+def test_a_wire_whose_answers_the_next_node_cannot_use_is_refused(task, target, problem):
+    with pytest.raises(GraphError, match=re.escape(problem)):
+        compile_graph(parse_graph(contract_graph(task, target)), default_registry)
+
+
+@pytest.mark.parametrize("task, target", [
+    (RELEASE, "logic.track_occurrences"),
+    ({}, "logic.stabilize_state"),
+    ({"task": "state", "thing": "the lid", "states": ["open", "closed"]}, "logic.stabilize_state"),
+    ({"task": "count", "thing": "items"}, "logic.stabilize_state"),
+    ({}, "result.store_records"),  # takes any answers
+])
+def test_wires_whose_answers_fit_compile(task, target):
+    compile_graph(parse_graph(contract_graph(task, target)), default_registry)

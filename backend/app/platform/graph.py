@@ -14,6 +14,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.platform.observations import ValueType
 from app.platform.registry import NodeSpec, Registry, valid_timeout
 from app.platform.types import ports_compatible
 
@@ -221,6 +222,12 @@ def compile_graph(graph: GraphSpec, registry: Registry) -> CompiledGraph:
                   "itself; remove the wire", edge.target)
             bad_target_edges.add(edge.target)
             continue
+        problem = _contract_problem(source_spec, params.get(edge.source), target_spec,
+                                    in_port.accepts)
+        if problem:
+            error(f"edge {label}: {problem}", edge.target)
+            bad_target_edges.add(edge.target)
+            continue
         if edge.target_port in bindings[edge.target]:
             error(f"input {edge.target_port!r} is wired more than once", edge.target)
             continue
@@ -254,6 +261,27 @@ def compile_graph(graph: GraphSpec, registry: Registry) -> CompiledGraph:
     nodes = tuple(CompiledNode(node_id, specs[node_id], params[node_id], bindings[node_id])
                   for node_id in order)
     return CompiledGraph(graph, nodes, tuple(issues))
+
+
+KIND_NAMES = {ValueType.BOOL: "Yes / No", ValueType.CHOICE: "State",
+              ValueType.NUMBER: "Count", ValueType.ACTION: "Actions"}
+
+
+def _contract_problem(source: NodeSpec, source_params: BaseModel | None, target: NodeSpec,
+                      accepts: frozenset[ValueType]) -> str | None:
+    """Why the source's answers cannot be used by the target's input, or None. Checked only
+    when both sides say what they give and take (a Vision task into Track actions)."""
+    gives = getattr(source_params, "observation_types", None)
+    if not accepts or not callable(gives):
+        return None
+    kinds = gives()
+    if not kinds or kinds & accepts:
+        return None
+    given = " / ".join(sorted(KIND_NAMES[k] for k in kinds)) if len(kinds) > 1 else \
+        KIND_NAMES[next(iter(kinds))]
+    wanted = ", ".join(sorted(KIND_NAMES[k] for k in accepts))
+    return (f"{source.title!r} gives {given} answers; {target.title!r} uses only {wanted}: "
+            "change the Type or wire another node")
 
 
 def _topological_order(node_ids: list[str], bindings: dict[str, dict[str, Binding]]

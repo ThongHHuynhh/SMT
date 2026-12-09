@@ -16,7 +16,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.platform.context import NodeContext
-from app.platform.observations import BATCH_TYPES
+from app.platform.observations import BATCH_TYPES, ValueType
 from app.platform.types import PORT_TYPE_DOCS, PortType
 
 # Batch port types an async node may output (a model's answers arrive as predictions, or
@@ -109,10 +109,17 @@ class Port:
     type: PortType
     required: bool = True
     description: str = ""
+    # Observations only: the answer kinds this input can use (empty: any). A wire from a
+    # node that says what it gives (``observation_types()`` on its params) and gives none
+    # of these is refused when the graph is built.
+    accepts: frozenset[ValueType] = frozenset()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "type": self.type.value, "required": self.required,
-                "description": self.description}
+        out: dict[str, Any] = {"name": self.name, "type": self.type.value,
+                               "required": self.required, "description": self.description}
+        if self.accepts:  # listed only where it limits something
+            out["accepts"] = sorted(kind.value for kind in self.accepts)
+        return out
 
 
 @dataclass(frozen=True, slots=True)
