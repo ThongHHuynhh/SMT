@@ -140,7 +140,7 @@ def run_task(ctx: NodeContext, batch: EvidenceBatch, params: ModelParams,
     return PredictionBatch(tuple(out))
 
 
-def _failed(task_of: Any) -> Any:
+def failed_predictions(task_of: Any) -> Any:
     def report(ctx: NodeContext, inputs: dict, params: Any, reason: str) -> dict:
         batch: EvidenceBatch | None = inputs.get("evidence")
         task = task_of(params)
@@ -155,7 +155,7 @@ def _failed(task_of: Any) -> Any:
     return report
 
 
-def _warm(params: Any) -> None:
+def warm_model(params: Any) -> None:
     default_catalog.get("ask_image", params.model).build(params)
 
 
@@ -194,8 +194,8 @@ class CheckConditionParams(ModelParams):
 @node("inference.check_condition", stage=Stage.INFERENCE, title="Check condition",
       params=CheckConditionParams, inputs=EVIDENCE_IN, outputs=PREDICTIONS_OUT,
       asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0,
-                               on_failure=_failed(lambda p: p.task())),
-      warmup=_warm)
+                               on_failure=failed_predictions(lambda p: p.task())),
+      warmup=warm_model)
 def check_condition(ctx: NodeContext, inputs: dict, params: CheckConditionParams) -> dict:
     """Is a condition true in the region? true, false or unknown (never a guess)."""
     return {"predictions": run_task(ctx, inputs["evidence"], params, params.task())}
@@ -225,8 +225,8 @@ class ObserveStateParams(ModelParams):
 @node("inference.observe_state", stage=Stage.INFERENCE, title="Observe state",
       params=ObserveStateParams, inputs=EVIDENCE_IN, outputs=PREDICTIONS_OUT,
       asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0,
-                               on_failure=_failed(lambda p: p.task())),
-      warmup=_warm)
+                               on_failure=failed_predictions(lambda p: p.task())),
+      warmup=warm_model)
 def observe_state(ctx: NodeContext, inputs: dict, params: ObserveStateParams) -> dict:
     """Which of the allowed states is it? One state name or unknown."""
     return {"predictions": run_task(ctx, inputs["evidence"], params, params.task())}
@@ -263,8 +263,8 @@ class ObserveActionsParams(ModelParams):
 @node("inference.observe_actions", stage=Stage.INFERENCE, title="Observe actions",
       params=ObserveActionsParams, inputs=EVIDENCE_IN, outputs=PREDICTIONS_OUT,
       asynchronous=AsyncPolicy(max_pending=4, timeout_s=90.0,
-                               on_failure=_failed(lambda p: p.task())),
-      warmup=_warm)
+                               on_failure=failed_predictions(lambda p: p.task())),
+      warmup=warm_model)
 def observe_actions(ctx: NodeContext, inputs: dict, params: ObserveActionsParams) -> dict:
     """Which of the defined actions happen in the window: zero or more candidates, each with
     its phase (started, ongoing, completed) and the pictures that show it. Times and ids
@@ -303,8 +303,8 @@ class MeasureSceneParams(ModelParams):
 @node("inference.measure_scene", stage=Stage.INFERENCE, title="Measure scene",
       params=MeasureSceneParams, inputs=EVIDENCE_IN, outputs=PREDICTIONS_OUT,
       asynchronous=AsyncPolicy(max_pending=4, timeout_s=60.0,
-                               on_failure=_failed(lambda p: p.task())),
-      warmup=_warm)
+                               on_failure=failed_predictions(lambda p: p.task())),
+      warmup=warm_model)
 def measure_scene(ctx: NodeContext, inputs: dict, params: MeasureSceneParams) -> dict:
     """A number about what is visible now (e.g. items in the tray), or unknown. Counting
     actions over time is Observe actions + occurrences, never this."""

@@ -31,7 +31,7 @@ from app.models.vlm_tasks import (
     prompt,
     task_version,
 )
-from app.platform.context import NodeSkip, Services
+from app.platform.context import ExecutionMode, NodeContext, NodeSkip, Services
 from app.platform.engine import Engine
 from app.platform.graph import GraphError, compile_graph, parse_graph
 from app.platform.observations import (
@@ -300,6 +300,104 @@ def test_an_action_block_refuses_a_single_picture(vision):
     assert vision.calls == []  # the model was never asked
 
 
+# --- Vision task: fixed answer contracts ------------------------------------------------------
+
+
+def task_run(params: dict, n_frames=6) -> list[Observation]:
+    out, _ = run("inference.vision_task", {"evidence": windows(n_frames)}, params)
+    return list(out["observations"].items)
+
+
+def test_vision_task_yes_no_is_true_or_false_with_its_contract(vision):
+    vision.text = "Yes."
+    [o] = task_run({"thing": "The man has left the station.", "name": "left_station"})
+    assert o.value is True and o.value_type is ValueType.BOOL
+    assert o.provenance.answer_schema == "yes_no@1"
+    assert o.provenance.task_version.startswith("condition:left_station@")
+    assert "The man has left the station." in o.prompt and vision.calls[-1][2] == 8
+    vision.text = "no"
+    [f] = task_run({"thing": "The man has left the station."})
+    assert f.value is False and f.validity is Validity.VALID
+    vision.text = "Probably yes, he walked off."
+    [bad] = task_run({})
+    assert bad.validity is Validity.INVALID and bad.value is None  # never read as true
+
+
+def test_vision_task_state_is_one_of_the_states(vision):
+    params = {"task": "state", "thing": "the lid", "states": ["open", "closed"], "name": "lid"}
+    vision.text = "closed"
+    [s] = task_run(params)
+    assert s.value == "closed" and s.value_type is ValueType.CHOICE
+    assert s.provenance.answer_schema == "state@1"
+    assert "Which state is the lid in?" in s.prompt
+    vision.text = "ajar"
+    [bad] = task_run(params)
+    assert bad.validity is Validity.INVALID and bad.value is None
+
+
+@pytest.mark.parametrize("answer, value, validity, reason", [
+    ("3", 3.0, Validity.VALID, ""),
+    ("0", 0.0, Validity.VALID, ""),
+    ("3.0", 3.0, Validity.VALID, ""),
+    ("three", 3.0, Validity.VALID, ""),
+    ("2.5", None, Validity.INVALID, "whole"),
+    ("1.00000000000000001", None, Validity.INVALID, "whole"),  # never rounded to 1
+    ("1e2", None, Validity.INVALID, ""),
+    ("1234567890", None, Validity.INVALID, "whole"),  # past nine digits a float is not exact
+    ("-1", None, Validity.INVALID, "outside"),
+    ("unknown", None, Validity.UNOBSERVABLE, ""),  # unknown is not zero
+])
+def test_vision_task_count_is_a_whole_number(vision, answer, value, validity, reason):
+    vision.text = answer
+    [c] = task_run({"task": "count", "thing": "people at the station", "name": "people"})
+    assert (c.value, c.validity) == (value, validity) and reason in c.reason
+    assert c.value_type is ValueType.NUMBER and c.provenance.answer_schema == "count@1"
+    assert "Count: people at the station (at least 0)." in c.prompt
+    assert "whole number" in c.prompt
+
+
+def test_vision_task_reports_failures_as_failed_never_as_values(vision, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("model crashed")
+
+    monkeypatch.setattr(vision, "ask", broken)
+    [f] = task_run({"task": "count", "thing": "items"})
+    assert f.validity is Validity.FAILED and "crashed" in f.reason and f.value is None
+    # a job that timed out or was refused (full queue) is reported the same way
+    spec = default_registry.get("inference.vision_task")
+    params = spec.params(task="state", thing="the lid", states=["open", "closed"])
+    ctx = NodeContext("n", 1.0, ExecutionMode.DEPLOYED, Services(), None)
+    report = spec.asynchronous.on_failure(ctx, {"evidence": windows()}, params, "timed out")
+    [t] = report["observations"].items
+    assert t.validity is Validity.FAILED and t.reason == "timed out" and t.value is None
+    assert t.provenance.answer_schema == "state@1"
+
+
+@pytest.mark.parametrize("params, problem", [
+    ({"task": "state", "states": ["open"]}, "at least two states"),
+    ({"task": "state", "states": ["open", "Open"]}, "different"),
+    ({"task": "state", "states": ["open", "unknown"]}, "reserved"),
+    ({"name": "bad name!"}, None),
+    ({"thing": ""}, "at least 1 character"),
+    ({"task": "count", "thing": "   "}, "what to look for"),
+    ({"task": "state", "states": ["clear", "unclear"]}, "reserved"),
+])
+def test_vision_task_settings_are_checked(params, problem):
+    with pytest.raises(ValueError, match=problem):
+        default_registry.get("inference.vision_task").params(**params)
+
+
+def test_task_versions_ignore_fields_added_later():
+    # versions of tasks saved before subject / whole keep their id
+    assert task_version(StateTask()) == "state:task@e510bfd4ad50"
+    assert task_version(MeasureTask()) == "measure:task@d6846a48ec0d"
+    assert task_version(StateTask(subject="the lid")) != task_version(StateTask())
+    assert task_version(MeasureTask(whole=True)) != task_version(MeasureTask())
+    # an older measure keeps its exact wording, also without a unit
+    assert "Measure: Items (, at least 0). Answer with one number only." in prompt(
+        MeasureTask(quantity="Items", unit=""), 1)
+
+
 def test_every_block_shares_one_loaded_model(monkeypatch):
     built = []
 
@@ -317,6 +415,7 @@ def test_every_block_shares_one_loaded_model(monkeypatch):
     batch = windows()
     for block in ("inference.check_condition", "inference.observe_state",
                   "inference.measure_scene", "inference.observe_actions",
+                  "inference.vision_task",
                   "inference.observe", "inference.raw_prompt"):
         run(block, {"evidence": batch}, {})
     assert built == ["auto"]

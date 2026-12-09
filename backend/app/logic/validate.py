@@ -21,7 +21,7 @@ NO_WORDS = frozenset({"no", "false"})
 DEFAULT_UNOBSERVABLE = ("unknown", "unsure", "not visible", "cannot see", "can't see",
                         "cannot tell", "can't tell", "occluded", "unclear")
 _NUMBER = re.compile(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)")
-_NUMBER_WORDS = {w: float(i) for i, w in enumerate(
+NUMBER_WORDS = {w: float(i) for i, w in enumerate(
     ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
      "eleven", "twelve"))}
 
@@ -76,8 +76,8 @@ def _bool(answer: str, strict: bool) -> bool | None:
 def _number(answer: str, strict: bool) -> float | None:
     if not strict:
         return number_in(answer)
-    if answer in _NUMBER_WORDS:
-        return _NUMBER_WORDS[answer]
+    if answer in NUMBER_WORDS:
+        return NUMBER_WORDS[answer]
     if _NUMBER.fullmatch(answer) and len(answer) <= 30:
         return float(answer)
     return None

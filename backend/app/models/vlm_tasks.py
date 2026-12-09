@@ -23,7 +23,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.names import check_safe_name
-from app.logic.validate import read
+from app.logic.validate import NUMBER_WORDS, normalise, read
 from app.platform.observations import NO_ACTION, PHASES, Validity, Value, ValueType, short_hash
 
 TEMPLATE = 1  # bump when the wording below changes
@@ -75,6 +75,8 @@ class StateDef(BaseModel):
 
 class StateTask(_Task):
     kind: Literal["state"] = "state"
+    subject: Text = Field(default="", description=(
+        "What the states describe, e.g. the lid (optional)."))
     states: list[StateDef] = Field(default_factory=lambda: [
         StateDef(name="open", definition="The lid is off or tilted."),
         StateDef(name="closed", definition="The lid sits flat on the item.")],
@@ -129,6 +131,8 @@ class MeasureTask(_Task):
     unit: str = Field(default="items", max_length=40)
     min_value: float | None = Field(default=0, allow_inf_nan=False)
     max_value: float | None = Field(default=None, allow_inf_nan=False)
+    whole: bool = Field(default=False, description=(
+        "Only whole numbers (a count); 2.5 is invalid."))
 
     @model_validator(mode="after")
     def _bounds(self) -> "MeasureTask":
@@ -144,6 +148,9 @@ TASK_TYPES: dict[str, type[_Task]] = {"condition": ConditionTask, "state": State
 VALUE_TYPES = {"condition": ValueType.BOOL, "state": ValueType.CHOICE,
                "action": ValueType.ACTION, "measure": ValueType.NUMBER}
 MAX_TOKENS = {"condition": 8, "state": 16, "measure": 16, "action": 256}
+# Fields added after the first release, left out of the task version while at these defaults,
+# so every task saved before them keeps its version.
+_LATER = {"subject": "", "whole": False}
 
 
 def task_from_dict(raw: dict[str, object]) -> TaskSpec:
@@ -154,7 +161,9 @@ def task_from_dict(raw: dict[str, object]) -> TaskSpec:
 
 
 def task_version(task: TaskSpec) -> str:
-    return f"{task.kind}:{task.name}@{short_hash([TEMPLATE, task.model_dump(mode='json')], 12)}"
+    spec = {k: v for k, v in task.model_dump(mode="json").items()
+            if not (k in _LATER and v == _LATER[k])}
+    return f"{task.kind}:{task.name}@{short_hash([TEMPLATE, spec], 12)}"
 
 
 def min_frames(task: TaskSpec) -> int:
@@ -193,15 +202,21 @@ def prompt(task: TaskSpec, frames: int, context: int = 0) -> str:
     elif isinstance(task, StateTask):
         states = "; ".join(f"{s.name}: {s.definition}" if s.definition else s.name
                            for s in task.states)
-        body = f"Possible states: {states}.{_examples(task)}"
+        about = f"Which state is {task.subject} in? " if task.subject else ""
+        body = f"{about}Possible states: {states}.{_examples(task)}"
         form = "Answer with exactly one state name. If you cannot see it, answer: unknown."
     elif isinstance(task, MeasureTask):
         bounds = " ".join(b for b in (
             f"at least {task.min_value:g}" if task.min_value is not None else "",
             f"at most {task.max_value:g}" if task.max_value is not None else "") if b)
-        body = f"Measure: {task.quantity} ({task.unit}{', ' + bounds if bounds else ''})." \
-               f"{_examples(task)}"
-        form = "Answer with one number only. If you cannot see it, answer: unknown."
+        if task.whole:  # a count: its own wording, never changes an older measure prompt
+            detail = ", ".join(d for d in (task.unit, bounds) if d)
+            body = f"Count: {task.quantity}{f' ({detail})' if detail else ''}.{_examples(task)}"
+            form = "Answer with one whole number only. If you cannot see it, answer: unknown."
+        else:
+            body = f"Measure: {task.quantity} ({task.unit}{', ' + bounds if bounds else ''})." \
+                   f"{_examples(task)}"
+            form = "Answer with one number only. If you cannot see it, answer: unknown."
     else:
         lines = []
         for a in task.actions:
@@ -229,6 +244,8 @@ class Reading:
 
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+MAX_WHOLE = 999_999_999  # nine digits: exact as a float, far above any count in a picture
+_WHOLE = re.compile(r"\+?\d{1,9}(?:\.0+)?")  # 3, +3, 3.0; never 1e2, 2.5 or 1.00000000001
 
 
 def parse(task: TaskSpec, text: str, frames: int) -> list[Reading]:
@@ -244,6 +261,10 @@ def parse(task: TaskSpec, text: str, frames: int) -> list[Reading]:
                 (task.min_value is not None and r.value < task.min_value)
                 or (task.max_value is not None and r.value > task.max_value)):
             return [Reading(Validity.INVALID, None, f"{r.value:g} is outside the bounds")]
+        if r.validity is Validity.VALID and task.whole and not _WHOLE.fullmatch(normalise(text)) \
+                and normalise(text) not in NUMBER_WORDS:
+            return [Reading(Validity.INVALID, None, f"answer {text[:80]!r} is not a whole number "
+                                                     f"up to {MAX_WHOLE}")]
         return [_one(r)]
     return _actions(task, text, frames)
 

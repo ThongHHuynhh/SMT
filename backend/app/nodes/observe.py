@@ -409,7 +409,7 @@ class ValidateParams(BaseModel):
                                         "Answers meaning the model could not see it."))
 
 
-def _task_observations(p: Prediction, params: ValidateParams,
+def task_observations(p: Prediction, params: ValidateParams,
                        ctx: NodeContext) -> list[Observation]:
     """A task block's answer read against its task: actions give one observation per
     candidate, times and frames taken from the pictures it cites."""
@@ -495,7 +495,7 @@ def validate_observations(ctx: NodeContext, inputs: dict, params: ValidateParams
     out: list[Observation] = []
     for p in batch.items:
         if p.task_spec is not None:
-            out.extend(_task_observations(p, params, ctx))
+            out.extend(task_observations(p, params, ctx))
         else:
             out.append(_observation(p, params, ctx))
     return {"observations": ObservationBatch(tuple(out))}

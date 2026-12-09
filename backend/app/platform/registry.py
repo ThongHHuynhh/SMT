@@ -19,8 +19,10 @@ from app.platform.context import NodeContext
 from app.platform.observations import BATCH_TYPES
 from app.platform.types import PORT_TYPE_DOCS, PortType
 
-# Batch port types an async node may output (a model's answers arrive as predictions).
-ASYNC_BATCH_TYPES = frozenset({PortType.PREDICTIONS, PortType.RAW_RESULTS})
+# Batch port types an async node may output (a model's answers arrive as predictions, or
+# already read against a fixed answer contract as observations).
+ASYNC_BATCH_TYPES = frozenset({PortType.PREDICTIONS, PortType.RAW_RESULTS,
+                               PortType.OBSERVATIONS})
 
 
 class Stage(StrEnum):
