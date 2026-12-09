@@ -38,6 +38,7 @@ from app.platform.engine import Engine, NodeStatus, TickResult
 from app.platform.graph import CompiledGraph, compile_graph
 from app.platform.registry import Registry
 from app.platform.types import Event, EventCategory, Frame
+from app.runtime.call_log import ModelCallLog
 from app.runtime.evidence import EvidenceWriter
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.graph_inputs import (
@@ -125,8 +126,10 @@ class LiveManager:
                  prototypes_dir: Path | None = None, examples_dir: Path | None = None,
                  alerts: AlertStore | None = None,
                  evidence: EvidenceWriter | None = None,
-                 records: RecordStore | None = None) -> None:
+                 records: RecordStore | None = None,
+                 model_calls: ModelCallLog | None = None) -> None:
         self.root = root
+        self.model_calls = model_calls  # in memory only (Results → Model calls)
         self.root.mkdir(parents=True, exist_ok=True)
         self.deployments, self.registry, self.events = deployments, registry, events
         self.alerts = alerts
@@ -272,7 +275,9 @@ class LiveManager:
                             frames=dict(buffers), events=self.events, alerts=self.alerts,
                             evidence=self.evidence,
                             prototypes_dir=self.prototypes_dir, examples_dir=self.examples_dir,
-                            records=self.records)
+                            records=self.records,
+                            model_calls=None if self.model_calls is None else
+                            self.model_calls.scope("live", run_id, self.station_id))
         if self.records is not None:  # work open before this start can no longer be judged
             try:
                 closed = self.records.close_open(self.station_id, "monitoring restarted")

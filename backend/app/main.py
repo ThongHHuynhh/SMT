@@ -24,6 +24,7 @@ from app.api.learning_routes import router as learning_router
 from app.api.library_routes import router as library_router
 from app.api.live_routes import router as live_router
 from app.api.metrics_routes import router as metrics_router
+from app.api.model_call_routes import router as model_call_router
 from app.api.pack_routes import pack_router
 from app.api.routes import router
 from app.api.sync_routes import router as sync_router
@@ -45,6 +46,7 @@ from app.metrics.library import MetricLibrary
 from app.platform.deployments import DeploymentStore
 from app.platform.packs import load_packs
 from app.platform.registry import default_registry
+from app.runtime.call_log import ModelCallLog
 from app.runtime.cameras import CameraStore
 from app.runtime.editor import EditorSession
 from app.runtime.evidence import EvidenceWriter
@@ -94,11 +96,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             if settings.teach_worker == "queue" else None)
     deployments = DeploymentStore(settings.deployments_dir, default_registry,
                                   station_id=settings.station_id)
+    model_calls = ModelCallLog()  # recent vision-model calls, in memory only
     # Live monitoring belongs to the edge; a cloud-only server has none.
     live = None if settings.role is Role.CLOUD else LiveManager(
         data / "live", deployments=deployments, registry=default_registry, events=events,
         videos=videos, station_id=settings.station_id, prototypes_dir=data / "prototypes",
-        examples_dir=data / "examples", alerts=alerts, evidence=evidence, records=records)
+        examples_dir=data / "examples", alerts=alerts, evidence=evidence, records=records,
+        model_calls=model_calls)
     # The edge's link to the cloud: idle until `vi edge enroll` has run.
     sync = None if settings.role is Role.CLOUD else EdgeSync(
         data / "edge", deployments=deployments, events=events, registry=default_registry,
@@ -146,7 +150,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.layouts = LayoutStore(data / "dashboards")
     api.state.editor = editor = EditorSession(
         default_registry, video_path=videos.path, live=live, station_id=settings.station_id,
-        prototypes_dir=data / "prototypes", examples_dir=data / "examples")
+        prototypes_dir=data / "prototypes", examples_dir=data / "examples",
+        model_calls=model_calls)
+    api.state.model_calls = model_calls
     api.state.sync = sync
     api.state.videos = videos
     api.state.procedures = procedures
@@ -175,6 +181,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(camera_router)
     api.include_router(dashboard_router)
     api.include_router(editor_router)
+    api.include_router(model_call_router)
     api.include_router(metrics_router)
     api.include_router(assist_router)
     api.include_router(learning_router)

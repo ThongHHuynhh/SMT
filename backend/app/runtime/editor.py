@@ -24,6 +24,7 @@ from app.platform.engine import Engine, NodeStatus, TickResult
 from app.platform.graph import CompiledGraph, GraphError, compile_graph
 from app.platform.registry import Registry
 from app.platform.types import PortType
+from app.runtime.call_log import ModelCallLog
 from app.runtime.frame_buffer import FrameBuffer
 from app.runtime.graph_inputs import (
     WINDOW_NODES,
@@ -81,8 +82,9 @@ class _Run:
 class EditorSession:
     def __init__(self, registry: Registry, *, video_path: Any, live: Any = None,
                  station_id: str = "station-1", prototypes_dir: Any = None,
-                 examples_dir: Any = None) -> None:
+                 examples_dir: Any = None, model_calls: ModelCallLog | None = None) -> None:
         self.registry = registry
+        self.model_calls = model_calls  # in memory only (Results → Model calls)
         self._video_path = video_path  # video id -> Path (raises LookupError when missing)
         self._live = live
         self.station_id = station_id
@@ -111,7 +113,9 @@ class EditorSession:
             services = Services(station_id=self.station_id,
                                 frames={f.camera_id: f.buffer for f in feeds},
                                 prototypes_dir=self.prototypes_dir,
-                                examples_dir=self.examples_dir)
+                                examples_dir=self.examples_dir,
+                                model_calls=None if self.model_calls is None else
+                                self.model_calls.scope("editor", run_id, self.station_id))
             engine = Engine(compiled, services, ExecutionMode.PREVIEW, async_inline=False)
             run = _Run(run_id, mode, engine, feeds,
                        inputs=[n.id for n in compiled.nodes if n.spec.type in WINDOW_NODES],

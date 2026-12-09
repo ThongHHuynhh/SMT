@@ -6,6 +6,8 @@ import pytest
 from nodes.test_ask_nodes import crops, fake, zone_event  # noqa: F401 - fixture
 from nodes.test_video_nodes import run
 from test_continuous import vision, windows  # noqa: F401 - fixture
+from test_editor_run import client, upload, wait  # noqa: F401 - fixture
+from videos import write_test_video
 
 import app.nodes  # noqa: F401 - registers built-in nodes
 from app.platform.context import Services
@@ -208,3 +210,59 @@ def test_without_a_log_nothing_is_kept_and_answers_compare_as_before(fake):  # n
     assert a.call_id == ""
     assert a == Answer(a.trigger, a.frame_ts, a.question, a.text, a.model_id, a.latency_s,
                        call_id="other")
+
+
+# --- API: editor and Live runs ---------------------------------------------------------------
+
+
+def condition_graph(video: str) -> dict:
+    return {"schema_version": 1, "name": "lid", "nodes": [
+        {"id": "cam", "type": "input.media", "params": {"video": video, "seconds": 3.0,
+                                                         "sample_fps": 8}},
+        {"id": "win", "type": "select.continuous_window",
+         "params": {"window_s": 2.0, "stride_s": 1.0, "frames": 4, "min_frames": 3}},
+        {"id": "lid", "type": "inference.check_condition", "params": {"name": "lid_closed"}},
+        {"id": "check", "type": "logic.validate_observations"},
+    ], "edges": [
+        {"source": "cam", "source_port": "clip", "target": "win", "target_port": "clip"},
+        {"source": "win", "source_port": "evidence", "target": "lid", "target_port": "evidence"},
+        {"source": "lid", "source_port": "predictions", "target": "check",
+         "target_port": "predictions"},
+    ]}
+
+
+def judged(http, source: str) -> list[dict]:
+    calls = http.get("/v1/model-calls", params={"source": source}).json()["calls"]
+    return [c for c in calls if c["verdicts"]]
+
+
+def test_editor_and_live_runs_list_their_calls_and_nothing_is_cached(
+        vision, client, tmp_path):  # noqa: F811
+    vision.text = "No."
+    video = upload(client, write_test_video(tmp_path / "v.avi", frames=150), "v.avi")["id"]
+    r = client.post("/v1/editor/run", json={"graph": condition_graph(video),
+                                            "mode": "continuous", "stride_s": 0.2})
+    assert r.status_code == 200, r.text
+    assert wait(lambda: judged(client, "editor"))
+    client.post("/v1/editor/stop")
+    listed = client.get("/v1/model-calls", params={"source": "editor", "node_id": "lid"})
+    assert listed.headers["cache-control"] == "no-store"
+    call = next(c for c in listed.json()["calls"] if c["verdicts"])
+    assert (call["node_id"], call["camera_id"], call["answer"]) == ("lid", "cam0", "No.")
+    assert call["verdicts"][0]["node_id"] == "check"
+    assert call["verdicts"][0]["verdict"] == "valid" and call["verdicts"][0]["value"] is False
+    pic = client.get(f"/v1/model-calls/{call['call_id']}/pictures/0")
+    assert pic.status_code == 200 and pic.headers["cache-control"] == "no-store"
+    assert client.get(f"/v1/model-calls/{call['call_id']}/pictures/9").status_code == 404
+    assert client.get("/v1/model-calls", params={"source": "cloud"}).status_code == 422
+
+    assert client.post("/v1/deployments",
+                       json={"graph": condition_graph(video)}).status_code == 201
+    client.put("/v1/live/config", json={"source": "7", "max_side": None, "stride_s": 0.2})
+    client.post("/v1/live/start")
+    try:
+        assert wait(lambda: judged(client, "live"))
+    finally:
+        client.post("/v1/live/stop")
+    assert client.delete("/v1/model-calls").json()["cleared"] >= 2
+    assert client.get("/v1/model-calls").json()["calls"] == []
