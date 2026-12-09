@@ -356,6 +356,29 @@ def test_vision_task_count_is_a_whole_number(vision, answer, value, validity, re
     assert "whole number" in c.prompt
 
 
+RELEASE = {"task": "actions", "name": "release",
+           "thing": "A worker puts an item into the finished-output area.",
+           "done_when": "The item rests in the area and the hand has let go."}
+
+
+def test_vision_task_actions_cite_pictures_and_feed_occurrences(vision):
+    vision.text = json.dumps({"actions": [
+        {"action": "release", "phase": "completed", "pictures": [3, 4]}]})
+    batch = windows()
+    out, _ = run("inference.vision_task", {"evidence": batch}, RELEASE)
+    [o] = out["observations"].items
+    ev = batch.items[0]
+    assert (o.predicate, o.value, o.phase) == ("release", "release", "completed")
+    assert o.value_type is ValueType.ACTION and o.provenance.answer_schema == "actions@1"
+    assert o.frames == ev.frames[2:4] and o.t_start == ev.frames[2].ts
+    assert "Completed when: The item rests" in o.prompt and vision.calls[-1][2] == 256
+    vision.text = '{"actions": []}'
+    [none] = task_run(RELEASE)
+    assert none.value == NO_ACTION and none.phase is None
+    [one] = task_run(RELEASE, n_frames=1)  # one picture cannot show an action
+    assert one.validity is Validity.FAILED and "at least 3 pictures" in one.reason
+
+
 def test_vision_task_reports_failures_as_failed_never_as_values(vision, monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("model crashed")
@@ -600,27 +623,33 @@ def test_finalize_node_emits_one_event_per_occurrence():
     assert reports and reports[0].evidence["windows"] == 3
 
 
-def test_video_run_is_repeatable_end_to_end(vision):
+@pytest.mark.parametrize("blocks", ["observe_actions", "vision_task"])
+def test_video_run_is_repeatable_end_to_end(vision, blocks):
     def answers(n):
         return json.dumps({"actions": [{"action": "release", "phase": "completed",
                                         "pictures": [3, 4]}]}) if n in (3, 4) else \
             '{"actions": []}'
 
     vision.text = answers
+    # Observe actions + Validate answers, or one Vision task (Actions) in their place
+    reader = [{"id": "act", "type": "inference.observe_actions"},
+              {"id": "val", "type": "logic.validate_observations"}] \
+        if blocks == "observe_actions" else \
+        [{"id": "val", "type": "inference.vision_task", "params": RELEASE}]
+    wires = (("cw", "evidence", "act", "evidence"), ("act", "predictions", "val", "predictions")) \
+        if blocks == "observe_actions" else (("cw", "evidence", "val", "evidence"),)
     graph = {"nodes": [
         {"id": "win", "type": "input.window", "params": {"camera_id": "cam0", "seconds": 3}},
         {"id": "cw", "type": "select.continuous_window", "params": {**WINDOW,
                                                                     "policy": "complete"}},
-        {"id": "act", "type": "inference.observe_actions"},
-        {"id": "val", "type": "logic.validate_observations"},
+        *reader,
         {"id": "track", "type": "logic.track_occurrences"},
         {"id": "final", "type": "logic.finalize_occurrences",
          "params": {"confirm_n": 1, "settle_s": 1}}],
         "edges": [{"source": a, "source_port": sp, "target": b, "target_port": tp}
                   for a, sp, b, tp in (
-            ("win", "clip", "cw", "clip"), ("cw", "evidence", "act", "evidence"),
-            ("act", "predictions", "val", "predictions"), ("val", "observations", "track",
-                                                           "observations"),
+            ("win", "clip", "cw", "clip"), *wires, ("val", "observations", "track",
+                                                    "observations"),
             ("track", "occurrences", "final", "occurrences"))]}
 
     def once() -> list[str]:
@@ -638,7 +667,8 @@ def test_video_run_is_repeatable_end_to_end(vision):
         return ids
 
     first = once()
-    assert first and first == once()
+    # calls 3 and 4 cite frames of different times: two releases, the same on either path
+    assert len(first) == 2 and first == once()
 
 
 # --- C7 runtime ----------------------------------------------------------------------------
