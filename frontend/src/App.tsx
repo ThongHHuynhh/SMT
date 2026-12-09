@@ -17,6 +17,7 @@ import { LivePage } from "./pages/LivePage";
 import { MetricsPage } from "./pages/MetricsPage";
 import { RunPage } from "./pages/RunPage";
 import { TeachPage } from "./pages/TeachPage";
+import { WorkflowPage } from "./pages/WorkflowPage";
 
 type Route = "editor" | "run" | "steps" | "cameras" | "live" | "results";
 
@@ -32,6 +33,7 @@ const SUBS: Partial<Record<Route, SubTab[]>> = {
   ],
   live: [
     { key: "camera", label: "Camera", tip: "Run the deployed graph on the station camera" },
+    { key: "workflow", label: "Workflow", tip: "The running workflow: end results per camera, each node's results, inputs and outputs (last 2 minutes, memory only)" },
     { key: "deployments", label: "Deployments", tip: "Deployed graph revisions and rollback" },
   ],
   results: [
@@ -62,7 +64,7 @@ const NAV: { route: Route; label: string; tip: string; icon: ReactNode }[] = [
   { route: "run", label: "Run", tip: "Run a graph on a video and inspect the timeline", icon: icon("M7 5l12 7-12 7z") },
   { route: "steps", label: "Steps", tip: "Label procedure steps in videos and teach them", icon: icon("M4 12h16M8 8v8M16 8v8") },
   { route: "cameras", label: "Cameras", tip: "Cameras of this PC and the stations they belong to", icon: icon("M4 8h3l2-2h6l2 2h3v11H4zM12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z") },
-  { route: "live", label: "Live", tip: "Station camera with the deployed graph, and deployments", icon: icon("M3 7h12v10H3zM15 10l6-3v10l-6-3") },
+  { route: "live", label: "Live", tip: "Station camera with the deployed graph, its results per node, and deployments", icon: icon("M3 7h12v10H3zM15 10l6-3v10l-6-3") },
   { route: "results", label: "Results", tip: "Metrics, events and alerts stored by the live camera", icon: icon("M5 20V10M12 20V4M19 20v-7") },
 ];
 
@@ -172,6 +174,7 @@ export function App() {
               {sub === "devices" && <DevicesPage />}
               {sub === "stations" && <StationsPage />}
               {sub === "camera" && <LivePage />}
+              {sub === "workflow" && <WorkflowPage />}
               {sub === "deployments" && <DeploymentsPage />}
               {sub === "dashboard" && <DashboardPage />}
               {sub === "metrics" && <MetricsPage />}

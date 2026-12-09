@@ -5,6 +5,8 @@ import { api, type EditorNode, type EditorRun } from "../api";
 
 export type RunView = {
   run: EditorRun | null;
+  /** Where a node's picture comes from (the editor's run by default; Live → Workflow: Live's). */
+  pictureUrl?: (id: string, side: number, seq: number) => string;
   expanded: Set<string>;
   toggle: (id: string) => void;
   pinned: string | null;
@@ -39,12 +41,12 @@ export const summaryText = (summary: Record<string, unknown>) => {
 /** A node's picture (refreshes with each tick) or its value, in a fixed box. Double-click pins it
  * to the Viewer. */
 export function NodePeek({ id, node, seq }: { id: string; node: EditorNode | undefined; seq: number }) {
-  const { pin } = useRunView();
+  const { pin, pictureUrl = api.editorPictureUrl } = useRunView();
   return (
     <div className="nodrag nowheel mx-2 mb-2 flex h-[118px] cursor-zoom-in items-center justify-center overflow-hidden rounded-md border border-line bg-black/80"
       onDoubleClick={() => pin(id)} title="Double-click: show in the Viewer" data-testid={`peek-${id}`}>
       {!node ? <span className="text-[11px] text-muted">Run to see what passes here</span>
-        : node.picture ? <img src={api.editorPictureUrl(id, 320, seq)} alt="" className="h-full w-full object-contain" />
+        : node.picture ? <img src={pictureUrl(id, 320, seq)} alt="" className="h-full w-full object-contain" />
           : <pre className="h-full w-full overflow-auto bg-panel p-1 text-[10px] leading-3">{node.status === "ok" ? summaryText(node.summary) : node.message || node.status}</pre>}
     </div>
   );
@@ -75,7 +77,7 @@ export function ProbePanel({ id, node, seq }: { id: string; node: EditorNode | u
 /** Below the canvas: collapsed and empty until a node is pinned (double-click its picture);
  * then the pinned node's picture large, or its value. */
 export function Viewer({ titleOf }: { titleOf: (id: string) => string }) {
-  const { run, pinned, pin } = useRunView();
+  const { run, pinned, pin, pictureUrl = api.editorPictureUrl } = useRunView();
   const [open, setOpen] = useState(false);
   useEffect(() => { if (pinned) setOpen(true); }, [pinned]);
   const node = pinned ? run?.nodes[pinned] : undefined;
@@ -97,7 +99,7 @@ export function Viewer({ titleOf }: { titleOf: (id: string) => string }) {
         <div className="flex h-[300px] items-center justify-center border-t border-line bg-black/85" data-testid="viewer-body">
           {!pinned ? <span className="text-xs text-muted">Double-click a node's picture to show it here</span>
             : !node ? <span className="text-xs text-muted">Run to see what passes here</span>
-              : node.picture ? <img src={api.editorPictureUrl(pinned, 1280, seq)} alt={titleOf(pinned)} className="h-full w-full object-contain" />
+              : node.picture ? <img src={pictureUrl(pinned, 1280, seq)} alt={titleOf(pinned)} className="h-full w-full object-contain" />
                 : <pre className="h-full w-full overflow-auto bg-panel p-2 text-xs">{node.status === "ok" ? summaryText(node.summary) : node.message || node.status}</pre>}
         </div>
       )}

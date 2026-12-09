@@ -222,6 +222,10 @@ and prompt sent, the answer, and the verdict with its reason from the node that 
 (Check answers, Validate answers, Raw prompt). Kept in server memory only (newest 500 calls,
 64 MB), gone on restart; `GET /v1/model-calls`.
 
+**Live → Workflow** shows the running workflow with the end results per camera (verdict,
+value, why) and, for any node, what it got and gave over the last 2 minutes; a result opens
+the model calls behind it. Server memory only; `GET /v1/live/nodes`, `GET /v1/live/results`.
+
 ## This exact item
 
 Box features (`inference.image_embed`, DINOv2) gives each detector box a feature vector;

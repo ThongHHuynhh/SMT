@@ -3,9 +3,9 @@ import type { ModelCall } from "../api";
 import type { Tone } from "../components/ui";
 
 const TONES: Record<string, Tone> = {
-  verified: "ok", valid: "ok",
+  verified: "ok", valid: "ok", confirmed: "ok",
   deviation: "danger", failed: "danger",
-  unknown: "warn", invalid: "warn", unobservable: "warn",
+  unknown: "warn", invalid: "warn", unobservable: "warn", uncertain: "warn",
 };
 
 export const verdictTone = (verdict: string): Tone => TONES[verdict] ?? "muted";

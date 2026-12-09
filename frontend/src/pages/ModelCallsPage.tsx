@@ -16,7 +16,7 @@ const SOURCES: { key: Source; label: string; tip: string }[] = [
 const LIMIT = 200;
 const TONE_TEXT: Record<Tone, string> = { ok: "text-ok", warn: "text-warn", danger: "text-danger", muted: "text-muted" };
 
-function Verdict({ verdict }: { verdict: string }) {
+export function Verdict({ verdict }: { verdict: string }) {
   return <span className={TONE_TEXT[verdictTone(verdict)]}>{verdict}</span>;
 }
 
@@ -140,10 +140,10 @@ export function ModelCallsPage() {
   );
 }
 
-function CallDetail({ call, gone }: { call: ModelCall | null; gone: boolean }) {
+export function CallDetail({ call, gone, goneText = "Gone: dropped as too old, or not in this filter" }: { call: ModelCall | null; gone: boolean; goneText?: string }) {
   const [big, setBig] = useState<number | null>(null);
   useEffect(() => setBig(null), [call?.call_id]);
-  if (!call) return <div className="min-h-0" data-testid="call-detail"><Empty>{gone ? "Gone: dropped as too old, or not in this filter" : "Pick a call"}</Empty></div>;
+  if (!call) return <div className="min-h-0" data-testid="call-detail"><Empty>{gone ? goneText : "Pick a call"}</Empty></div>;
   // Frame time on the camera's clock: wall-clock seconds for cameras, file seconds for videos.
   const frame = call.frame_ts == null ? "" : `frame ${call.frame_ts > 1e9 ? clock(call.frame_ts) : `${call.frame_ts.toFixed(2)} s`}`;
   const meta = [call.model_id, frame, `run ${call.run_id}`, call.station_id].filter(Boolean).join(" · ");

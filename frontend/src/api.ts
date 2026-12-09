@@ -411,6 +411,19 @@ export type ModelCall = {
 export type ModelCallStats = { kept: number; bytes: number; last_seq: number; dropped: number; max_calls: number; max_bytes: number };
 export type ModelCallQuery = { source?: "live" | "editor" | ""; node_id?: string; limit?: number };
 
+/** Live → Workflow: what each node of the Live run got and gave (memory only, docs/api-v1.md). */
+export type LiveNodes = { run_id: string | null; revision: number | null; running: boolean; seq: number; nodes: Record<string, EditorNode & { seq: number }> };
+export type ResultRow = {
+  kind: "event" | "observation" | "action" | "answer" | "count"; label: string; verdict: string; value: unknown; reason: string;
+  ts: number | null; camera: string; who: string; call_ids: string[]; node_id: string; seq: number; at: number;
+  event_id?: string; observation_id?: string; occurrence_id?: string;
+};
+export type NodeTick = {
+  seq: number; ts: number; at: number; status: string; ms: number; message: string;
+  inputs: Record<string, unknown>; outputs: Record<string, unknown>; rows: Omit<ResultRow, "node_id" | "seq" | "at">[];
+};
+export type NodeHistory = { run_id: string; revision: number | null; node_id: string; type: string; asynchronous: boolean; seq: number; ticks: NodeTick[] };
+
 const get = async <T>(path: string, signal?: AbortSignal) => (await request<T>("GET", path, undefined, { signal })).data;
 const enc = encodeURIComponent;
 
@@ -499,6 +512,14 @@ export const api = {
     params.set("limit", String(q.limit ?? 100));
     return get<{ calls: ModelCall[]; stats: ModelCallStats }>(`/model-calls?${params.toString()}`, signal);
   },
+  modelCall: (id: string, signal?: AbortSignal) => get<ModelCall>(`/model-calls/${enc(id)}`, signal),
+  liveNodes: (signal?: AbortSignal) => get<LiveNodes>("/live/nodes", signal),
+  /** Newest first; only ticks after `after` (a seq) when given. */
+  liveNodeHistory: (id: string, after = 0, limit = 600, signal?: AbortSignal) =>
+    get<NodeHistory>(`/live/nodes/${enc(id)}/history?after=${after}&limit=${limit}`, signal),
+  liveNodePictureUrl: (id: string, side: number, seq: number) => `${BASE}/live/nodes/${enc(id)}/picture?side=${side}&seq=${seq}`,
+  liveResults: async (nodes: string[], limit = 200, signal?: AbortSignal) =>
+    (await get<{ rows: ResultRow[] }>(`/live/results?${nodes.map((n) => `node=${enc(n)}`).join("&")}&limit=${limit}`, signal)).rows,
   modelCallPictureUrl: (id: string, n: number) => `${BASE}/model-calls/${enc(id)}/pictures/${n}`,
   clearModelCalls: async () => (await request<{ cleared: number }>("DELETE", "/model-calls")).data,
   /** Newest first. */
